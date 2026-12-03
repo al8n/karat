@@ -1960,6 +1960,147 @@ fn bit_width_gives_the_unchecked_methods() {
   at!(U0, U1, U7, U8, U64, U65, U128, U129, U200, U1024);
 }
 
+/// The pairs `(q, d)` of a quotient and a divisor that is not zero with `q`, `d` and `q * d` all
+/// values of `bits` bits, signed or unsigned. The divisors are 1, 3, `2^k` for `k` of 1, 63, 64, 65
+/// and `bits / 2`, `2^64 - 1`, `2^64 + 1`, `2^(bits / 2) - 1`, and the values of `big_samples` of
+/// half the width above 1, each also times `2^65`; for `signed`, each of them with both signs, and
+/// `MIN`. For each divisor the quotients are 0, 1, the largest, and `count` draws from zero to it,
+/// and for `signed` also -1, the smallest, and `count` draws from it to zero. So `2^(bits - 1)` by
+/// -1, whose quotient is not a value of the width, is not among them. For `signed` the pairs
+/// `(MIN, 1)`, `(1, MIN)` and `(-1, -1)` are added. The draws are from a generator seeded by the
+/// width and the sign, so that a failure replays.
+fn exact_pairs(bits: u32, signed: bool, count: usize) -> Vec<(BigInt, BigInt)> {
+  let (min, max) = (bigint::min(bits, signed), bigint::max(bits, signed));
+  let within = |value: &BigInt| min <= *value && *value <= max;
+  let one = BigInt::from(1u8);
+  let mut divisors = vec![one.clone(), BigInt::from(3u8)];
+  divisors.extend([1, 63, 64, 65, bits / 2].map(|k| &one << k));
+  divisors.extend([
+    (&one << 64u32) - 1u8,
+    (&one << 64u32) + 1u8,
+    (&one << (bits / 2)) - 1u8,
+  ]);
+  for sample in big_samples(bits / 2, false, count) {
+    if sample > one {
+      divisors.push(&sample << 65u32);
+      divisors.push(sample);
+    }
+  }
+  if signed {
+    let negated: Vec<BigInt> = divisors.iter().map(|d| -d).collect();
+    divisors.extend(negated);
+    divisors.push(min.clone());
+  }
+  divisors.retain(|d| *d != BigInt::ZERO && within(d));
+  // A xorshift generator, so that a failure replays from the width and the sign.
+  let mut state = 0xe8ac_7d1f_5eed_u64 ^ u64::from(bits) ^ u64::from(signed);
+  let mut word = move || {
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+  };
+  // A draw from zero to `bound`, which is not negative.
+  let mut up_to = |bound: &BigInt| {
+    let words: Vec<u64> = (0..bits.div_ceil(64)).map(|_| word()).collect();
+    bigint::from_limbs(&words, false) % (bound + 1u8)
+  };
+  let mut pairs = Vec::new();
+  for d in &divisors {
+    // The quotients whose product with `d` is within the range form an interval, which holds zero.
+    let (largest, smallest) = if *d > BigInt::ZERO {
+      (bigint::div_floor(&max, d), bigint::div_ceil(&min, d))
+    } else {
+      (bigint::div_floor(&min, d), bigint::div_ceil(&max, d))
+    };
+    let (largest, smallest) = (largest.min(max.clone()), smallest.max(min.clone()));
+    let mut quotients = vec![BigInt::ZERO, one.clone(), largest.clone()];
+    quotients.extend((0..count).map(|_| up_to(&largest)));
+    if signed {
+      quotients.extend([-&one, smallest.clone()]);
+      quotients.extend((0..count).map(|_| -up_to(&-&smallest)));
+    }
+    for q in quotients {
+      if within(&q) && within(&(&q * d)) {
+        pairs.push((q, d.clone()));
+      }
+    }
+  }
+  if signed {
+    let minus_one = -&one;
+    pairs.extend([
+      (min.clone(), one.clone()),
+      (one.clone(), min.clone()),
+      (minus_one.clone(), minus_one),
+    ]);
+  }
+  pairs
+}
+
+/// Checks `unchecked_div_exact` and `unchecked_mul` of `$ty`, of `$bits` bits, inherent and through
+/// `UncheckedOps`, at the pairs of [`exact_pairs`] with `$count` draws: with `x` the product of a
+/// quotient `z` and a divisor `y`, `checked_div_exact` returns `z` and `checked_mul` returns `x`,
+/// and the unchecked methods, called only then, return the same.
+macro_rules! check_exact_products {
+  ($ty:ty, $bits:expr, $signed:expr, $count:expr) => {{
+    for (q, d) in exact_pairs($bits, $signed, $count) {
+      let product = &q * &d;
+      let x = <$ty>::from_big(&product);
+      let (y, z) = (<$ty>::from_big(&d), <$ty>::from_big(&q));
+      assert_eq!(x.checked_div_exact(&y), Some(z), "{product} / {d} exactly");
+      // SAFETY: `checked_div_exact` returns `Some`, which is the precondition of
+      // `unchecked_div_exact`.
+      let inherent = unsafe { x.unchecked_div_exact(&y) };
+      // SAFETY: the method of the trait has the precondition of the inherent one.
+      let through_trait = unsafe { UncheckedOps::unchecked_div_exact(&x, &y) };
+      assert_eq!((inherent, through_trait), (z, z), "{product} / {d} exactly");
+      assert_eq!(z.checked_mul(&y), Some(x), "{q} * {d}");
+      // SAFETY: `checked_mul` returns `Some`, which is the precondition of `unchecked_mul`.
+      let results = unsafe { (z.unchecked_mul(&y), UncheckedOps::unchecked_mul(&z, &y)) };
+      assert_eq!(results, (x, x), "{q} * {d}");
+    }
+  }};
+}
+
+/// `unchecked_div_exact` and `unchecked_mul` of the arrays, inherent and through `UncheckedOps`,
+/// return what the checked methods return at the exact products of [`exact_pairs`]: at 4096 bits in
+/// arrays of every limb type, and at 200 and 65 bits in arrays of wide and narrow limbs, both
+/// signed and unsigned. Each type checks in a function of its own. Under Miri, which runs the
+/// arithmetic of 4096 bits slowly, the widths of 200 and 65 bits alone, with one draw.
+#[test]
+#[cfg_attr(
+  all(miri, target_pointer_width = "32"),
+  ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+)]
+fn unchecked_exact_division_of_wide_products() {
+  macro_rules! at {
+    ($width:ty, $bits:literal, $count:expr; $($repr:ty),+ $(,)?) => {$({
+      #[inline(never)]
+      fn check_uint(count: usize) {
+        check_exact_products!(Uint<$width, $repr>, $bits, false, count);
+      }
+      #[inline(never)]
+      fn check_int(count: usize) {
+        check_exact_products!(Int<$width, $repr>, $bits, true, count);
+      }
+      check_uint($count);
+      check_int($count);
+    })+};
+  }
+
+  // The draws for each divisor: a product of 4096 bits takes many more limb steps.
+  let (wide, narrow) = match tier() {
+    Tier::Full => (8, 32),
+    Tier::Debug => (1, 4),
+    Tier::Miri => (1, 1),
+  };
+  if !tier().is_miri() {
+    at!(U4096, 4096, wide; [u64; 64], [u32; 128], [u16; 256], [u8; 512], [u128; 32]);
+  }
+  at!(U200, 200, narrow; [u64; 4], [u8; 25]);
+  at!(U65, 65, narrow; [u64; 2], [u128; 1]);
+}
+
 /// The magnitude of `IntegerMath`, the type of `abs_diff`, is `Uint<B>` itself, and that of
 /// `Int<B>` the `Uint` of the same width in a storage of the same size, the type that
 /// `SignedFixedInteger::Unsigned` also names: code bounded by both traits names both without
