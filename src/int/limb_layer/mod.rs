@@ -395,7 +395,8 @@ macro_rules! limb_layer {
     /// Quotient and remainder of the low `len` limbs of `value`, above which every limb is zero, by
     /// a divisor of one limb that is given as the division takes it: `d`, the divisor shifted left
     /// by `shift` bits, until its top bit is set, and `v`, the reciprocal of `d`. Each quotient
-    /// limb takes the two-by-one step. Requires `len <= N` and `shift < B`.
+    /// limb takes the two-by-one step or, with no remainder above its limb, one comparison.
+    /// Requires `len <= N` and `shift < B`.
     const fn div_rem_limb_by<const N: usize>(
       value: &[Limb; N],
       len: usize,
@@ -419,7 +420,17 @@ macro_rules! limb_layer {
         if shift > 0 && i > 0 {
           limb |= value[i - 1] >> (Limb::BITS - shift);
         }
-        (quotient[i], remainder) = div_2by1(remainder, limb, d, v);
+        if remainder == 0 {
+          // No remainder stands above the limb, so the window is the limb alone, and a divisor
+          // whose top bit is set goes into it once or not at all: a comparison in the place of the
+          // step's two products. A dividend's top limb comes here whenever the shift moves none of
+          // its bits out: always under a divisor that takes no shift, as `10^19` in a `u64`.
+          let once = limb >= d;
+          quotient[i] = once as Limb;
+          remainder = if once { limb - d } else { limb };
+        } else {
+          (quotient[i], remainder) = div_2by1(remainder, limb, d, v);
+        }
       }
       (quotient, remainder >> shift)
     }
@@ -521,10 +532,18 @@ macro_rules! limb_layer {
         } else {
           high << shift | low >> (u64::BITS - shift)
         };
-        let (digit_quotient, digit_remainder) =
-          $crate::int::unsigned::b64::div_2by1(remainder, digit, d, v);
-        set_word(&mut quotient, k, digit_quotient);
-        remainder = digit_remainder;
+        if remainder == 0 {
+          // As in `div_rem_limb_by`: the word alone, which holds the shifted divisor once or not
+          // at all.
+          let once = digit >= d;
+          set_word(&mut quotient, k, once as u64);
+          remainder = if once { digit - d } else { digit };
+        } else {
+          let (digit_quotient, digit_remainder) =
+            $crate::int::unsigned::b64::div_2by1(remainder, digit, d, v);
+          set_word(&mut quotient, k, digit_quotient);
+          remainder = digit_remainder;
+        }
         high = low;
       }
       (quotient, remainder >> shift)
