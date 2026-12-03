@@ -12,8 +12,9 @@ native_oracle!(unsigned one_limb_matches_u32, u32, 1);
 native_oracle!(unsigned two_limbs_match_u64, u64, 2);
 native_oracle!(unsigned four_limbs_match_u128, u128, 4);
 
-/// Steps whose window has the top divisor limb on top, where the quotient of the window's top two
-/// limbs by that limb is `2^32` or `2^32 + 1`.
+/// Steps whose window has the divisor's top limb on top, where the quotient of the window's top two
+/// limbs by that limb, `2^32` or `2^32 + 1`, does not fit a limb, and the three-by-two step divides
+/// the window as any other.
 #[test]
 fn division_estimates_reach_two_pow_32() {
   division_with_equal_top_limbs();

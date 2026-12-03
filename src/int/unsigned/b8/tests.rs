@@ -14,8 +14,9 @@ native_oracle!(unsigned four_limbs_match_u32, u32, 4);
 native_oracle!(unsigned eight_limbs_match_u64, u64, 8);
 native_oracle!(unsigned sixteen_limbs_match_u128, u128, 16);
 
-/// Steps whose window has the top divisor limb on top, where the quotient of the window's top two
-/// limbs by that limb is `2^8` or `2^8 + 1`.
+/// Steps whose window has the divisor's top limb on top, where the quotient of the window's top two
+/// limbs by that limb, `2^8` or `2^8 + 1`, does not fit a limb, and the three-by-two step divides
+/// the window as any other.
 #[test]
 fn division_estimates_reach_two_pow_8() {
   division_with_equal_top_limbs();
@@ -147,6 +148,44 @@ fn three_limbs_by_every_divisor_match_u32() {
             "{value} / {divisor}"
           );
         }
+      }
+    }
+  }
+}
+
+/// `reciprocal_pair` and `quotient_limb` at every pair whose top bit is set, against `u32`: the
+/// windows whose top two limbs are `(0, 0)`, `(0, MAX)`, `(d1 - 1, MAX)`, and when `d0 > 0`
+/// `(d1, 0)` and `(d1, d0 - 1)`, over the low limbs 0, 1 and `MAX`, 490,752 steps, or under Miri
+/// every 61st pair.
+#[test]
+fn quotient_limb_at_every_u8_pair() {
+  let step = if cfg!(miri) { 61 } else { 1 };
+  for pair in (0x8000..=u16::MAX).step_by(step) {
+    let [d0, d1] = pair.to_le_bytes();
+    let divisor = u32::from(pair);
+    let v = reciprocal_pair(d1, d0);
+    assert_eq!(
+      u32::from(v),
+      ((1 << 24) - 1) / divisor - (1 << 8),
+      "{pair:#x}"
+    );
+    let mut tops = vec![(0, 0), (0, u8::MAX), (d1 - 1, u8::MAX)];
+    if d0 > 0 {
+      tops.extend([(d1, 0), (d1, d0 - 1)]);
+    }
+    for (u2, u1) in tops {
+      for u0 in [0, 1, u8::MAX] {
+        let window = u32::from_le_bytes([u0, u1, u2, 0]);
+        let remainder = window % divisor;
+        assert_eq!(
+          quotient_limb(u2, u1, u0, d1, d0, v),
+          (
+            (window / divisor) as u8,
+            (remainder >> 8) as u8,
+            remainder as u8
+          ),
+          "{window:#x} / {pair:#x}"
+        );
       }
     }
   }

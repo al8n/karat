@@ -569,46 +569,216 @@ macro_rules! limb_layer {
       (quotient, remainder)
     }
 
-    /// The dividend of `div_rem` once normalized: `N` limbs, and at index `N` the limb that
-    /// normalization shifts out of the top one. It stands for a `[Limb; N + 1]`, which stable
-    /// Rust cannot name for a generic `N`. The division reduces it to the normalized remainder.
-    struct Dividend<const N: usize> {
-      limbs: [Limb; N],
-      top: Limb,
-    }
-
-    impl<const N: usize> Dividend<N> {
-      /// The limb at index `i`. Requires `i <= N`.
-      const fn get(&self, i: usize) -> Limb {
-        if i == N { self.top } else { self.limbs[i] }
+    /// The reciprocal of the pair `(d1, d0)`, whose top bit is set:
+    /// `(2^(3B) - 1) / (d1 * 2^B + d0) - 2^B`, from the reciprocal of `d1` by algorithm 6 of Möller
+    /// and Granlund, with products alone.
+    const fn reciprocal_pair(d1: Limb, d0: Limb) -> Limb {
+      // The reciprocal of `d1` lowered by the effect of `d0`, by at most four, each test a carry of
+      // the low limbs of `(d1, d0) * (2^B + v)`.
+      let mut v = $reciprocal(d1);
+      let mut p = d1.wrapping_mul(v).wrapping_add(d0);
+      if p < d0 {
+        v = v.wrapping_sub(1);
+        if p >= d1 {
+          v = v.wrapping_sub(1);
+          p = p.wrapping_sub(d1);
+        }
+        p = p.wrapping_sub(d1);
       }
-
-      /// Sets the limb at index `i`. Requires `i <= N`.
-      const fn set(&mut self, i: usize, limb: Limb) {
-        if i == N {
-          self.top = limb;
-        } else {
-          self.limbs[i] = limb;
+      let (t0, t1) = $carrying_mul_add(v, d0, 0, 0);
+      p = p.wrapping_add(t1);
+      if p < t1 {
+        v = v.wrapping_sub(1);
+        if p > d1 || (p == d1 && t0 >= d0) {
+          v = v.wrapping_sub(1);
         }
       }
+      v
     }
 
-    /// `value << shift` modulo `2^(B * N)`, and the bits shifted out of the top limb. Requires
-    /// `shift < B`.
-    const fn shl<const N: usize>(value: &[Limb; N], shift: u32) -> ([Limb; N], Limb) {
-      // The carry below would shift by `B` bits, which overflows.
-      if shift == 0 {
-        return (*value, 0);
+    /// The quotient limb of the window `(u2, u1, u0)` by the pair `(d1, d0)`, whose top bit is set,
+    /// and the two limbs of the remainder, high first, with `v` the reciprocal of the pair: two
+    /// products and at most two corrections, by algorithm 5 of Möller and Granlund. Requires
+    /// `(u2, u1) < (d1, d0)`, so that the quotient fits a limb.
+    const fn quotient_limb(
+      u2: Limb,
+      u1: Limb,
+      u0: Limb,
+      d1: Limb,
+      d0: Limb,
+      v: Limb,
+    ) -> (Limb, Limb, Limb) {
+      // `v * u2 + (u2, u1)`: its high limb, plus one, is the quotient, one above it or, rarely, one
+      // below, and the remainder that goes with it, modulo `2^(2B)`, tells which.
+      let (low, high) = $carrying_mul_add(v, u2, u1, 0);
+      let mut quotient = high + u2;
+      // `(u1, u0) - quotient * (d1, d0) - (d1, d0)`, modulo `2^(2B)`.
+      let r1 = u1.wrapping_sub(d1.wrapping_mul(quotient));
+      let (r0, borrow) = u0.overflowing_sub(d0);
+      let r1 = r1.wrapping_sub(d1).wrapping_sub(borrow as Limb);
+      let (t0, t1) = $carrying_mul_add(d0, quotient, 0, 0);
+      let (mut r0, borrow) = r0.overflowing_sub(t0);
+      let mut r1 = r1.wrapping_sub(t1).wrapping_sub(borrow as Limb);
+      quotient = quotient.wrapping_add(1);
+      if r1 >= low {
+        quotient = quotient.wrapping_sub(1);
+        let (sum, carry) = r0.overflowing_add(d0);
+        r0 = sum;
+        r1 = r1.wrapping_add(d1).wrapping_add(carry as Limb);
       }
-      let mut shifted = [0; N];
-      let mut carry = 0;
+      if r1 > d1 || (r1 == d1 && r0 >= d0) {
+        quotient += 1;
+        let (difference, borrow) = r0.overflowing_sub(d0);
+        r0 = difference;
+        r1 = r1 - d1 - borrow as Limb;
+      }
+      (quotient, r1, r0)
+    }
+
+    /// Returns `true` if the `dp.len()` limbs of `np` from index `at` are below `dp`.
+    const fn is_below(np: &[Limb], at: usize, dp: &[Limb]) -> bool {
+      let mut i = dp.len();
+      while i > 0 {
+        i -= 1;
+        if np[at + i] != dp[i] {
+          return np[at + i] < dp[i];
+        }
+      }
+      false
+    }
+
+    /// Subtracts `dp` from the `dp.len()` limbs of `np` from index `at`, which are at least `dp`.
+    const fn subtract_at(np: &mut [Limb], at: usize, dp: &[Limb]) {
+      let mut borrow = false;
       let mut i = 0;
-      while i < N {
-        shifted[i] = value[i] << shift | carry;
-        carry = value[i] >> (Limb::BITS - shift);
+      while i < dp.len() {
+        let (difference, first) = np[at + i].overflowing_sub(dp[i]);
+        let (difference, second) = difference.overflowing_sub(borrow as Limb);
+        np[at + i] = difference;
+        borrow = first || second;
         i += 1;
       }
-      (shifted, carry)
+      debug_assert!(!borrow, "the limbs were below the divisor");
+    }
+
+    /// Subtracts `q * dp[..len]` from the `len` limbs of `np` from index `at`, and returns the limb
+    /// that the subtraction borrows from the limbs above them.
+    const fn submul_limb(np: &mut [Limb], at: usize, dp: &[Limb], len: usize, q: Limb) -> Limb {
+      let mut carry: Limb = 0;
+      let mut i = 0;
+      while i < len {
+        let (low, high) = $carrying_mul_add(q, dp[i], carry, 0);
+        let (difference, borrow) = np[at + i].overflowing_sub(low);
+        np[at + i] = difference;
+        // `high` is `2^B - 1` only with `low` zero, which borrows nothing, so the sum is a limb.
+        carry = high + borrow as Limb;
+        i += 1;
+      }
+      carry
+    }
+
+    /// Adds `dp` to the `dp.len()` limbs of `np` from index `at`, and returns the carry out of
+    /// them.
+    const fn add_back(np: &mut [Limb], at: usize, dp: &[Limb]) -> bool {
+      let mut carry = false;
+      let mut i = 0;
+      while i < dp.len() {
+        let (sum, first) = np[at + i].overflowing_add(dp[i]);
+        let (sum, second) = sum.overflowing_add(carry as Limb);
+        np[at + i] = sum;
+        carry = first || second;
+        i += 1;
+      }
+      carry
+    }
+
+    /// Divides the `np.len()` limbs of `np` by the `dp.len()` limbs of `dp`, whose top limb has its
+    /// high bit set, with `v` the reciprocal of `dp`'s top two limbs. Leaves the remainder in the
+    /// low `dp.len()` limbs of `np` and quotient limb `j` in `np[dp.len() + j]`, for each `j` below
+    /// `np.len() - dp.len()`, and returns the quotient's top limb: 1 if the top `dp.len()` limbs of
+    /// `np` were at least `dp`, and 0 otherwise. Requires `dp.len() >= 2` and
+    /// `np.len() >= dp.len()`.
+    const fn divide_schoolbook(np: &mut [Limb], dp: &[Limb], v: Limb) -> Limb {
+      let (nn, dn) = (np.len(), dp.len());
+      let (d1, d0) = (dp[dn - 1], dp[dn - 2]);
+      // The top `dn` limbs, below `2 * dp`, lose `dp` once if they are not below it. Each window
+      // below then has its top `dn` limbs below `dp`, so its quotient limb fits, and no limb above
+      // `np` is read.
+      let top = !is_below(np, nn - dn, dp);
+      if top {
+        subtract_at(np, nn - dn, dp);
+      }
+      let mut j = nn - dn;
+      while j > 0 {
+        j -= 1;
+        // The window `np[j..=j + dn]`.
+        let (u2, u1, u0) = (np[j + dn], np[j + dn - 1], np[j + dn - 2]);
+        let quotient = if u2 == d1 && u1 == d0 {
+          // `quotient_limb` requires the top two limbs below `(d1, d0)`. Here the quotient limb is
+          // `2^B - 1` exactly: the window is below `dp * 2^B` and above `(2^B - 1) * dp`.
+          // Subtracting `(2^B - 1) * dp` from its low `dn` limbs then borrows exactly its top limb.
+          let borrow = submul_limb(np, j, dp, dn, Limb::MAX);
+          debug_assert!(borrow == u2, "the window's top limb outlives the quotient limb");
+          Limb::MAX
+        } else {
+          let (estimate, r1, r0) = quotient_limb(u2, u1, u0, d1, d0, v);
+          // The step leaves the window's top three limbs less `estimate * (d1, d0)` in `(r1, r0)`;
+          // the rest of `estimate * dp` comes off the low limbs, and their borrow off `(r1, r0)`.
+          let borrow = submul_limb(np, j, dp, dn - 2, estimate);
+          let (r0, low_borrow) = r0.overflowing_sub(borrow);
+          let (r1, high_borrow) = r1.overflowing_sub(low_borrow as Limb);
+          np[j + dn - 2] = r0;
+          np[j + dn - 1] = r1;
+          if high_borrow {
+            // The estimate was one too large, which happens with a probability of about `2 / 2^B`.
+            // The carry out of the addition cancels the borrow.
+            let carry = add_back(np, j, dp);
+            debug_assert!(carry, "the add-back cancels the borrow");
+            estimate - 1
+          } else {
+            estimate
+          }
+        };
+        // The remainder is in the `dn` limbs from `j`, and the window's top limb is free.
+        np[j + dn] = quotient;
+      }
+      top as Limb
+    }
+
+    /// Writes the low `len` limbs of `value`, shifted left by `shift` bits, to the low `len` limbs
+    /// of `out`, and returns the bits that the shift moves out of them. Requires `shift < B`,
+    /// `len <= value.len()` and `len <= out.len()`.
+    const fn shift_left_into(out: &mut [Limb], value: &[Limb], len: usize, shift: u32) -> Limb {
+      let mut carry: Limb = 0;
+      let mut i = 0;
+      while i < len {
+        out[i] = value[i] << shift | carry;
+        // A shift of zero moves nothing out of a limb, and the shift by `B` bits would overflow.
+        carry = if shift == 0 {
+          0
+        } else {
+          value[i] >> (Limb::BITS - shift)
+        };
+        i += 1;
+      }
+      carry
+    }
+
+    /// The low `len` limbs of `limbs`, shifted right by `shift` bits, as a value of `N` limbs.
+    /// Requires `shift < B`, `len <= N` and `len <= limbs.len()`.
+    const fn shift_right_from<const N: usize>(limbs: &[Limb], len: usize, shift: u32) -> [Limb; N] {
+      let mut value = [0; N];
+      let mut i = 0;
+      while i < len {
+        value[i] = limbs[i] >> shift;
+        // A shift of zero takes no bits from the limb above, and the shift by `B` bits would
+        // overflow.
+        if shift > 0 && i + 1 < len {
+          value[i] |= limbs[i + 1] << (Limb::BITS - shift);
+        }
+        i += 1;
+      }
+      value
     }
 
     /// `value >> shift`. Requires `shift < B`.
@@ -629,111 +799,145 @@ macro_rules! limb_layer {
       shifted
     }
 
+    /// The limbs of the local buffer, a kibibyte, in which `div_rem` divides short operands of a
+    /// storage whose arrays hold more: a short division in a wide storage then clears the buffer,
+    /// and not the arrays.
+    const LOCAL_LIMBS: usize = 1024 / LIMB_BYTES;
+
+    /// The limbs of working space that `div_rem_in` uses for a dividend of `ln` significant limbs
+    /// and a divisor of `dn`: the dividend with the limb above it, and the divisor.
+    const fn div_rem_need(ln: usize, dn: usize) -> usize {
+      ln + 1 + dn
+    }
+
+    /// The arrays of the storage that `div_rem` declares as its working space for a storage of `n`
+    /// limbs: three hold the limbs of `div_rem_bound`, which pass two arrays, and stable Rust names
+    /// no array of `2 * n + 1` limbs for a generic `n`. Every width takes the same count.
+    const fn div_rem_arrays(_n: usize) -> usize {
+      3
+    }
+
+    /// At least the limbs that `div_rem_in` uses for any two values of a storage of `n` limbs: none
+    /// where no divisor has two limbs, and otherwise those of a dividend and a divisor that fill
+    /// the storage. It saturates where the count would leave `usize`.
+    const fn div_rem_bound(n: usize) -> usize {
+      if n < 2 {
+        0
+      } else {
+        n.saturating_mul(2).saturating_add(1)
+      }
+    }
+
+    /// The quotient and the remainder of `lhs / rhs` where the division takes no working space,
+    /// with `ln` and `dn` the significant limbs of `lhs` and `rhs`, and `None` where it takes some:
+    /// a divisor of one limb divides through `div_rem_limb`, where a zero divisor panics as native
+    /// division does, and a dividend below the divisor has the quotient zero.
+    const fn div_rem_short<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      ln: usize,
+      dn: usize,
+    ) -> Option<([Limb; N], [Limb; N])> {
+      if dn < 2 {
+        // The kernel needs two divisor limbs.
+        let (quotient, remainder) = div_rem_limb(lhs, rhs[0]);
+        let mut wide = [0; N];
+        wide[0] = remainder;
+        return Some((quotient, wide));
+      }
+      // A dividend with as many significant limbs as the divisor is below it when those limbs are.
+      if ln < dn || (ln == dn && matches!(cmp_below(lhs, rhs, dn), Ordering::Less)) {
+        return Some(([0; N], *lhs));
+      }
+      None
+    }
+
+    /// The quotient and the remainder of `lhs / rhs`, with `ln` and `dn` the significant limbs of
+    /// `lhs` and `rhs`, computed in `work`, which holds at least `div_rem_need(ln, dn)` limbs and
+    /// is written before it is read. Both operands are shifted left into it until the high bit of
+    /// the divisor's top limb is set, `divide_schoolbook` divides them there, each quotient limb
+    /// from the top three limbs of its window by the three-by-two step of Möller and Granlund, and
+    /// the remainder is shifted back. Requires `dn >= 2` and `ln >= dn`, which a dividend that is
+    /// not below the divisor has.
+    const fn div_rem_in<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      ln: usize,
+      dn: usize,
+      work: &mut [Limb],
+    ) -> ([Limb; N], [Limb; N]) {
+      debug_assert!(work.len() >= div_rem_need(ln, dn), "the working space is short");
+      // The dividend's region has one limb above its significant ones, for the bits that the shift
+      // moves there, and the divisor's region follows it.
+      let (np, rest) = work.split_at_mut(ln + 1);
+      let (dp, _) = rest.split_at_mut(dn);
+      // The shift drops only zero bits of the divisor.
+      let shift = rhs[dn - 1].leading_zeros();
+      let lost = shift_left_into(dp, rhs, dn, shift);
+      debug_assert!(lost == 0, "normalization dropped divisor bits");
+      let top = shift_left_into(np, lhs, ln, shift);
+      np[ln] = top;
+      // The limb above the significant ones joins the dividend only if the shift moved bits into
+      // it: then the quotient's top limb is zero, and otherwise the kernel's first comparison gives
+      // it.
+      let nn = if top != 0 { ln + 1 } else { ln };
+      let (np, _) = np.split_at_mut(nn);
+      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+      let high = divide_schoolbook(np, dp, v);
+      // The kernel leaves the quotient in the limbs that it frees, above the remainder.
+      let mut quotient = [0; N];
+      let mut j = 0;
+      while j < nn - dn {
+        quotient[j] = np[dn + j];
+        j += 1;
+      }
+      // At most `N - 1`, since `nn <= N + 1` and `dn >= 2`.
+      quotient[nn - dn] = high;
+      (quotient, shift_right_from::<N>(np, dn, shift))
+    }
+
+    /// `div_rem_in` with `K` arrays of the storage as its working space, or, in a storage whose
+    /// arrays hold more than the local buffer, with that buffer for operands whose need it holds.
+    /// `div_rem` checks that `K` arrays hold every need of the width.
+    const fn div_rem_on<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      ln: usize,
+      dn: usize,
+    ) -> ([Limb; N], [Limb; N]) {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
+        let need = div_rem_need(ln, dn);
+        if need <= LOCAL_LIMBS {
+          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+          let (work, _) = local.split_at_mut(need);
+          return div_rem_in(lhs, rhs, ln, dn, work);
+        }
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      div_rem_in(lhs, rhs, ln, dn, work.as_flattened_mut())
+    }
+
     /// Quotient and remainder of `lhs / rhs`. Requires `rhs != 0`.
     ///
     /// A divisor of one significant limb goes through `div_rem_limb`, and a dividend below the
-    /// divisor has the quotient zero. Otherwise this is Algorithm D of Knuth's The Art of Computer
-    /// Programming, volume 2, section 4.3.1: both operands are shifted left until the high bit of
-    /// the divisor's top limb is set, each quotient limb is estimated from the top limbs of the
-    /// remaining dividend and corrected, and the remainder is shifted back.
+    /// divisor has the quotient zero. Every other division is `div_rem_in`'s, in working space that
+    /// this function declares: three arrays of the storage, or a local buffer for short operands of
+    /// a wide storage.
     pub(crate) const fn div_rem<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
     ) -> ([Limb; N], [Limb; N]) {
-      // The number of significant limbs of the divisor, at least one.
-      let mut n = N;
-      while n > 1 && rhs[n - 1] == 0 {
-        n -= 1;
+      let (ln, dn) = (significant_limbs(lhs), significant_limbs(rhs));
+      if let Some(short) = div_rem_short(lhs, rhs, ln, dn) {
+        return short;
       }
-      if n == 1 {
-        // Algorithm D needs two divisor limbs. A zero divisor fails here as native division does.
-        let (quotient, remainder) = div_rem_limb(lhs, rhs[0]);
-        let mut wide = [0; N];
-        wide[0] = remainder;
-        return (quotient, wide);
-      }
-      if matches!(cmp(lhs, rhs), Ordering::Less) {
-        return ([0; N], *lhs);
-      }
-
-      // D1: normalize. The shift drops only zero bits of the divisor, while the dividend's top
-      // bits move to an extra limb. With the high bit of the divisor's top limb set, each estimate
-      // below exceeds its quotient limb by at most two.
-      let shift = rhs[n - 1].leading_zeros();
-      let (divisor, lost) = shl(rhs, shift);
-      debug_assert!(lost == 0, "normalization dropped divisor bits");
-      let (limbs, top) = shl(lhs, shift);
-      let mut rem = Dividend { limbs, top };
-      let high = divisor[n - 1];
-      let next = divisor[n - 2];
-      let mut quotient = [0; N];
-      // D2: one step per quotient limb, from the most significant down. Step `j` divides the
-      // window `rem[j..=j + n]`, whose top `n` limbs are below the divisor; only the first window
-      // reaches the extra limb, which that step clears.
-      let mut j = N - n + 1;
-      while j > 0 {
-        j -= 1;
-        // D3: estimate the quotient limb, which is below `2^B`, from the window's top two limbs,
-        // and correct the estimate with the next divisor limb. The top limb is at most `high`. If
-        // it equals `high`, the quotient of the top two limbs by `high` is at least `2^B`, so the
-        // estimate starts at `2^B - 1`, and `rest`, the remainder that goes with it, at
-        // `rem[j + n - 1] + high`, which may carry out of the limb. Once `rest` reaches `2^B`, the
-        // product test cannot succeed.
-        let top = rem.get(j + n);
-        let (mut estimate, mut rest, mut rest_overflowed) = if top == high {
-          let (rest, overflowed) = rem.get(j + n - 1).overflowing_add(high);
-          (Limb::MAX, rest, overflowed)
-        } else {
-          let (estimate, rest) = $div_rem_wide(top, rem.get(j + n - 1), high);
-          (estimate, rest, false)
-        };
-        // Corrects while `estimate * next > rest * 2^B + rem[j + n - 2]`, compared limb by limb.
-        while !rest_overflowed {
-          let (product_low, product_high) = $carrying_mul_add(estimate, next, 0, 0);
-          if product_high < rest || (product_high == rest && product_low <= rem.get(j + n - 2)) {
-            break;
-          }
-          estimate -= 1;
-          (rest, rest_overflowed) = rest.overflowing_add(high);
-        }
-
-        // D4: subtract `estimate * divisor` from the window.
-        let mut carry: Limb = 0;
-        let mut borrow = false;
-        let mut i = 0;
-        while i < n {
-          let (product_low, product_high) = $carrying_mul_add(estimate, divisor[i], carry, 0);
-          carry = product_high;
-          let (limb, first) = rem.get(j + i).overflowing_sub(product_low);
-          let (limb, second) = limb.overflowing_sub(borrow as Limb);
-          rem.set(j + i, limb);
-          borrow = first || second;
-          i += 1;
-        }
-        let (limb, first) = rem.get(j + n).overflowing_sub(carry);
-        let (limb, second) = limb.overflowing_sub(borrow as Limb);
-        rem.set(j + n, limb);
-
-        // D5, D6: a borrow out of the window means that the estimate was one too large, which the
-        // divisor added back corrects. The carry out of the top limb cancels the borrow.
-        if first || second {
-          estimate -= 1;
-          let mut carry = false;
-          let mut i = 0;
-          while i < n {
-            let (limb, first) = rem.get(j + i).overflowing_add(divisor[i]);
-            let (limb, second) = limb.overflowing_add(carry as Limb);
-            rem.set(j + i, limb);
-            carry = first || second;
-            i += 1;
-          }
-          rem.set(j + n, rem.get(j + n).wrapping_add(carry as Limb));
-        }
-        quotient[j] = estimate;
-      }
-      debug_assert!(rem.top == 0, "the remainder exceeds the divisor");
-      // D8: unnormalize the remainder, which is below the normalized divisor.
-      (quotient, shr(&rem.limbs, shift))
+      // The arrays hold what any two values of this width need. The check is made once, here, where
+      // the count of the arrays is chosen, and for every width that a build names: the function
+      // that is given the arrays checks nothing, since the compiler may evaluate its constants for
+      // a count that this width never takes. The `3` of the call is `div_rem_arrays(N)`, which
+      // stable Rust cannot pass as a constant argument computed from a generic `N`.
+      const { assert!(div_rem_bound(N) <= div_rem_arrays(N).saturating_mul(N)) };
+      div_rem_on::<N, 3>(lhs, rhs, ln, dn)
     }
 
     /// Returns `true` if `mode` rounds a quotient one step away from zero, given the magnitudes of
@@ -1778,7 +1982,7 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       _bits: u32,
     ) -> Option<([Limb; N], [Limb; N], bool)> {
-      // A zero divisor never reaches `div_rem`, which would index below zero with no limbs.
+      // A zero divisor never reaches `div_rem`, which would index out of bounds with no limbs.
       if is_zero(rhs) {
         return None;
       }
