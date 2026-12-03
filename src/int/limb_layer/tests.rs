@@ -1097,6 +1097,25 @@ macro_rules! limb_layer_tests {
       check_division(&a, &b);
     }
 
+    /// A dividend of the divisor's bit length that is not below it holds the divisor once, with the
+    /// difference as the remainder: under a top limb with its top bit set, under a narrow top limb,
+    /// and a value by itself. A dividend with one more bit in its top limb divides in the kernel.
+    #[test]
+    fn dividends_of_the_divisor_bit_length() {
+      const MAX: Limb = Limb::MAX;
+      let (a, b) = ([MAX; 4], [1, 0, 0, HIGH]);
+      assert_eq!(div_rem(&a, &b), ([1, 0, 0, 0], [MAX - 1, MAX, MAX, HIGH - 1]));
+      check_division(&a, &b);
+      let (a, b) = ([5, 0, 3], [7, 0, 2]);
+      assert_eq!(div_rem(&a, &b), ([1, 0, 0], [MAX - 1, MAX, 0]));
+      check_division(&a, &b);
+      let a = [1, 2, 3];
+      assert_eq!(div_rem(&a, &a), ([1, 0, 0], [0, 0, 0]));
+      let (a, b) = ([0, 0, 2], [MAX, MAX, 1]);
+      assert_eq!(div_rem(&a, &b), ([1, 0, 0], [1, 0, 0]));
+      check_division(&a, &b);
+    }
+
     /// `div_rem_in` in a slice of exactly `div_rem_need(ln, dn)` limbs, in a storage of 8 limbs,
     /// for every divisor length `dn` from 2 to 8 and dividend length `ln` from `dn` to 8, against
     /// `num-bigint`. Run once in a slice of all ones and once in a slice of zeros, it gives the
@@ -1186,13 +1205,19 @@ macro_rules! limb_layer_tests {
     }
 
     /// Checks `div_rem` at each pair of significant lengths of `lengths` in a storage of 512 limbs,
-    /// with seeded operands, swapped where the dividend is below the divisor. An array of 512 limbs
-    /// of 128 bits is 8 KiB, which this function holds in its own frame.
+    /// with seeded operands, swapped where the dividend is below the divisor. Where the lengths are
+    /// equal, the dividend's top limb is all ones and the divisor's 1, so that the kernel divides
+    /// them, and not the shortcut of the quotient one. An array of 512 limbs of 128 bits is 8 KiB,
+    /// which this function holds in its own frame.
     #[inline(never)]
     fn check_divisions_at_lengths(lengths: &[(usize, usize)]) {
       let mut rng = Rng(0x51de_d1f5);
       for &(ln, dn) in lengths {
         let (mut lhs, mut rhs) = (rng.significant::<512>(ln), rng.significant::<512>(dn));
+        if ln == dn {
+          lhs[ln - 1] = Limb::MAX;
+          rhs[dn - 1] = 1;
+        }
         if matches!(cmp(&lhs, &rhs), Ordering::Less) {
           (lhs, rhs) = (rhs, lhs);
         }

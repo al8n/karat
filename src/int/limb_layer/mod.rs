@@ -830,8 +830,9 @@ macro_rules! limb_layer {
 
     /// The quotient and the remainder of `lhs / rhs` where the division takes no working space,
     /// with `ln` and `dn` the significant limbs of `lhs` and `rhs`, and `None` where it takes some:
-    /// a zero divisor panics as native division does, a divisor of one limb divides through
-    /// `div_rem_limb`, and a dividend below the divisor has the quotient zero.
+    /// a zero divisor panics as native division does, a divisor of one limb divides as
+    /// `div_rem_limb` does, a dividend below the divisor has the quotient zero, and a dividend of
+    /// the divisor's bit length that is not below it has the quotient one.
     const fn div_rem_short<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -853,6 +854,12 @@ macro_rules! limb_layer {
       // A dividend with as many significant limbs as the divisor is below it when those limbs are.
       if ln < dn || (ln == dn && matches!(cmp_below(lhs, rhs, dn), Ordering::Less)) {
         return Some(([0; N], *lhs));
+      }
+      // A dividend of the divisor's bit length that is not below it is below twice the divisor: it
+      // holds the divisor once, and the difference, which borrows nothing, is the remainder. The
+      // kernel would divide no window of it, and the reciprocal would serve no step.
+      if ln == dn && lhs[ln - 1].leading_zeros() == rhs[dn - 1].leading_zeros() {
+        return Some((one(), overflowing_sub(lhs, rhs).0));
       }
       None
     }
@@ -924,10 +931,11 @@ macro_rules! limb_layer {
 
     /// Quotient and remainder of `lhs / rhs`. A zero divisor panics, as native division does.
     ///
-    /// A divisor of one significant limb goes through `div_rem_limb`, and a dividend below the
-    /// divisor has the quotient zero. Every other division is `div_rem_in`'s, in working space that
-    /// this function declares: three arrays of the storage, or a local buffer for short operands of
-    /// a wide storage.
+    /// A divisor of one significant limb divides as `div_rem_limb` does, a dividend below the
+    /// divisor has the quotient zero, and a dividend of the divisor's bit length that is not below
+    /// it has the quotient one. Every other division is `div_rem_in`'s, in working space that this
+    /// function declares: three arrays of the storage, or a local buffer for short operands of a
+    /// wide storage.
     pub(crate) const fn div_rem<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
