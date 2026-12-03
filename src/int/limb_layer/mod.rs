@@ -1712,6 +1712,87 @@ macro_rules! limb_layer {
       }
     }
 
+    /// The inverse of the odd limb `d` modulo `2^B`: the limb `x` with `d * x = 1` modulo `2^B`.
+    const fn inverse_of_odd_limb(d: Limb) -> Limb {
+      // `3d xor 2` is the inverse modulo `2^5` of every odd `d`, and each step of Newton's
+      // iteration doubles the number of low bits that are right.
+      let mut inverse = d.wrapping_mul(3) ^ 2;
+      let mut right = 5;
+      while right < Limb::BITS {
+        inverse = inverse.wrapping_mul(Limb::wrapping_sub(2, d.wrapping_mul(inverse)));
+        right *= 2;
+      }
+      inverse
+    }
+
+    /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, by Hensel's division: from the lowest
+    /// limb up, each quotient limb is the one that clears the lowest limb of what remains, so
+    /// nothing is estimated, normalized or corrected, and no remainder is computed. For a pair that
+    /// `rhs` does not divide, some value of `N` limbs; for a zero `rhs`, zero.
+    pub(crate) const fn exact_quotient<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+    ) -> [Limb; N] {
+      // Both operands lose the divisor's trailing zeros, which leaves an exact quotient as it is
+      // and makes the divisor odd, so that its lowest limb has an inverse modulo `2^B`.
+      let shift = match lowest_one(rhs) {
+        Some(shift) => shift,
+        None => return [0; N],
+      };
+      let divisor = shift_right(rhs, shift);
+      let mut rest = shift_right(lhs, shift);
+      // The divisor keeps its lowest one, so it has at least one significant limb. A dividend with
+      // fewer of them is below the divisor: it is zero when the division is exact, as the quotient
+      // is.
+      let (dn, nn) = (significant_limbs(&divisor), significant_limbs(&rest));
+      if nn < dn {
+        return [0; N];
+      }
+      let qn = nn - dn + 1;
+      let inverse = inverse_of_odd_limb(divisor[0]);
+      let mut quotient = [0; N];
+      let mut i = 0;
+      while i < qn {
+        let limb = rest[i].wrapping_mul(inverse);
+        // `limb * divisor` subtracted at limb `i` clears limb `i`. The limbs from `qn` up take no
+        // part in the quotient, so the subtraction stops below them.
+        let mut carry: Limb = 0;
+        let mut j = 0;
+        while j < dn && i + j < qn {
+          let (low, high) = $carrying_mul_add(limb, divisor[j], carry, 0);
+          let (difference, borrow) = rest[i + j].overflowing_sub(low);
+          rest[i + j] = difference;
+          // `high` is `2^B - 1` only with `low` zero, which borrows nothing, so the sum is a limb.
+          carry = high + borrow as Limb;
+          j += 1;
+        }
+        let mut k = i + j;
+        while k < qn && carry != 0 {
+          let (difference, borrow) = rest[k].overflowing_sub(carry);
+          rest[k] = difference;
+          carry = borrow as Limb;
+          k += 1;
+        }
+        quotient[i] = limb;
+        i += 1;
+      }
+      quotient
+    }
+
+    /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, as [`exact_quotient`] gives it,
+    /// wrapped to `bits` bits: for any other pair, a value of `bits` bits. Requires `bits <= B * N`
+    /// and both values below `2^bits`.
+    #[inline]
+    pub(crate) const fn exact_quotient_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> [Limb; N] {
+      // An exact quotient is at most `lhs`, which is below `2^bits`, so the mask changes only the
+      // value of a pair that `rhs` does not divide.
+      zero_extend(&exact_quotient(lhs, rhs), bits)
+    }
+
     /// `base^exp` modulo `2^(B * N)`, and whether it is `2^(B * N)` or more. Requires `N >= 1`.
     pub(crate) const fn overflowing_pow<const N: usize>(
       base: &[Limb; N],
@@ -3016,6 +3097,26 @@ macro_rules! limb_layer {
         Some((quotient, remainder, false)) if $unsigned::is_zero(&remainder) => Some(quotient),
         _ => None,
       }
+    }
+
+    /// The quotient of `lhs / rhs` when `rhs` divides `lhs` and the quotient is within the range of
+    /// `bits` bits: the lower layer's quotient of the magnitudes, with the sign of the quotient.
+    /// For any other pair, a value within that range: `MIN / -1` gives `MIN`. Requires
+    /// `bits <= B * N` and both values within that range.
+    pub(crate) const fn exact_quotient_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> [Limb; N] {
+      let magnitude = $unsigned::exact_quotient(&unsigned_abs(lhs), &unsigned_abs(rhs));
+      // The quotient is negative when exactly one operand is. `MIN / -1` keeps the magnitude
+      // `2^(bits - 1)` with a positive sign, which the extension to the width wraps to `MIN`.
+      let quotient = if is_negative(lhs) != is_negative(rhs) {
+        wrapping_neg(&magnitude)
+      } else {
+        magnitude
+      };
+      sign_extend(&quotient, bits)
     }
 
     /// `value >> 1`, an arithmetic shift: the sign bit stays.

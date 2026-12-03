@@ -1472,6 +1472,162 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// The inverse of an odd limb, by its definition: its product with the limb is one modulo
+    /// `2^B`, for every odd limb of up to 16 bits, and for wider limbs at 1, 3, `MAX`, `MAX - 2`,
+    /// `HIGH + 1` and seeded odd draws.
+    #[test]
+    fn odd_limbs_have_inverses() {
+      let check = |d: Limb| assert_eq!(inverse_of_odd_limb(d).wrapping_mul(d), 1, "{d:#x}");
+      if B <= 16 {
+        for d in (1..=Limb::MAX).step_by(2) {
+          check(d);
+        }
+      } else {
+        for d in [1, 3, Limb::MAX, Limb::MAX - 2, HIGH + 1] {
+          check(d);
+        }
+        let mut rng = Rng(0x1b7e_0dd5);
+        let count = if cfg!(miri) { 100 } else { 10_000 };
+        for _ in 0..count {
+          check(rng.limb() | 1);
+        }
+      }
+    }
+
+    /// Checks `exact_quotient` and `exact_quotient_bits` against `num-bigint` at `N` limbs, on
+    /// dividends built as the product of a quotient `q` and a divisor `d`, so that `q` is the exact
+    /// quotient. The divisors are 1, 3, `HIGH`, `2^(B * k)`, one more than it and
+    /// `2^(B * (k + 1)) - 1` for each `k` below `N`, all ones among them, and seeded draws, each
+    /// also shifted left by a seeded amount where it keeps a one, which gives trailing zero bits
+    /// and zero limbs; for each divisor the quotients are 0, 1, the largest whose product fits `N`
+    /// limbs, and draws below it. At each width that holds the product and the divisor,
+    /// `exact_quotient_bits` gives `q` as well. Draws at every pair of significant lengths of the
+    /// quotient and the divisor reach the lengths between one limb and the largest. A dividend that
+    /// the divisor does not divide gives a value of the width, and a zero divisor gives zero.
+    fn exact_quotients<const N: usize>() {
+      let mut rng = Rng(0x2c1b_3a6f ^ N as u64);
+      let count = if cfg!(miri) { 2 } else { 20 };
+      let max = bigint::max(B * N as u32, false);
+      let modulus = &max + 1u8;
+      let big = |value: &[Limb; N]| bigint::from_limbs(value, false);
+      let limbs = |value: &BigInt| bigint::to_limbs_of::<Limb, N>(value, false).expect("fits");
+      let fits = |value: &BigInt, bits: u32| value.bits() <= u64::from(bits);
+      let low = |limb: Limb| {
+        let mut value = [0; N];
+        value[0] = limb;
+        value
+      };
+      let mut divisors = vec![low(1), low(3), low(HIGH)];
+      for k in 0..N {
+        let power = boundary::<N>(k);
+        divisors.extend([power, limbs(&(big(&power) + 1u8)), ones_below::<N>(k + 1)]);
+      }
+      divisors.extend((0..count).map(|_| rng.limbs::<N>()));
+      let shifted: Vec<[Limb; N]> = divisors
+        .iter()
+        .map(|d| limbs(&((big(d) << (rng.next() % u64::from(B * N as u32))) % &modulus)))
+        .filter(|d| *d != [0; N])
+        .collect();
+      divisors.extend(shifted);
+      let widths = widths::<N>();
+      for d in &divisors {
+        let divisor = big(d);
+        let largest = &max / &divisor;
+        let mut quotients = vec![BigInt::ZERO, BigInt::from(1u8), largest.clone()];
+        quotients.extend((0..2).map(|_| big(&rng.limbs::<N>()) % &largest));
+        for q in &quotients {
+          let product = q * &divisor;
+          let x = limbs(&product);
+          assert_eq!(big(&exact_quotient(&x, d)), *q, "{product} / {divisor}");
+          for &bits in &widths {
+            if fits(&product, bits) && fits(&divisor, bits) {
+              assert_eq!(
+                big(&exact_quotient_bits(&x, d, bits)),
+                *q,
+                "{product} / {divisor} in {bits} bits"
+              );
+            }
+          }
+        }
+        // One more than a multiple of a divisor above 1 and one less than the next are no
+        // multiples, and the draws may be.
+        if divisor > BigInt::from(1u8) {
+          let mut dividends: Vec<BigInt> = Vec::new();
+          for q in &quotients {
+            let product = q * &divisor;
+            dividends.extend([&product + 1u8, product + &divisor - 1u8]);
+          }
+          dividends.retain(|x| *x <= max);
+          dividends.extend((0..count).map(|_| big(&rng.limbs::<N>())));
+          for x in &dividends {
+            let dividend = limbs(x);
+            for &bits in &widths {
+              if fits(x, bits) && fits(&divisor, bits) {
+                let quotient = exact_quotient_bits(&dividend, d, bits);
+                assert!(fits_bits(&quotient, bits), "{x} / {divisor} in {bits} bits");
+              }
+            }
+          }
+        }
+        assert_eq!(exact_quotient(d, &[0; N]), [0; N], "{divisor} / 0");
+      }
+      assert_eq!(exact_quotient(&[0; N], &[0; N]), [0; N]);
+      let draws = if cfg!(miri) { 1 } else { 4 };
+      for dn in 1..=N {
+        for qn in 1..=N - dn {
+          for _ in 0..draws {
+            let (d, q) = (rng.significant::<N>(dn), rng.significant::<N>(qn));
+            let x = limbs(&(big(&q) * big(&d)));
+            assert_eq!(exact_quotient(&x, &d), q, "{q:x?} * {d:x?}");
+          }
+        }
+      }
+    }
+
+    /// `exact_quotient` against `num-bigint` at one limb to eight; with no limbs there is nothing
+    /// to divide, and the quotient is no limbs.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn exact_quotient_inverts_the_multiplication() {
+      exact_quotients::<1>();
+      exact_quotients::<2>();
+      exact_quotients::<3>();
+      exact_quotients::<4>();
+      exact_quotients::<5>();
+      exact_quotients::<6>();
+      exact_quotients::<7>();
+      exact_quotients::<8>();
+      assert_eq!(exact_quotient::<0>(&[], &[]), []);
+      assert_eq!(exact_quotient_bits::<0>(&[], &[], 0), []);
+    }
+
+    /// `(2 * 2^B - 1) * (2^(3B) - 1)` by `2^(3B) - 1`, which is `[1, MAX - 1, MAX, MAX - 1, 1]` by
+    /// `[MAX, MAX, MAX]`: the first quotient limb is `MAX`, and at the third limb of the divisor
+    /// the product `MAX * MAX + MAX` has the high limb `MAX` and the low limb zero, the one state
+    /// in which the carry of the subtraction takes a high limb of `MAX`, which no draw is sure to
+    /// reach.
+    #[test]
+    fn exact_quotient_takes_the_largest_carry() {
+      fn check<const N: usize>() {
+        const MAX: Limb = Limb::MAX;
+        let mut dividend = [0; N];
+        dividend[..5].copy_from_slice(&[1, MAX - 1, MAX, MAX - 1, 1]);
+        let divisor = ones_below::<N>(3);
+        let mut quotient = [0; N];
+        quotient[..2].copy_from_slice(&[MAX, 1]);
+        assert_eq!(
+          bigint::from_limbs(&quotient, false) * bigint::from_limbs(&divisor, false),
+          bigint::from_limbs(&dividend, false)
+        );
+        assert_eq!(exact_quotient(&dividend, &divisor), quotient);
+      }
+      check::<5>();
+      check::<8>();
+    }
+
     /// Checks `checked_read_digits` at each width of `widths::<N>()` against the model, at every
     /// sequence of the digits 0, 1, `radix - 1`, `radix` and 255 in the radixes 2 and 10, and 0, 1
     /// and 255 in the radix 256, of up to `bigint::digit_sequence_len()` digits, in both orders.
@@ -1902,6 +2058,135 @@ macro_rules! limb_layer_tests {
       division_against_big_integers::<3>();
       division_against_big_integers::<4>();
       division_against_big_integers::<8>();
+    }
+
+    /// Checks `exact_quotient_bits` against `num-bigint` at each width of `widths::<N>()` but zero
+    /// bits, on dividends built as the product of a quotient `q` and a divisor `d`, both within the
+    /// range of the width with their product, and sign-extended to `N` limbs, so that `q` is the
+    /// exact quotient. The divisors are 1, -1, 3, -3, `-2^k` for a few `k` below the width, the
+    /// width's `MIN` and seeded draws; for each divisor the quotients are 0, 1, -1, the largest and
+    /// the smallest whose product is within the range, and seeded draws between them. So the
+    /// width's `MIN` by -1 is no pair: its quotient is outside the range. At one bit the only pair
+    /// is `0 / -1`. A dividend that the divisor does not divide gives a value within the range. At
+    /// the full width and at three bits less, the edges by name: `MIN / 1`, `MIN / MIN`, `-1 / -1`
+    /// and `0 / d`, and `MIN / -1`, which wraps to `MIN`; and at zero bits, zero by zero is zero.
+    fn exact_quotients<const N: usize>() {
+      let mut rng = Rng(0x3d4a_9e21 ^ N as u64);
+      let draws = if cfg!(miri) { 1 } else { 2 };
+      let to_limbs = |value: &BigInt| bigint::to_limbs_of::<Limb, N>(value, true).expect("fits");
+      let quotient_of = |x: &BigInt, d: &BigInt, bits: u32| {
+        bigint::from_limbs(&exact_quotient_bits(&to_limbs(x), &to_limbs(d), bits), true)
+      };
+      let one = BigInt::from(1u8);
+      let minus_one = -&one;
+      for bits in widths::<N>().into_iter().filter(|&bits| bits > 0) {
+        let (min, max) = (bigint::min(bits, true), bigint::max(bits, true));
+        let within = |value: &BigInt| min <= *value && *value <= max;
+        let mut divisors = vec![
+          one.clone(),
+          minus_one.clone(),
+          BigInt::from(3u8),
+          BigInt::from(-3),
+          min.clone(),
+        ];
+        for k in [1, B - 1, B, B + 1, bits / 2, bits.saturating_sub(2)] {
+          if (1..bits).contains(&k) {
+            divisors.push(-(&one << k));
+          }
+        }
+        for _ in 0..draws {
+          divisors.push(bigint::wrap(
+            &bigint::from_limbs(&rng.signed::<N>(), true),
+            bits,
+            &min,
+          ));
+        }
+        divisors.retain(|d| within(d) && *d != BigInt::ZERO);
+        for d in &divisors {
+          // The quotients whose product with `d` is in range form an interval, which holds zero.
+          let (largest, smallest) = if *d > BigInt::ZERO {
+            (bigint::div_floor(&max, d), bigint::div_ceil(&min, d))
+          } else {
+            (bigint::div_floor(&min, d), bigint::div_ceil(&max, d))
+          };
+          let (largest, smallest) = (largest.min(max.clone()), smallest.max(min.clone()));
+          let span = &largest - &smallest + 1u8;
+          let mut quotients = vec![
+            BigInt::ZERO,
+            one.clone(),
+            minus_one.clone(),
+            largest,
+            smallest.clone(),
+          ];
+          for _ in 0..draws {
+            let draw = bigint::from_limbs(&rng.signed::<N>(), false);
+            quotients.push(&smallest + bigint::div_rem_euclid(&draw, &span).1);
+          }
+          for q in &quotients {
+            let product = q * d;
+            if !within(q) || !within(&product) {
+              continue;
+            }
+            assert_eq!(
+              quotient_of(&product, d, bits),
+              *q,
+              "{product} / {d} in {bits} bits"
+            );
+            // A divisor of magnitude 2 or more divides neither neighbour of a multiple of it.
+            if d.bits() > 1 {
+              for x in [&product + 1u8, &product - 1u8] {
+                if within(&x) {
+                  let quotient = exact_quotient_bits(&to_limbs(&x), &to_limbs(d), bits);
+                  assert!(fits_bits(&quotient, bits), "{x} / {d} in {bits} bits");
+                }
+              }
+            }
+          }
+        }
+      }
+      for bits in [B * N as u32, B * N as u32 - 3] {
+        let (min, max) = (bigint::min(bits, true), bigint::max(bits, true));
+        assert_eq!(quotient_of(&min, &one, bits), min, "MIN / 1 in {bits} bits");
+        assert_eq!(
+          quotient_of(&min, &min, bits),
+          one,
+          "MIN / MIN in {bits} bits"
+        );
+        assert_eq!(
+          quotient_of(&minus_one, &minus_one, bits),
+          one,
+          "-1 / -1 in {bits} bits"
+        );
+        for d in [&one, &minus_one, &min, &max] {
+          assert_eq!(
+            quotient_of(&BigInt::ZERO, d, bits),
+            BigInt::ZERO,
+            "0 / {d} in {bits} bits"
+          );
+        }
+        // The magnitude `2^(bits - 1)` of the quotient wraps to `MIN`.
+        assert_eq!(
+          quotient_of(&min, &minus_one, bits),
+          min,
+          "MIN / -1 in {bits} bits"
+        );
+      }
+      assert_eq!(exact_quotient_bits(&[0; N], &[0; N], 0), [0; N]);
+    }
+
+    /// `exact_quotient_bits` against `num-bigint` at one, two, three and eight limbs; with no limbs
+    /// there is nothing to divide, and the quotient is no limbs.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn exact_quotient_inverts_the_multiplication() {
+      exact_quotients::<1>();
+      exact_quotients::<2>();
+      exact_quotients::<3>();
+      exact_quotients::<8>();
+      assert_eq!(exact_quotient_bits::<0>(&[], &[], 0), []);
     }
 
     /// Checks `round_div(value, divisor, mode)` against rounding by distance.
