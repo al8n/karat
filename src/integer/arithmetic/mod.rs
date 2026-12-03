@@ -156,16 +156,23 @@ macro_rules! overflowing_table {
 }
 
 /// Passes the checked methods of `Uint` and `Int` to `$callback`, after the tokens of `$args`.
-// The unsafe blocks of the inherent `unchecked_*` methods, in `integer`, rely on the shape of
-// these rows. `checked_add`, `checked_sub`, `checked_mul`, `checked_neg`, `checked_shl` and
+// The unsafe blocks of the inherent `unchecked_*` methods, in `integer`, rely on these rows and on
+// the functions under them. `checked_add`, `checked_sub`, `checked_neg`, `checked_shl` and
 // `checked_shr` call `overflowing_*_bits` of the storage on the operands, with the amount of a
 // shift and then `Self::BITS`, and return `None` exactly when its flag is set; for the shifts the
 // flag is `rhs >= Bits`, set for every amount at zero bits. `unchecked_*` makes the same call on
 // the same storage and passes that flag to `assert_unchecked`, or at the full width of a native
 // integer calls the native `unchecked_*`, whose precondition is then that flag: either way it
-// assumes exactly what `checked_*` tests. `checked_div_exact` returns `Some` exactly when
-// `checked_div_exact_bits` does, and `unchecked_div_exact` unwraps that value. A change to the
-// call or to the flag of one of these rows requires revisiting those unsafe blocks.
+// assumes exactly what `checked_*` tests. A native storage does the same for `checked_mul`, and
+// its `unchecked_div_exact` unwraps the value on which `checked_div_exact` returns `Some`. An
+// array storage's `unchecked_mul` and `unchecked_div_exact` assume nothing: they check the
+// contract in a debug build alone and have no unsafe block. For the arrays the flags come from
+// these functions of the limb layers, in both layers: `overflowing_add`, `overflowing_sub`,
+// `wrapping_neg`, `zero_extend`, `fits_bits`, `sign_extend`, `is_negative`, `is_zero` and `eq`,
+// the `overflowing_add_bits`, `overflowing_sub_bits` and `overflowing_neg_bits` over them, and
+// `overflowing_shl_bits` and `overflowing_shr_bits`; for the native storages from the native
+// layers' `overflowing_*_bits` and `checked_div_exact_bits`. A change to one of those functions,
+// or to the call or the flag of one of these rows, requires revisiting those unsafe blocks.
 macro_rules! checked_table {
   ($callback:ident! $args:tt) => {
     $callback! { $args

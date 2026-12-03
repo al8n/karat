@@ -1864,10 +1864,12 @@ macro_rules! array_integers {
       pub const unsafe fn unchecked_mul(&self, rhs: &Self) -> Self {
         let (product, overflow) =
           int::unsigned::$lower::overflowing_mul_bits(&self.repr, &rhs.repr, Self::BITS);
-        // SAFETY: `overflow` is the flag on which `checked_mul` returns `None`, and the caller
-        // guarantees that it would return `Some`. Nothing else is assumed: `product` is the value
-        // that `wrapping_mul` returns.
-        unsafe { core::hint::assert_unchecked(!overflow) };
+        // The body has no unsafe code. The flag comes from the multiplication, and a hint on it
+        // would rest the soundness of this method on that code for nothing: no limb of the product
+        // depends on the flag. A debug build checks the contract, and a call that breaks it gets
+        // the wrapped product, as from the method of `UncheckedOps`. The contract is that of the
+        // native storages all the same.
+        debug_assert!(!overflow, "attempt to multiply with overflow");
         Self::wrap(product)
       }
 
@@ -1882,12 +1884,24 @@ macro_rules! array_integers {
       #[inline]
       #[track_caller]
       pub const unsafe fn unchecked_div_exact(&self, rhs: &Self) -> Self {
-        let quotient =
-          int::unsigned::$lower::checked_div_exact_bits(&self.repr, &rhs.repr, Self::BITS);
-        // SAFETY: `quotient` is the value on which `checked_div_exact` returns `Some`, and the
-        // caller guarantees that it would. Nothing else is assumed: the value it holds is the
-        // quotient that `checked_div_exact` returns.
-        Self::wrap(unsafe { quotient.unwrap_unchecked() })
+        debug_assert!(
+          int::unsigned::$lower::checked_div_exact_bits(&self.repr, &rhs.repr, Self::BITS)
+            .is_some(),
+          "attempt to divide exactly with a zero divisor, with overflow or with a remainder"
+        );
+        if int::unsigned::$lower::is_zero(&rhs.repr) {
+          $crate::integer::arithmetic::domain::div_by_zero();
+        }
+        // The body has no unsafe code. Hensel's division computes no remainder: it gives the exact
+        // quotient for a call that keeps the contract, and for any other some value of the width,
+        // which is not the truncated quotient that the method of `UncheckedOps` returns there.
+        // Nothing assumes the contract, so the code of the division does not bear on soundness. The
+        // contract is that of the native storages all the same.
+        Self::wrap(int::unsigned::$lower::exact_quotient_bits(
+          &self.repr,
+          &rhs.repr,
+          Self::BITS,
+        ))
       }
 
       /// Unchecked shift left: `self << rhs`, assuming that `rhs` is below `Bits`.
@@ -2145,10 +2159,12 @@ macro_rules! array_integers {
       pub const unsafe fn unchecked_mul(&self, rhs: &Self) -> Self {
         let (product, overflow) =
           int::signed::$upper::overflowing_mul_bits(&self.repr, &rhs.repr, Self::BITS);
-        // SAFETY: `overflow` is the flag on which `checked_mul` returns `None`, and the caller
-        // guarantees that it would return `Some`. Nothing else is assumed: `product` is the value
-        // that `wrapping_mul` returns.
-        unsafe { core::hint::assert_unchecked(!overflow) };
+        // The body has no unsafe code. The flag comes from the multiplication, and a hint on it
+        // would rest the soundness of this method on that code for nothing: no limb of the product
+        // depends on the flag. A debug build checks the contract, and a call that breaks it gets
+        // the wrapped product, as from the method of `UncheckedOps`. The contract is that of the
+        // native storages all the same.
+        debug_assert!(!overflow, "attempt to multiply with overflow");
         Self::wrap(product)
       }
 
@@ -2184,12 +2200,23 @@ macro_rules! array_integers {
       #[inline]
       #[track_caller]
       pub const unsafe fn unchecked_div_exact(&self, rhs: &Self) -> Self {
-        let quotient =
-          int::signed::$upper::checked_div_exact_bits(&self.repr, &rhs.repr, Self::BITS);
-        // SAFETY: `quotient` is the value on which `checked_div_exact` returns `Some`, and the
-        // caller guarantees that it would. Nothing else is assumed: the value it holds is the
-        // quotient that `checked_div_exact` returns.
-        Self::wrap(unsafe { quotient.unwrap_unchecked() })
+        debug_assert!(
+          int::signed::$upper::checked_div_exact_bits(&self.repr, &rhs.repr, Self::BITS).is_some(),
+          "attempt to divide exactly with a zero divisor, with overflow or with a remainder"
+        );
+        if int::signed::$upper::is_zero(&rhs.repr) {
+          $crate::integer::arithmetic::domain::div_by_zero();
+        }
+        // The body has no unsafe code. Hensel's division computes no remainder: it gives the exact
+        // quotient for a call that keeps the contract, and for any other some value of the width,
+        // which is not the truncated quotient that the method of `UncheckedOps` returns there.
+        // Nothing assumes the contract, so the code of the division does not bear on soundness. The
+        // contract is that of the native storages all the same.
+        Self::wrap(int::signed::$upper::exact_quotient_bits(
+          &self.repr,
+          &rhs.repr,
+          Self::BITS,
+        ))
       }
 
       /// Unchecked shift left: `self << rhs`, assuming that `rhs` is below `Bits`.
