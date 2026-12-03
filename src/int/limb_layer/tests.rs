@@ -1015,8 +1015,8 @@ macro_rules! limb_layer_tests {
       for dn in 2..=6 {
         for case in 0..count {
           // Each run of 20 cases takes every kind of divisor with every kind of dividend, at one
-          // length of the dividend.
-          let nn = dn + (case / 20) % (dn + 3);
+          // length of the dividend. Miri's 10 cases make no run, and take a length each.
+          let nn = dn + (if cfg!(miri) { case } else { case / 20 }) % (dn + 3);
           let mut dp: Vec<Limb> = match case % 4 {
             0 => vec![Limb::MAX; dn],
             1 => vec![0; dn],
@@ -1668,7 +1668,7 @@ macro_rules! limb_layer_tests {
       assert_eq!(buf, expected.as_bytes());
     }
 
-    /// A zero divisor fails as native division does, in the single-limb division that it takes.
+    /// A zero divisor fails as native division does, before any limb of it is read.
     #[test]
     #[should_panic(expected = "attempt to divide by zero")]
     fn division_by_zero_panics() {
