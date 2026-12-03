@@ -398,8 +398,9 @@ FEATURES
     `unchecked_shr`, and `unchecked_neg` for `Int`, as `const unsafe fn`s of every storage: the
     caller guarantees that the `checked_*` method of the same operation would return `Some`, and the
     behavior is undefined otherwise. In the array storages `unchecked_div_exact` computes the exact
-    quotient by Hensel's division, from the low limbs, with no remainder, and in the native ones the
-    checked quotient, as the native method is unstable.
+    quotient by Hensel's division, from the low limbs, with no remainder, or at one limb by the
+    limb's own division, and in the native ones the checked quotient, as the native method is
+    unstable.
   - The operators `+`, `-` and `*` in every form of values and references, `+=`, `-=` and `*=` for
     a value and a reference, `-` for `Int`, `Sum`, and `Product` where `ONE` exists, for every
     storage. On overflow they repeat a native overflow, so that `overflow-checks` decides whether

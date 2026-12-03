@@ -18,7 +18,7 @@
 //! their bodies name the panics by the full paths `$crate::integer::arithmetic::overflow` and
 //! `$crate::integer::arithmetic::domain`. The unchecked tables serve only the traits, whose bodies
 //! compute the overflowing or the checked method and check it with a debug assertion: they never
-//! call the inherent `unchecked_*` methods, which each storage writes out with their unsafe blocks.
+//! call the inherent `unchecked_*` methods, which each storage writes out.
 //! The operators are implemented once for every storage. `+`, `-`, `*` and the negation compute
 //! with the sealed storage methods on the inline storages that the operands lend, and repeat an
 //! overflow in a native operation, so that `overflow-checks` decides whether they panic: on two
@@ -42,9 +42,9 @@ use crate::{
 };
 
 /// Passes the overflowing methods of `Uint` and `Int` to `$callback`, after the tokens of `$args`.
-// The rows of `checked_table!` and the inherent `unchecked_*` methods make the calls of these
-// rows, so that `unchecked_*` returns the value of `wrapping_*`; the safety of `unchecked_*` rests
-// on the flags of those calls, as `checked_table!` explains.
+// The rows of `checked_table!` and the inherent `unchecked_*` methods make the calls of these rows,
+// so that `unchecked_*` returns the value of `wrapping_*`; the safety of the `unchecked_*` methods
+// that have an unsafe block rests on the flags of those calls, as `checked_table!` explains.
 macro_rules! overflowing_table {
   ($callback:ident! $args:tt) => {
     $callback! { $args

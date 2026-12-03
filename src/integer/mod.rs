@@ -1892,11 +1892,12 @@ macro_rules! array_integers {
         if int::unsigned::$lower::is_zero(&rhs.repr) {
           $crate::integer::arithmetic::domain::div_by_zero();
         }
-        // The body has no unsafe code. Hensel's division computes no remainder: it gives the exact
-        // quotient for a call that keeps the contract, and for any other some value of the width,
-        // which is not the truncated quotient that the method of `UncheckedOps` returns there.
-        // Nothing assumes the contract, so the code of the division does not bear on soundness. The
-        // contract is that of the native storages all the same.
+        // The body has no unsafe code. Hensel's division, or at one limb the limb's own division,
+        // computes no remainder: it gives the exact quotient for a call that keeps the contract,
+        // and for any other some value of the width, which need not be the truncated quotient that
+        // the method of `UncheckedOps` returns there. Nothing assumes the contract, so the code of
+        // the division does not bear on soundness. The contract is that of the native storages all
+        // the same.
         Self::wrap(int::unsigned::$lower::exact_quotient_bits(
           &self.repr,
           &rhs.repr,
@@ -2207,11 +2208,12 @@ macro_rules! array_integers {
         if int::signed::$upper::is_zero(&rhs.repr) {
           $crate::integer::arithmetic::domain::div_by_zero();
         }
-        // The body has no unsafe code. Hensel's division computes no remainder: it gives the exact
-        // quotient for a call that keeps the contract, and for any other some value of the width,
-        // which is not the truncated quotient that the method of `UncheckedOps` returns there.
-        // Nothing assumes the contract, so the code of the division does not bear on soundness. The
-        // contract is that of the native storages all the same.
+        // The body has no unsafe code. Hensel's division, or at one limb the limb's own division,
+        // computes no remainder: it gives the exact quotient for a call that keeps the contract,
+        // and for any other some value of the width, which need not be the truncated quotient that
+        // the method of `UncheckedOps` returns there. Nothing assumes the contract, so the code of
+        // the division does not bear on soundness. The contract is that of the native storages all
+        // the same.
         Self::wrap(int::signed::$upper::exact_quotient_bits(
           &self.repr,
           &rhs.repr,
