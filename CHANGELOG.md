@@ -393,7 +393,10 @@ FEATURES
     an unoptimized build, its panic reports a line in `core`, and an overflowing `pow` in a constant
     fails to compile in every build. `div_exact` follows the behavior of the native method, which is
     unstable and computes the remainder first: a zero divisor and `MIN / -1` panic with the messages
-    of the remainder.
+    of the remainder. An array of limbs divides by the reciprocal of the divisor's top limbs, after
+    Möller and Granlund's division by invariant integers, so that `[u64; N]` takes no division of
+    two limbs by one. The reciprocals of the powers of ten that a limb holds are constants, which
+    the decimal digits of an array divide by.
   - `unchecked_add`, `unchecked_sub`, `unchecked_mul`, `unchecked_div_exact`, `unchecked_shl` and
     `unchecked_shr`, and `unchecked_neg` for `Int`, as `const unsafe fn`s of every storage: the
     caller guarantees that the `checked_*` method of the same operation would return `Some`, and the
