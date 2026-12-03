@@ -1,7 +1,8 @@
 //! Lower layer for `[u8; N]`: unsigned integers of `N` limbs of `B = 8` bits, least significant
 //! first.
 //!
-//! `limb_layer!` generates the layer from the two functions below, which compute in `u16`.
+//! `limb_layer!` generates the layer from the three functions below, which compute in `u16`, the
+//! reciprocal by one division.
 
 use super::limb_layer::limb_layer;
 
@@ -25,7 +26,20 @@ const fn div_rem_wide(high: u8, low: u8, divisor: u8) -> (u8, u8) {
   ((wide / divisor as u16) as u8, (wide % divisor as u16) as u8)
 }
 
-limb_layer!(unsigned limb: u8, carrying_mul_add: carrying_mul_add, div_rem_wide: div_rem_wide);
+/// The reciprocal of `d`, whose top bit is set: `(2^16 - 1) / d - 2^8`, the factor by which the
+/// layer divides by `d` with products. One division of two limbs by one, `(!d, MAX)` by `d`.
+#[inline]
+const fn reciprocal(d: u8) -> u8 {
+  let wide = (!d as u16) << 8 | u8::MAX as u16;
+  (wide / d as u16) as u8
+}
+
+limb_layer!(
+  unsigned limb: u8,
+  carrying_mul_add: carrying_mul_add,
+  div_rem_wide: div_rem_wide,
+  reciprocal: reciprocal
+);
 
 // Pins the derived step to 2 digits, the most that a `u8` holds, and the bound on the digits of a
 // limb to 3. A smaller step or a larger bound would give the same results with more limb operations

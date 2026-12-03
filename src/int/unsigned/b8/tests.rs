@@ -14,8 +14,9 @@ native_oracle!(unsigned four_limbs_match_u32, u32, 4);
 native_oracle!(unsigned eight_limbs_match_u64, u64, 8);
 native_oracle!(unsigned sixteen_limbs_match_u128, u128, 16);
 
-/// Steps whose window has the top divisor limb on top, where the quotient of the window's top two
-/// limbs by that limb is `2^8` or `2^8 + 1`.
+/// Steps whose window has the divisor's top limb on top, where the quotient of the window's top two
+/// limbs by that limb, `2^8` or `2^8 + 1`, does not fit a limb, and the three-by-two step divides
+/// the window as any other.
 #[test]
 fn division_estimates_reach_two_pow_8() {
   division_with_equal_top_limbs();
@@ -103,6 +104,90 @@ fn every_one_limb_value_matches_u8() {
   }
   for bits in 0..=8 {
     assert_eq!(max_of_bits::<1>(bits), [((1u32 << bits) - 1) as u8]);
+  }
+}
+
+/// The two-by-one step at every divisor whose top bit is set and every low limb, with the high
+/// limbs 0, 1, half the divisor and one below it, against `u16`: 131,072 steps.
+#[test]
+fn two_by_one_steps_match_u16() {
+  for d in 128..=u8::MAX {
+    let v = reciprocal(d);
+    for u1 in [0, 1, d / 2, d - 1] {
+      for u0 in 0..=u8::MAX {
+        let dividend = u16::from(u1) << 8 | u16::from(u0);
+        let divisor = u16::from(d);
+        assert_eq!(
+          div_2by1(u1, u0, d, v),
+          ((dividend / divisor) as u8, (dividend % divisor) as u8),
+          "{dividend} / {d}"
+        );
+      }
+    }
+  }
+}
+
+/// `div_rem_limb` of three limbs, which divides by the reciprocal, against `u32`: every low limb
+/// under a top limb of 1, 128 or 255 and a middle limb of 0, 1, 128 or 255, by every divisor,
+/// 783,360 divisions, or under Miri every 7th low limb and every 61st divisor, with the ends that a
+/// stride may skip.
+#[test]
+fn three_limbs_by_every_divisor_match_u32() {
+  let (low_step, divisor_step) = if cfg!(miri) { (7, 61) } else { (1, 1) };
+  let lows = bigint::with_ends((0..=u8::MAX).step_by(low_step), [0, u8::MAX]);
+  let divisors = bigint::with_ends((1..=u8::MAX).step_by(divisor_step), [1, 128, u8::MAX]);
+  for top in [1, 128, u8::MAX] {
+    for middle in [0, 1, 128, u8::MAX] {
+      for &low in &lows {
+        let value = u32::from_le_bytes([low, middle, top, 0]);
+        for &divisor in &divisors {
+          let [q0, q1, q2, _] = (value / u32::from(divisor)).to_le_bytes();
+          assert_eq!(
+            div_rem_limb(&[low, middle, top], divisor),
+            ([q0, q1, q2], (value % u32::from(divisor)) as u8),
+            "{value} / {divisor}"
+          );
+        }
+      }
+    }
+  }
+}
+
+/// `reciprocal_pair` and `quotient_limb` at every pair whose top bit is set, against `u32`: the
+/// windows whose top two limbs are `(0, 0)`, `(0, MAX)`, `(d1 - 1, MAX)`, and when `d0 > 0`
+/// `(d1, 0)` and `(d1, d0 - 1)`, over the low limbs 0, 1 and `MAX`, 490,752 steps, or under Miri
+/// every 61st pair.
+#[test]
+fn quotient_limb_at_every_u8_pair() {
+  let step = if cfg!(miri) { 61 } else { 1 };
+  for pair in (0x8000..=u16::MAX).step_by(step) {
+    let [d0, d1] = pair.to_le_bytes();
+    let divisor = u32::from(pair);
+    let v = reciprocal_pair(d1, d0);
+    assert_eq!(
+      u32::from(v),
+      ((1 << 24) - 1) / divisor - (1 << 8),
+      "{pair:#x}"
+    );
+    let mut tops = vec![(0, 0), (0, u8::MAX), (d1 - 1, u8::MAX)];
+    if d0 > 0 {
+      tops.extend([(d1, 0), (d1, d0 - 1)]);
+    }
+    for (u2, u1) in tops {
+      for u0 in [0, 1, u8::MAX] {
+        let window = u32::from_le_bytes([u0, u1, u2, 0]);
+        let remainder = window % divisor;
+        assert_eq!(
+          quotient_limb(u2, u1, u0, d1, d0, v),
+          (
+            (window / divisor) as u8,
+            (remainder >> 8) as u8,
+            remainder as u8
+          ),
+          "{window:#x} / {pair:#x}"
+        );
+      }
+    }
   }
 }
 

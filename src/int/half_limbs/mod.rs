@@ -1,4 +1,5 @@
-//! The two primitives of `limb_layer!` for a limb type with no native integer of twice its width.
+//! Two primitives of `limb_layer!`, the product and the division in twice the bits of a limb, for a
+//! limb type with no native integer of that width.
 //!
 //! A limb of `B` bits is split into two digits of `H = B / 2` bits, each held in the limb type, so
 //! that every product of two digits and every quotient by a digit is an operation of the limb type.

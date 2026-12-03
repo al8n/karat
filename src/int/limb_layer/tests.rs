@@ -414,6 +414,60 @@ macro_rules! limb_layer_tests {
       division_by_every_power::<8>();
     }
 
+    /// Each entry of `POW10_RECIPROCALS`, the power `10^k` at index `k - 1`, against `num-bigint`:
+    /// the shifted power `d` has its top bit set and is `10^k` shifted left by the entry's shift,
+    /// which together fix the shift, and the entry's reciprocal is `reciprocal(d)` and
+    /// `(2^(2B) - 1) / d - 2^B`.
+    #[test]
+    fn powers_of_ten_have_their_reciprocals() {
+      assert_eq!(POW10_RECIPROCALS.len(), MAX_STEP as usize);
+      let numerator = (BigInt::from(1u8) << (2 * B)) - 1u8;
+      let base = BigInt::from(1u8) << B;
+      for k in 1..=MAX_STEP {
+        let (d, shift, v) = POW10_RECIPROCALS[k as usize - 1];
+        assert!(d >= HIGH, "10^{k}");
+        assert_eq!(BigInt::from(d), bigint::pow10(k) << shift, "10^{k}");
+        assert_eq!(v, reciprocal(d), "10^{k}");
+        assert_eq!(
+          BigInt::from(v),
+          &numerator / BigInt::from(d) - &base,
+          "10^{k}"
+        );
+      }
+    }
+
+    /// Checks `div_rem_limb_by` by each entry of `POW10_RECIPROCALS` against `num-bigint` at `N`
+    /// limbs: zero, `MAX`, and two seeded draws of each length from one limb to `N`.
+    fn division_by_each_power_of_ten<const N: usize>() {
+      let mut rng = Rng(0x10f0_d1f5 ^ N as u64);
+      let mut values = vec![[0; N], [Limb::MAX; N]];
+      for length in 1..=N {
+        values.extend([rng.significant::<N>(length), rng.significant::<N>(length)]);
+      }
+      for k in 1..=MAX_STEP {
+        let (d, shift, v) = POW10_RECIPROCALS[k as usize - 1];
+        let power = bigint::pow10(k);
+        for value in &values {
+          let big_value = bigint::from_limbs(value, false);
+          let (quotient, remainder) = div_rem_limb_by(value, significant_limbs(value), d, shift, v);
+          assert_eq!(
+            (bigint::from_limbs(&quotient, false), BigInt::from(remainder)),
+            (&big_value / &power, &big_value % &power),
+            "{value:x?} / 10^{k}"
+          );
+        }
+      }
+    }
+
+    #[test]
+    fn division_by_each_power_of_ten_for_every_width() {
+      division_by_each_power_of_ten::<1>();
+      division_by_each_power_of_ten::<2>();
+      division_by_each_power_of_ten::<3>();
+      division_by_each_power_of_ten::<4>();
+      division_by_each_power_of_ten::<8>();
+    }
+
     fn digits_of_the_limits<const N: usize>() {
       for value in [[0; N], [Limb::MAX; N], boundary::<N>(N - 1)] {
         let expected = bigint::from_limbs(&value, false).to_string();
@@ -580,36 +634,41 @@ macro_rules! limb_layer_tests {
       division_against_big_integers::<8>();
     }
 
-    /// The add-back step of Algorithm D, each reached exactly once and past the shortcut for a
-    /// dividend below the divisor. Both divisors have three significant limbs: with two, the
-    /// correction by the next divisor limb is exact and nothing is ever added back.
+    /// The add-back step of the schoolbook division, each reached exactly once and past the
+    /// shortcut for a dividend below the divisor. Both divisors have three significant limbs: with
+    /// two, the three-by-two step is exact for the whole window and nothing is ever added back.
     #[test]
     fn division_adds_back() {
       const MAX: Limb = Limb::MAX;
-      // Two steps with shift 0. The second estimates 8, which passes the test with the second
-      // divisor limb, zero, but the third divisor limb makes the subtraction borrow.
+      // One step with shift 0. The three-by-two step gives 8 from the window's top three limbs, but
+      // the divisor's lowest limb makes the subtraction borrow.
       let a = [MAX - 9, 7, 0, 4];
       let b = [MAX, 0, HIGH, 0];
       assert_eq!(div_rem(&a, &b), ([7, 0, 0, 0], [MAX - 2, 0, HIGH, 0]));
       check_division(&a, &b);
-      // A divisor as wide as the dividend: one step, with shift `B - 1`, which estimates 2.
+      // A divisor as wide as the dividend: one step, with shift `B - 1`, whose three-by-two step
+      // gives 2.
       let a = [MAX - 2, 1, 2];
       let b = [MAX, 0, 1];
       assert_eq!(div_rem(&a, &b), ([1, 0, 0], [MAX - 1, 0, 1]));
       check_division(&a, &b);
     }
 
-    /// Steps whose window has the top divisor limb on top, so that the quotient of the window's
-    /// top two limbs by that limb is `2^B` or `2^B + 1`, and the estimate starts at `2^B - 1`.
+    /// Steps whose window has the divisor's top limb on top, where the quotient of the window's top
+    /// two limbs by that limb does not fit a limb. The three-by-two step divides such a window as
+    /// any other, since its top two limbs are below the divisor's pair, and gives `2^B - 2` and
+    /// `2^B - 1`, each in one step: neither takes the branch for equal top limbs, which needs the
+    /// top two limbs equal.
     fn division_with_equal_top_limbs() {
       const MAX: Limb = Limb::MAX;
-      // The first step estimates 1 and corrects it to 0, leaving the top limb `HIGH`: in the
-      // second step, the quotient of the top two limbs is `2^B`.
+      // One step: the window `(HIGH, 0, 0)`, whose top two limbs divided by `HIGH` give `2^B`, has
+      // the quotient limb `2^B - 2`.
       let a = [0, 0, HIGH];
       let b = [MAX, HIGH, 0];
       assert_eq!(div_rem(&a, &b), ([MAX - 1, 0, 0], [MAX - 1, 2, 0]));
       check_division(&a, &b);
-      // The same with `HIGH + 5` below the top limb: the quotient is `2^B + 1`.
+      // The same with `HIGH + 5` below the top limb, where the top two limbs divided by `HIGH` give
+      // `2^B + 1`: the quotient limb is `2^B - 1`.
       let a = [7, HIGH + 5, HIGH];
       assert_eq!(div_rem(&a, &b), ([MAX, 0, 0], [6, 7, 0]));
       check_division(&a, &b);
@@ -671,6 +730,513 @@ macro_rules! limb_layer_tests {
       division_edges::<6>();
       division_edges::<7>();
       division_edges::<8>();
+    }
+
+    /// `reciprocal(d)` against `(2^(2B) - 1) / d - 2^B` in `num-bigint`: every divisor whose top
+    /// bit is set for limbs of up to 16 bits, and for wider ones `HIGH`, `MAX`, `HIGH` with each
+    /// other bit set and `MAX` with each other bit clear, the top `2^12` divisors, the divisors
+    /// from `2^B - 2^24` up at a stride of 4093, where algorithm 3 wraps the sum that forms `v3`
+    /// for limbs of 64 bits, for those limbs the first and the last divisor that each entry of its
+    /// table serves, and seeded draws. `MAX` is the divisor that catches a plain operation where
+    /// algorithm 3 wraps. The divisors are built in `u128`, so that no constant leaves a narrow
+    /// limb.
+    #[test]
+    fn reciprocals_of_every_kind_of_divisor() {
+      let numerator = (BigInt::from(1u8) << (2 * B)) - 1u8;
+      let base = BigInt::from(1u8) << B;
+      let check = |d: Limb| {
+        assert_eq!(
+          BigInt::from(reciprocal(d)),
+          &numerator / BigInt::from(d) - &base,
+          "{d:#x}"
+        );
+      };
+      if B <= 16 {
+        for d in HIGH..=Limb::MAX {
+          check(d);
+        }
+        return;
+      }
+      check(HIGH);
+      check(Limb::MAX);
+      for k in 0..B - 1 {
+        check(HIGH | 1 << k);
+        check(Limb::MAX ^ 1 << k);
+      }
+      for k in 0u128..1 << 12 {
+        check((Limb::MAX as u128 - k) as Limb);
+      }
+      for k in (0u128..1 << 24).step_by(4093) {
+        check((Limb::MAX as u128 - k) as Limb);
+      }
+      if B == 64 {
+        for t in 256u128..512 {
+          check((t << 55) as Limb);
+          check(((t << 55) | ((1 << 55) - 1)) as Limb);
+        }
+      }
+      let mut rng = Rng(0x7ec1_9f0c);
+      let count = if cfg!(miri) { 100 } else { 10_000 };
+      for _ in 0..count {
+        check(rng.limb() | HIGH);
+      }
+    }
+
+    /// `div_2by1` against `num-bigint`, at the divisors `HIGH`, `HIGH + 1`, `MAX - 1`, `MAX` and
+    /// seeded draws with the top bit set, the high limbs 0, 1, half the divisor and one below it,
+    /// and the low limbs 0, 1, `MAX` and a draw.
+    #[test]
+    fn two_by_one_steps() {
+      let mut rng = Rng(0x2b1d_1f5e);
+      let mut divisors = vec![HIGH, HIGH + 1, Limb::MAX - 1, Limb::MAX];
+      let count = if cfg!(miri) { 4 } else { 200 };
+      divisors.extend((0..count).map(|_| rng.limb() | HIGH));
+      for d in divisors {
+        let (v, big_divisor) = (reciprocal(d), BigInt::from(d));
+        for u1 in [0, 1, d / 2, d - 1] {
+          for u0 in [0, 1, Limb::MAX, rng.limb()] {
+            let dividend = bigint::from_limbs(&[u0, u1], false);
+            let (quotient, remainder) = div_2by1(u1, u0, d, v);
+            assert_eq!(
+              (BigInt::from(quotient), BigInt::from(remainder)),
+              (&dividend / &big_divisor, &dividend % &big_divisor),
+              "{u1:#x}:{u0:#x} / {d:#x}"
+            );
+          }
+        }
+      }
+    }
+
+    /// Checks `div_rem_limb` against `num-bigint` at `N` limbs, at values of every significant
+    /// length, so that it divides below `RECIPROCAL_LIMBS`, at it and above it for every limb type:
+    /// zero, and one, `HIGH` and `MAX` in every limb, each limb boundary, each run of all-ones
+    /// limbs from the lowest, and two seeded draws of each length; by 1, 2, 3, 7, `HIGH - 1`,
+    /// `HIGH`, `HIGH + 1`, `MAX` and seeded draws.
+    fn short_dividends_by_one_limb<const N: usize>() {
+      let mut rng = Rng(0x5407_d1f5 ^ N as u64);
+      let mut values = vec![[0; N], [1; N], [HIGH; N], [Limb::MAX; N]];
+      for k in 0..N {
+        values.extend([boundary::<N>(k), ones_below::<N>(k + 1)]);
+      }
+      for length in 0..=N {
+        values.extend([rng.significant::<N>(length), rng.significant::<N>(length)]);
+      }
+      let mut divisors = vec![1, 2, 3, 7, HIGH - 1, HIGH, HIGH + 1, Limb::MAX];
+      let count = if cfg!(miri) { 2 } else { 20 };
+      divisors.extend((0..count).map(|_| rng.limb().max(1)));
+      for value in &values {
+        let big_value = bigint::from_limbs(value, false);
+        for &divisor in &divisors {
+          let big_divisor = BigInt::from(divisor);
+          let (quotient, remainder) = div_rem_limb(value, divisor);
+          assert_eq!(
+            (bigint::from_limbs(&quotient, false), BigInt::from(remainder)),
+            (&big_value / &big_divisor, &big_value % &big_divisor),
+            "{value:x?} / {divisor:#x}"
+          );
+        }
+      }
+    }
+
+    #[test]
+    fn short_dividends_by_one_limb_for_every_width() {
+      short_dividends_by_one_limb::<1>();
+      short_dividends_by_one_limb::<2>();
+      short_dividends_by_one_limb::<3>();
+      short_dividends_by_one_limb::<4>();
+    }
+
+    /// A value of one significant limb divides as the limb itself, alone and under three zero
+    /// limbs, through `div_rem_limb` and through `div_rem` by a divisor of one significant limb,
+    /// against `num-bigint`: at `MAX / 1`, `MAX / MAX`, `1 / MAX`, `(MAX - 1) / MAX` and
+    /// `HIGH / 3`, and at seeded draws.
+    #[test]
+    fn one_limb_divides_as_the_limb() {
+      fn check<const N: usize>(x: Limb, d: Limb) {
+        let mut value = [0; N];
+        value[0] = x;
+        let mut divisor = [0; N];
+        divisor[0] = d;
+        let (big_x, big_d) = (BigInt::from(x), BigInt::from(d));
+        let expected = (&big_x / &big_d, &big_x % &big_d);
+        let (quotient, remainder) = div_rem_limb(&value, d);
+        assert_eq!(
+          (bigint::from_limbs(&quotient, false), BigInt::from(remainder)),
+          expected,
+          "{x:#x} / {d:#x} in {N} limbs"
+        );
+        let (quotient, remainder) = div_rem(&value, &divisor);
+        assert_eq!(
+          (
+            bigint::from_limbs(&quotient, false),
+            bigint::from_limbs(&remainder, false)
+          ),
+          expected,
+          "{x:#x} / {d:#x} in {N} limbs"
+        );
+      }
+      let mut pairs = vec![
+        (Limb::MAX, 1),
+        (Limb::MAX, Limb::MAX),
+        (1, Limb::MAX),
+        (Limb::MAX - 1, Limb::MAX),
+        (HIGH, 3),
+      ];
+      let mut rng = Rng(0x1ed1_f1b0);
+      let count = if cfg!(miri) { 20 } else { 1000 };
+      pairs.extend((0..count).map(|_| (rng.limb(), rng.limb().max(1))));
+      for (x, d) in pairs {
+        check::<1>(x, d);
+        check::<4>(x, d);
+      }
+    }
+
+    /// Checks `div_rem_limb_by` against `num-bigint` at `N` limbs and at every length from none to
+    /// `N`, below `RECIPROCAL_LIMBS` too, where `div_rem_limb` never takes it and the powers of ten
+    /// do: a seeded draw of each length and the length's limbs all ones, by 1, 3, 10, `HIGH`, `MAX`
+    /// and seeded draws, each given as the division takes it.
+    fn reciprocal_division_at_every_length<const N: usize>() {
+      let mut rng = Rng(0xd1f5_b1e5 ^ N as u64);
+      let mut divisors = vec![1, 3, 10, HIGH, Limb::MAX];
+      let count = if cfg!(miri) { 2 } else { 20 };
+      divisors.extend((0..count).map(|_| rng.limb().max(1)));
+      for length in 0..=N {
+        for value in [rng.significant::<N>(length), ones_below::<N>(length)] {
+          let big_value = bigint::from_limbs(&value, false);
+          for &divisor in &divisors {
+            let shift = divisor.leading_zeros();
+            let d = divisor << shift;
+            let big_divisor = BigInt::from(divisor);
+            let (quotient, remainder) = div_rem_limb_by(&value, length, d, shift, reciprocal(d));
+            assert_eq!(
+              (bigint::from_limbs(&quotient, false), BigInt::from(remainder)),
+              (&big_value / &big_divisor, &big_value % &big_divisor),
+              "{value:x?} / {divisor:#x}"
+            );
+          }
+        }
+      }
+    }
+
+    #[test]
+    fn reciprocal_division_at_every_length_for_every_width() {
+      reciprocal_division_at_every_length::<1>();
+      reciprocal_division_at_every_length::<2>();
+      reciprocal_division_at_every_length::<3>();
+      reciprocal_division_at_every_length::<4>();
+    }
+
+    /// A zero divisor of one limb fails as native division does, before any reciprocal: four
+    /// limbs take the reciprocal's path for every limb type.
+    #[test]
+    #[should_panic(expected = "attempt to divide by zero")]
+    fn division_by_a_zero_limb_panics() {
+      let _ = div_rem_limb(&[1, 2, 3, 4], 0);
+    }
+
+    /// A zero divisor of one limb fails for a zero value too, which the division of a short value
+    /// would otherwise not divide at all.
+    #[test]
+    #[should_panic(expected = "attempt to divide by zero")]
+    fn zero_by_a_zero_limb_panics() {
+      let _ = div_rem_limb(&[0; 4], 0);
+    }
+
+    /// A divisor of no limbs is zero, and fails as native division does, before any limb is read.
+    #[test]
+    #[should_panic(expected = "attempt to divide by zero")]
+    fn division_with_no_limbs_panics() {
+      const NONE: [Limb; 0] = [];
+      let _ = div_rem(&NONE, &NONE);
+    }
+
+    /// `reciprocal_pair` against `(2^(3B) - 1) / (d1 * 2^B + d0) - 2^B`, and `quotient_limb`
+    /// against the division of the window by the pair, in `num-bigint`: the pairs `(HIGH, 0)`,
+    /// `(HIGH, MAX)`, `(MAX, 0)`, `(MAX, MAX)` and seeded draws with the top bit set, and windows
+    /// whose top two limbs are `(0, 0)`, `(0, MAX)`, one below the pair, `(d1, 0)` when `d0 > 0`
+    /// and a seeded draw below the pair, over the low limbs 0, 1, `MAX` and a draw.
+    #[test]
+    fn quotient_limbs_against_big_integers() {
+      let numerator = (BigInt::from(1u8) << (3 * B)) - 1u8;
+      let base = BigInt::from(1u8) << B;
+      let mut rng = Rng(0x3b2d_1f5e);
+      let mut pairs = vec![
+        (HIGH, 0),
+        (HIGH, Limb::MAX),
+        (Limb::MAX, 0),
+        (Limb::MAX, Limb::MAX),
+      ];
+      let count = if cfg!(miri) { 20 } else { 2000 };
+      pairs.extend((0..count).map(|_| (rng.limb() | HIGH, rng.limb())));
+      for (d1, d0) in pairs {
+        let divisor = bigint::from_limbs(&[d0, d1], false);
+        let v = reciprocal_pair(d1, d0);
+        assert_eq!(
+          BigInt::from(v),
+          &numerator / &divisor - &base,
+          "({d1:#x}, {d0:#x})"
+        );
+        // The largest top below the pair, `(d1, d0) - 1`.
+        let below = if d0 > 0 {
+          (d1, d0 - 1)
+        } else {
+          (d1 - 1, Limb::MAX)
+        };
+        let mut tops = vec![(0, 0), (0, Limb::MAX), below, (rng.limb() % d1, rng.limb())];
+        if d0 > 0 {
+          tops.push((d1, 0));
+        }
+        for (u2, u1) in tops {
+          for u0 in [0, 1, Limb::MAX, rng.limb()] {
+            let window = bigint::from_limbs(&[u0, u1, u2], false);
+            let (quotient, r1, r0) = quotient_limb(u2, u1, u0, d1, d0, v);
+            assert_eq!(
+              (BigInt::from(quotient), bigint::from_limbs(&[r0, r1], false)),
+              (&window / &divisor, &window % &divisor),
+              "({u2:#x}, {u1:#x}, {u0:#x}) / ({d1:#x}, {d0:#x})"
+            );
+          }
+        }
+      }
+    }
+
+    /// `divide_schoolbook` on slices against `num-bigint`: the returned limb above the limbs that
+    /// it leaves from index `dn` is the quotient, and the limbs below `dn` are the remainder. The
+    /// divisors have 2 to 6 limbs and the top bit set: all ones, `HIGH` above zero limbs, `HIGH`
+    /// above zero limbs above `MAX`, and seeded draws. The dividends have from as many limbs to two
+    /// more than twice as many: seeded draws, all ones, and draws whose top `dn` limbs are the
+    /// divisor, one more where it has `dn` limbs, and one less, which make the returned limb 1, 1
+    /// and 0 with no zero limb above the dividend. 300 cases for each divisor length, or 10 under
+    /// Miri.
+    #[test]
+    fn schoolbook_against_big_integers() {
+      let mut rng = Rng(0x5c4b_d1f5);
+      let count = if cfg!(miri) { 10 } else { 300 };
+      for dn in 2..=6 {
+        for case in 0..count {
+          // Each run of 20 cases takes every kind of divisor with every kind of dividend, at one
+          // length of the dividend. Miri's 10 cases make no run, and take a length each.
+          let nn = dn + (if cfg!(miri) { case } else { case / 20 }) % (dn + 3);
+          let mut dp: Vec<Limb> = match case % 4 {
+            0 => vec![Limb::MAX; dn],
+            1 => vec![0; dn],
+            2 => {
+              let mut dp = vec![0; dn];
+              dp[0] = Limb::MAX;
+              dp
+            }
+            _ => (0..dn).map(|_| rng.limb()).collect(),
+          };
+          dp[dn - 1] |= HIGH;
+          let kind = (case / 4) % 5;
+          let mut np: Vec<Limb> = if kind == 1 {
+            vec![Limb::MAX; nn]
+          } else {
+            (0..nn).map(|_| rng.limb()).collect()
+          };
+          if kind >= 2 {
+            let top = &mut np[nn - dn..];
+            top.copy_from_slice(&dp);
+            if kind == 3 {
+              // One more: the limbs below the lowest that is not all ones wrap to zero.
+              let Some(i) = top.iter().position(|&limb| limb != Limb::MAX) else {
+                // One more than all ones has `dn + 1` limbs.
+                continue;
+              };
+              top[i] += 1;
+              top[..i].fill(0);
+            } else if kind == 4 {
+              // One less: the limbs below the lowest that is not zero wrap to all ones.
+              let i = top.iter().position(|&limb| limb != 0).expect("a nonzero divisor");
+              top[i] -= 1;
+              top[..i].fill(Limb::MAX);
+            }
+          }
+          let (dividend, divisor) = (
+            bigint::from_limbs(&np, false),
+            bigint::from_limbs(&dp, false),
+          );
+          let high = divide_schoolbook(&mut np, &dp, reciprocal_pair(dp[dn - 1], dp[dn - 2]));
+          let quotient = (BigInt::from(high) << (B * (nn - dn) as u32))
+            + bigint::from_limbs(&np[dn..], false);
+          assert_eq!(quotient, &dividend / &divisor, "{dividend:#x} / {divisor:#x}");
+          assert_eq!(
+            bigint::from_limbs(&np[..dn], false),
+            &dividend % &divisor,
+            "{dividend:#x} % {divisor:#x}"
+          );
+          match kind {
+            2 | 3 => assert_eq!(high, 1, "{dividend:#x} / {divisor:#x}"),
+            4 => assert_eq!(high, 0, "{dividend:#x} / {divisor:#x}"),
+            _ => {}
+          }
+        }
+      }
+    }
+
+    /// The three branches of a step of the schoolbook division at four limbs, through `div_rem`
+    /// against their values and `num-bigint`.
+    #[test]
+    fn division_branches() {
+      const MAX: Limb = Limb::MAX;
+      let b = [MAX, 0, HIGH, 0];
+      // The step gives 2 from the window's top three limbs, and the divisor's lowest limb makes the
+      // subtraction borrow: it adds back.
+      let a = [0, 0, 0, 1];
+      assert_eq!(div_rem(&a, &b), ([1, 0, 0, 0], [1, MAX, HIGH - 1, 0]));
+      check_division(&a, &b);
+      // The window's top two limbs are the divisor's: the quotient limb is `2^B - 1`, and nothing
+      // is added back.
+      let a = [0, 0, 0, HIGH];
+      assert_eq!(div_rem(&a, &b), ([MAX, 0, 0, 0], [MAX, 1, HIGH - 1, 0]));
+      check_division(&a, &b);
+      // The dividend's top three limbs are the divisor: the kernel's first comparison sets the
+      // quotient's top limb.
+      let a = [7, MAX, 0, HIGH];
+      assert_eq!(div_rem(&a, &b), ([0, 1, 0, 0], [7, 0, 0, 0]));
+      check_division(&a, &b);
+    }
+
+    /// A dividend of the divisor's bit length that is not below it holds the divisor once, with the
+    /// difference as the remainder: under a top limb with its top bit set, under a narrow top limb,
+    /// and a value by itself. A dividend with one more bit in its top limb divides in the kernel.
+    #[test]
+    fn dividends_of_the_divisor_bit_length() {
+      const MAX: Limb = Limb::MAX;
+      let (a, b) = ([MAX; 4], [1, 0, 0, HIGH]);
+      assert_eq!(div_rem(&a, &b), ([1, 0, 0, 0], [MAX - 1, MAX, MAX, HIGH - 1]));
+      check_division(&a, &b);
+      let (a, b) = ([5, 0, 3], [7, 0, 2]);
+      assert_eq!(div_rem(&a, &b), ([1, 0, 0], [MAX - 1, MAX, 0]));
+      check_division(&a, &b);
+      let a = [1, 2, 3];
+      assert_eq!(div_rem(&a, &a), ([1, 0, 0], [0, 0, 0]));
+      let (a, b) = ([0, 0, 2], [MAX, MAX, 1]);
+      assert_eq!(div_rem(&a, &b), ([1, 0, 0], [1, 0, 0]));
+      check_division(&a, &b);
+    }
+
+    /// `div_rem_in` in a slice of exactly `div_rem_need(ln, dn)` limbs, in a storage of 8 limbs,
+    /// for every divisor length `dn` from 2 to 8 and dividend length `ln` from `dn` to 8, against
+    /// `num-bigint`. Run once in a slice of all ones and once in a slice of zeros, it gives the
+    /// same results and leaves the same limbs: it writes every limb of its need, and reads none
+    /// before it has written it. The divisors are seeded draws with the top limb `MAX`, 1, `HIGH`
+    /// and `MAX >> (B / 2)`, which take the shifts 0, `B - 1`, 0 and `B / 2`, and as drawn; a
+    /// dividend of as many limbs as the divisor and below it is swapped with it. Five divisors for
+    /// each pair of lengths, or under Miri one, which takes the five in turn.
+    #[test]
+    fn division_in_exactly_its_working_space() {
+      let mut rng = Rng(0x0e4a_c7d1);
+      let tops = [
+        Some(Limb::MAX),
+        Some(1),
+        Some(HIGH),
+        Some(Limb::MAX >> (B / 2)),
+        None,
+      ];
+      for dn in 2..=8 {
+        for ln in dn..=8 {
+          let chosen = if cfg!(miri) {
+            vec![tops[(dn + ln) % tops.len()]]
+          } else {
+            tops.to_vec()
+          };
+          for top in chosen {
+            let mut rhs = rng.significant::<8>(dn);
+            if let Some(top) = top {
+              rhs[dn - 1] = top;
+            }
+            let mut lhs = rng.significant::<8>(ln);
+            if ln == dn && matches!(cmp(&lhs, &rhs), Ordering::Less) {
+              (lhs, rhs) = (rhs, lhs);
+            }
+            let (big_lhs, big_rhs) = (
+              bigint::from_limbs(&lhs, false),
+              bigint::from_limbs(&rhs, false),
+            );
+            let expected = (&big_lhs / &big_rhs, &big_lhs % &big_rhs);
+            let need = div_rem_need(ln, dn);
+            let mut ones = vec![Limb::MAX; need];
+            let mut zeros = vec![0; need];
+            for work in [&mut ones, &mut zeros] {
+              let (quotient, remainder) = div_rem_in(&lhs, &rhs, ln, dn, work);
+              assert_eq!(
+                (
+                  bigint::from_limbs(&quotient, false),
+                  bigint::from_limbs(&remainder, false)
+                ),
+                expected,
+                "{lhs:x?} / {rhs:x?}"
+              );
+            }
+            assert_eq!(ones, zeros, "{lhs:x?} / {rhs:x?}");
+          }
+        }
+      }
+    }
+
+    /// The working space of `div_rem` holds every need of its width, with no division computed: for
+    /// each storage of up to 1024 limbs, or under Miri 64, the largest need of a divisor of two
+    /// limbs or more and a dividend no shorter, kept as a running maximum, is at most the bound,
+    /// and the bound at most the arrays that `div_rem` declares; beyond, at a stride up to 8192
+    /// limbs, which a storage of narrow limbs has, the needs of the longest dividend by four
+    /// divisor lengths. Below two limbs no divisor has two limbs, and the bound is 0:
+    /// `no_limbs_divide_nothing` names the division with no limbs, so that the build of the tests
+    /// compiles the shell at `N = 0`, where its constants hold.
+    #[test]
+    fn division_working_space_within_its_bound() {
+      assert_eq!(div_rem_bound(0), 0);
+      assert_eq!(div_rem_bound(1), 0);
+      let widest = if cfg!(miri) { 64 } else { 1024 };
+      let mut largest: usize = 0;
+      for n in 0..=widest {
+        for dn in 2..=n {
+          largest = largest.max(div_rem_need(n, dn));
+        }
+        assert!(largest <= div_rem_bound(n), "{n} limbs");
+        assert!(div_rem_bound(n) <= div_rem_arrays(n) * n, "{n} limbs");
+      }
+      for n in (1024..=8192).step_by(37) {
+        for dn in [2, n / 2, n - 1, n] {
+          assert!(div_rem_need(n, dn) <= div_rem_bound(n), "{n} limbs by {dn}");
+        }
+        assert!(div_rem_bound(n) <= div_rem_arrays(n) * n, "{n} limbs");
+      }
+    }
+
+    /// Checks `div_rem` at each pair of significant lengths of `lengths` in a storage of 512 limbs,
+    /// with seeded operands, swapped where the dividend is below the divisor. Where the lengths are
+    /// equal, the dividend's top limb is all ones and the divisor's 1, so that the kernel divides
+    /// them, and not the shortcut of the quotient one. An array of 512 limbs of 128 bits is 8 KiB,
+    /// which this function holds in its own frame.
+    #[inline(never)]
+    fn check_divisions_at_lengths(lengths: &[(usize, usize)]) {
+      let mut rng = Rng(0x51de_d1f5);
+      for &(ln, dn) in lengths {
+        let (mut lhs, mut rhs) = (rng.significant::<512>(ln), rng.significant::<512>(dn));
+        if ln == dn {
+          lhs[ln - 1] = Limb::MAX;
+          rhs[dn - 1] = 1;
+        }
+        if matches!(cmp(&lhs, &rhs), Ordering::Less) {
+          (lhs, rhs) = (rhs, lhs);
+        }
+        check_division(&lhs, &rhs);
+      }
+    }
+
+    /// `div_rem` in a storage of 512 limbs, whose three arrays pass the local buffer for every limb
+    /// type: two and three limbs by two, half the buffer's limbs by one limb fewer, whose need is
+    /// the buffer, and by as many, whose need is one limb more and takes the arrays, and the whole
+    /// storage by two, 511 and 512 limbs; or under Miri the first four.
+    #[test]
+    fn short_operands_of_a_wide_storage() {
+      let half = LOCAL_LIMBS / 2;
+      let mut lengths = vec![(2, 2), (3, 2), (half, half - 1), (half, half)];
+      if !cfg!(miri) {
+        lengths.extend([(512, 2), (512, 511), (512, 512)]);
+      }
+      check_divisions_at_lengths(&lengths);
     }
 
     /// Checks `round_div(value, divisor, mode)` against rounding by distance.
@@ -1102,7 +1668,7 @@ macro_rules! limb_layer_tests {
       assert_eq!(buf, expected.as_bytes());
     }
 
-    /// A zero divisor fails as native division does, in the single-limb division that it takes.
+    /// A zero divisor fails as native division does, before any limb of it is read.
     #[test]
     #[should_panic(expected = "attempt to divide by zero")]
     fn division_by_zero_panics() {
@@ -1470,6 +2036,101 @@ macro_rules! limb_layer_tests {
       for divisor in CHUNK_DIVISORS {
         assert_eq!(div_rem_chunk::<0>(&[], divisor), ([], 0));
       }
+    }
+
+    /// Checks `div_rem_chunk` against `num-bigint` at `N` limbs, by `2^k - 1`, `2^k` and `2^k + 1`
+    /// for each `k` from 1 to 63, `u64::MAX` and two seeded draws of each bit length, or under Miri
+    /// every 7th of them: values of `MAX`, each limb boundary, each run of all-ones limbs from the
+    /// lowest, and seeded draws.
+    fn chunk_division_by_every_bit_length<const N: usize>() {
+      let mut rng = Rng(0xc4c4_d1f5 ^ N as u64);
+      let mut divisors = vec![u64::MAX];
+      for k in 1..64 {
+        divisors.extend([(1 << k) - 1, 1 << k, (1 << k) + 1]);
+      }
+      for bits in 1..=64u32 {
+        for _ in 0..2 {
+          divisors.push((rng.next() >> (64 - bits)) | (1 << (bits - 1)));
+        }
+      }
+      let divisors = bigint::thin_by(divisors, 7, |_| false);
+      let mut values = vec![[Limb::MAX; N]];
+      for k in 0..N {
+        values.extend([boundary::<N>(k), ones_below::<N>(k + 1)]);
+      }
+      values.extend((0..4).map(|_| rng.limbs::<N>()));
+      for value in &values {
+        let big_value = bigint::from_limbs(value, false);
+        for &divisor in &divisors {
+          let big_divisor = BigInt::from(divisor);
+          let (quotient, remainder) = div_rem_chunk(value, divisor);
+          assert_eq!(
+            (bigint::from_limbs(&quotient, false), BigInt::from(remainder)),
+            (&big_value / &big_divisor, &big_value % &big_divisor),
+            "{value:x?} / {divisor:#x}"
+          );
+        }
+      }
+    }
+
+    /// With `N` from 1 to 8, each narrow limb has a partial top word at some `N`, as `[u8; 3]`,
+    /// `[u16; 5]` and `[u32; 7]` do, and a limb of 128 bits holds two words.
+    #[test]
+    fn chunk_division_by_every_bit_length_for_every_width() {
+      chunk_division_by_every_bit_length::<1>();
+      chunk_division_by_every_bit_length::<2>();
+      chunk_division_by_every_bit_length::<3>();
+      chunk_division_by_every_bit_length::<4>();
+      chunk_division_by_every_bit_length::<5>();
+      chunk_division_by_every_bit_length::<6>();
+      chunk_division_by_every_bit_length::<7>();
+      chunk_division_by_every_bit_length::<8>();
+    }
+
+    /// `div_rem_chunk` from the top significant word, in a storage of 32 limbs, which holds four
+    /// words of the narrowest limb: values of exactly one, two and three significant words, each a
+    /// seeded draw and the top one not zero, by each divisor of [`CHUNK_DIVISORS`] against
+    /// `num-bigint`, and a value of one word against `u64` as well. For limbs of 128 bits, a value
+    /// of one or of three words has nothing in the high word of its top limb.
+    #[test]
+    fn chunk_division_from_the_top_word() {
+      let mut rng = Rng(0x7095_d1f5);
+      let count = if cfg!(miri) { 2 } else { 20 };
+      for words in 1..=3 {
+        for _ in 0..count {
+          let mut digits: Vec<u64> = (0..words).map(|_| rng.next()).collect();
+          digits[words - 1] = digits[words - 1].max(1);
+          let big_value = bigint::from_limbs(&digits, false);
+          let value = bigint::to_limbs_of::<Limb, 32>(&big_value, false).expect("fits");
+          for divisor in CHUNK_DIVISORS {
+            let big_divisor = BigInt::from(divisor);
+            let (quotient, remainder) = div_rem_chunk(&value, divisor);
+            assert_eq!(
+              (bigint::from_limbs(&quotient, false), BigInt::from(remainder)),
+              (&big_value / &big_divisor, &big_value % &big_divisor),
+              "{big_value:#x} / {divisor}"
+            );
+            if words == 1 {
+              let expected = BigInt::from(digits[0] / divisor);
+              assert_eq!(
+                (quotient, remainder),
+                (
+                  bigint::to_limbs_of::<Limb, 32>(&expected, false).expect("fits"),
+                  digits[0] % divisor
+                ),
+                "{big_value:#x} / {divisor}"
+              );
+            }
+          }
+        }
+      }
+    }
+
+    /// A zero divisor fails as native division does, before any reciprocal.
+    #[test]
+    #[should_panic(expected = "attempt to divide by zero")]
+    fn chunk_division_by_zero_panics() {
+      let _ = div_rem_chunk(&[1, 2, 3], 0);
     }
 
     /// The inverse of an odd limb, by its definition: its product with the limb is one modulo

@@ -191,15 +191,16 @@ fn division_matches_u64_and_u128() {
   }
 }
 
-/// Steps whose window has the top divisor limb on top, where the quotient of the window's top two
-/// limbs by that limb is `2^64` or `2^64 + 1`, and a step whose estimate stops correcting once its
-/// remainder overflows a limb.
+/// Steps whose window has the divisor's top limb on top, where the quotient of the window's top two
+/// limbs by that limb, `2^64` or `2^64 + 1`, does not fit a limb, and the three-by-two step divides
+/// the window as any other; and a divisor of two limbs below a dividend whose top limb has its high
+/// bit set.
 #[test]
 fn division_estimates_reach_two_pow_64() {
   const MAX: u64 = u64::MAX;
   division_with_equal_top_limbs();
-  // The remainder of the estimate overflows after one correction, so the loop stops before
-  // comparing a truncated value.
+  // Two steps with shift 0, each exact, as every step by a divisor of two limbs is: nothing is
+  // added back.
   let a = [0x9a86_1c5d_6121_668a, 1, 0, 0x8000_0000_0000_0001];
   let b = [MAX, MAX - 1, 0, 0];
   assert_eq!(

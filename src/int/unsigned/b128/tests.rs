@@ -10,8 +10,9 @@ other_limb_tests!(unsigned);
 
 native_oracle!(unsigned one_limb_matches_u128, u128, 1);
 
-/// Steps whose window has the top divisor limb on top, where the quotient of the window's top two
-/// limbs by that limb is `2^128` or `2^128 + 1`.
+/// Steps whose window has the divisor's top limb on top, where the quotient of the window's top two
+/// limbs by that limb, `2^128` or `2^128 + 1`, does not fit a limb, and the three-by-two step
+/// divides the window as any other.
 #[test]
 fn division_estimates_reach_two_pow_128() {
   division_with_equal_top_limbs();
