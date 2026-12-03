@@ -106,6 +106,52 @@ fn every_one_limb_value_matches_u8() {
   }
 }
 
+/// The two-by-one step at every divisor whose top bit is set and every low limb, with the high
+/// limbs 0, 1, half the divisor and one below it, against `u16`: 131,072 steps.
+#[test]
+fn two_by_one_steps_match_u16() {
+  for d in 128..=u8::MAX {
+    let v = reciprocal(d);
+    for u1 in [0, 1, d / 2, d - 1] {
+      for u0 in 0..=u8::MAX {
+        let dividend = u16::from(u1) << 8 | u16::from(u0);
+        let divisor = u16::from(d);
+        assert_eq!(
+          div_2by1(u1, u0, d, v),
+          ((dividend / divisor) as u8, (dividend % divisor) as u8),
+          "{dividend} / {d}"
+        );
+      }
+    }
+  }
+}
+
+/// `div_rem_limb` of three limbs, which divides by the reciprocal, against `u32`: every low limb
+/// under a top limb of 1, 128 or 255 and a middle limb of 0, 1, 128 or 255, by every divisor,
+/// 783,360 divisions, or under Miri every 7th low limb and every 61st divisor, with the ends that a
+/// stride may skip.
+#[test]
+fn three_limbs_by_every_divisor_match_u32() {
+  let (low_step, divisor_step) = if cfg!(miri) { (7, 61) } else { (1, 1) };
+  let lows = bigint::with_ends((0..=u8::MAX).step_by(low_step), [0, u8::MAX]);
+  let divisors = bigint::with_ends((1..=u8::MAX).step_by(divisor_step), [1, 128, u8::MAX]);
+  for top in [1, 128, u8::MAX] {
+    for middle in [0, 1, 128, u8::MAX] {
+      for &low in &lows {
+        let value = u32::from_le_bytes([low, middle, top, 0]);
+        for &divisor in &divisors {
+          let [q0, q1, q2, _] = (value / u32::from(divisor)).to_le_bytes();
+          assert_eq!(
+            div_rem_limb(&[low, middle, top], divisor),
+            ([q0, q1, q2], (value % u32::from(divisor)) as u8),
+            "{value} / {divisor}"
+          );
+        }
+      }
+    }
+  }
+}
+
 /// `value`, below `2^16`, in two limbs, least significant first.
 fn two_limbs(value: u32) -> [u8; 2] {
   (value as u16).to_le_bytes()

@@ -4,14 +4,17 @@
 //! reads the array as an unsigned integer, or the upper layer, which reads it as two's complement.
 //! `B` denotes the number of bits of a limb, `Limb::BITS`.
 //!
-//! The lower layer takes, as paths to functions, the only two operations that need integers of
-//! `2B` bits:
+//! The lower layer takes, as paths to functions, the three operations that it does not compute
+//! from limbs alone:
 //!
 //! - `carrying_mul_add(a, b, carry, add)` returns `a * b + carry + add` as two limbs, the low one
 //!   first. It is at most `2^(2B) - 1`, so it does not overflow.
 //! - `div_rem_wide(high, low, divisor)` returns the quotient and the remainder of
 //!   `high * 2^B + low` by `divisor`. It requires `high < divisor`, so that the quotient fits a
 //!   limb, and fails on a zero divisor as native division does.
+//! - `reciprocal(d)` returns `(2^(2B) - 1) / d - 2^B` for a `d` whose top bit is set: the factor by
+//!   which the layer divides by `d` with products, after Möller and Granlund, "Improved division by
+//!   invariant integers" (2011).
 //!
 //! Everything else uses the methods of the limb type. The upper layer takes the signed integer of
 //! `B` bits and the module of the lower layer for the same limb type.
@@ -22,7 +25,8 @@ macro_rules! limb_layer {
   (
     unsigned limb: $limb:ident,
     carrying_mul_add: $carrying_mul_add:path,
-    div_rem_wide: $div_rem_wide:path
+    div_rem_wide: $div_rem_wide:path,
+    reciprocal: $reciprocal:path
   ) => {
     use ::core::{cmp::Ordering, num::ParseIntError};
 
@@ -344,20 +348,99 @@ macro_rules! limb_layer {
       overflowing_sub(&pow10(digits), &one()).0
     }
 
-    /// Quotient and remainder of `value / divisor`. Requires `divisor != 0`.
+    /// The significant limbs from which `div_rem_limb` divides by the reciprocal of its divisor. A
+    /// shorter dividend divides a limb at a time, which costs less than the reciprocal: one
+    /// division in the integer of twice the bits for limbs of 8 to 32 bits, one of `half_limbs!`
+    /// for limbs of 128 bits, and for limbs of 64 bits a table read and seven products, against the
+    /// one division of the limb that a dividend of one limb takes.
+    const RECIPROCAL_LIMBS: usize = if Limb::BITS >= 64 { 2 } else { 3 };
+
+    /// The quotient and the remainder of `u1 * 2^B + u0` by `d`, whose top bit is set, with `v` its
+    /// reciprocal: two products and at most two corrections, by algorithm 4 of Möller and Granlund.
+    /// Requires `u1 < d`, so that the quotient fits a limb.
+    #[inline]
+    pub(crate) const fn div_2by1(u1: Limb, u0: Limb, d: Limb, v: Limb) -> (Limb, Limb) {
+      // `v * u1 + (u1 + 1) * 2^B + u0`, modulo `2^(2B)`: its high limb is the quotient, one above
+      // it or, rarely, one below, and the remainder that goes with it, modulo `2^B`, tells which.
+      let (low, high) = $carrying_mul_add(v, u1, u0, 0);
+      let mut quotient = (high + u1).wrapping_add(1);
+      let mut remainder = u0.wrapping_sub(quotient.wrapping_mul(d));
+      if remainder > low {
+        quotient = quotient.wrapping_sub(1);
+        remainder = remainder.wrapping_add(d);
+      }
+      if remainder >= d {
+        quotient += 1;
+        remainder -= d;
+      }
+      (quotient, remainder)
+    }
+
+    /// Quotient and remainder of the low `len` limbs of `value`, above which every limb is zero, by
+    /// a divisor of one limb that is given as the division takes it: `d`, the divisor shifted left
+    /// by `shift` bits, until its top bit is set, and `v`, the reciprocal of `d`. Each quotient
+    /// limb takes the two-by-one step. Requires `len <= N` and `shift < B`.
+    const fn div_rem_limb_by<const N: usize>(
+      value: &[Limb; N],
+      len: usize,
+      d: Limb,
+      shift: u32,
+      v: Limb,
+    ) -> ([Limb; N], Limb) {
+      let mut quotient = [0; N];
+      // The dividend is shifted with the divisor: the bits that the shift moves out of its top limb
+      // start the remainder, which stays below the shifted divisor. A shift of zero moves none, and
+      // the shift by `B` bits would overflow.
+      let mut remainder = if shift == 0 || len == 0 {
+        0
+      } else {
+        value[len - 1] >> (Limb::BITS - shift)
+      };
+      let mut i = len;
+      while i > 0 {
+        i -= 1;
+        let mut limb = value[i] << shift;
+        if shift > 0 && i > 0 {
+          limb |= value[i - 1] >> (Limb::BITS - shift);
+        }
+        (quotient[i], remainder) = div_2by1(remainder, limb, d, v);
+      }
+      (quotient, remainder >> shift)
+    }
+
+    /// Quotient and remainder of `value / divisor`. A zero divisor panics, as native division does.
     pub(crate) const fn div_rem_limb<const N: usize>(
       value: &[Limb; N],
       divisor: Limb,
     ) -> ([Limb; N], Limb) {
-      let mut quotient = [0; N];
-      let mut remainder: Limb = 0;
-      let mut i = N;
-      while i > 0 {
-        i -= 1;
-        // `remainder < divisor`, as `div_rem_wide` requires.
-        (quotient[i], remainder) = $div_rem_wide(remainder, value[i], divisor);
+      // The reciprocal of zero would shift by `B` bits or index out of its table, and panic with
+      // another message.
+      if divisor == 0 {
+        panic!("attempt to divide by zero");
       }
-      (quotient, remainder)
+      let len = significant_limbs(value);
+      if len < RECIPROCAL_LIMBS {
+        let mut quotient = [0; N];
+        let mut remainder: Limb = 0;
+        let mut i = len;
+        if i > 0 {
+          // The top limb has no remainder above it, so it divides as the limb itself:
+          // `div_rem_wide` would divide it in the integer of twice the bits, which for a limb of 64
+          // bits is a library call.
+          i -= 1;
+          quotient[i] = value[i] / divisor;
+          remainder = value[i] % divisor;
+        }
+        while i > 0 {
+          i -= 1;
+          // `remainder < divisor`, as `div_rem_wide` requires.
+          (quotient[i], remainder) = $div_rem_wide(remainder, value[i], divisor);
+        }
+        return (quotient, remainder);
+      }
+      let shift = divisor.leading_zeros();
+      let d = divisor << shift;
+      div_rem_limb_by(value, len, d, shift, $reciprocal(d))
     }
 
     /// Quotient and remainder of `value / divisor`, a divisor of up to 64 bits, which a limb
