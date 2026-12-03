@@ -1736,6 +1736,101 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// Checks `div_rem_chunk` against `num-bigint` at `N` limbs, by `2^k - 1`, `2^k` and `2^k + 1`
+    /// for each `k` from 1 to 63, `u64::MAX` and two seeded draws of each bit length, or under Miri
+    /// every 7th of them: values of `MAX`, each limb boundary, each run of all-ones limbs from the
+    /// lowest, and seeded draws.
+    fn chunk_division_by_every_bit_length<const N: usize>() {
+      let mut rng = Rng(0xc4c4_d1f5 ^ N as u64);
+      let mut divisors = vec![u64::MAX];
+      for k in 1..64 {
+        divisors.extend([(1 << k) - 1, 1 << k, (1 << k) + 1]);
+      }
+      for bits in 1..=64u32 {
+        for _ in 0..2 {
+          divisors.push((rng.next() >> (64 - bits)) | (1 << (bits - 1)));
+        }
+      }
+      let divisors = bigint::thin_by(divisors, 7, |_| false);
+      let mut values = vec![[Limb::MAX; N]];
+      for k in 0..N {
+        values.extend([boundary::<N>(k), ones_below::<N>(k + 1)]);
+      }
+      values.extend((0..4).map(|_| rng.limbs::<N>()));
+      for value in &values {
+        let big_value = bigint::from_limbs(value, false);
+        for &divisor in &divisors {
+          let big_divisor = BigInt::from(divisor);
+          let (quotient, remainder) = div_rem_chunk(value, divisor);
+          assert_eq!(
+            (bigint::from_limbs(&quotient, false), BigInt::from(remainder)),
+            (&big_value / &big_divisor, &big_value % &big_divisor),
+            "{value:x?} / {divisor:#x}"
+          );
+        }
+      }
+    }
+
+    /// With `N` from 1 to 8, each narrow limb has a partial top word at some `N`, as `[u8; 3]`,
+    /// `[u16; 5]` and `[u32; 7]` do, and a limb of 128 bits holds two words.
+    #[test]
+    fn chunk_division_by_every_bit_length_for_every_width() {
+      chunk_division_by_every_bit_length::<1>();
+      chunk_division_by_every_bit_length::<2>();
+      chunk_division_by_every_bit_length::<3>();
+      chunk_division_by_every_bit_length::<4>();
+      chunk_division_by_every_bit_length::<5>();
+      chunk_division_by_every_bit_length::<6>();
+      chunk_division_by_every_bit_length::<7>();
+      chunk_division_by_every_bit_length::<8>();
+    }
+
+    /// `div_rem_chunk` from the top significant word, in a storage of 32 limbs, which holds four
+    /// words of the narrowest limb: values of exactly one, two and three significant words, each a
+    /// seeded draw and the top one not zero, by each divisor of [`CHUNK_DIVISORS`] against
+    /// `num-bigint`, and a value of one word against `u64` as well. For limbs of 128 bits, a value
+    /// of one or of three words has nothing in the high word of its top limb.
+    #[test]
+    fn chunk_division_from_the_top_word() {
+      let mut rng = Rng(0x7095_d1f5);
+      let count = if cfg!(miri) { 2 } else { 20 };
+      for words in 1..=3 {
+        for _ in 0..count {
+          let mut digits: Vec<u64> = (0..words).map(|_| rng.next()).collect();
+          digits[words - 1] = digits[words - 1].max(1);
+          let big_value = bigint::from_limbs(&digits, false);
+          let value = bigint::to_limbs_of::<Limb, 32>(&big_value, false).expect("fits");
+          for divisor in CHUNK_DIVISORS {
+            let big_divisor = BigInt::from(divisor);
+            let (quotient, remainder) = div_rem_chunk(&value, divisor);
+            assert_eq!(
+              (bigint::from_limbs(&quotient, false), BigInt::from(remainder)),
+              (&big_value / &big_divisor, &big_value % &big_divisor),
+              "{big_value:#x} / {divisor}"
+            );
+            if words == 1 {
+              let expected = BigInt::from(digits[0] / divisor);
+              assert_eq!(
+                (quotient, remainder),
+                (
+                  bigint::to_limbs_of::<Limb, 32>(&expected, false).expect("fits"),
+                  digits[0] % divisor
+                ),
+                "{big_value:#x} / {divisor}"
+              );
+            }
+          }
+        }
+      }
+    }
+
+    /// A zero divisor fails as native division does, before any reciprocal.
+    #[test]
+    #[should_panic(expected = "attempt to divide by zero")]
+    fn chunk_division_by_zero_panics() {
+      let _ = div_rem_chunk(&[1, 2, 3], 0);
+    }
+
     /// The inverse of an odd limb, by its definition: its product with the limb is one modulo
     /// `2^B`, for every odd limb of up to 16 bits, and for wider limbs at 1, 3, `MAX`, `MAX - 2`,
     /// `HIGH + 1` and seeded odd draws.

@@ -460,36 +460,83 @@ macro_rules! limb_layer {
     }
 
     /// Quotient and remainder of `value / divisor`, a divisor of up to 64 bits, which a limb
-    /// narrower than 64 bits does not hold. Requires `divisor != 0`.
-    #[inline]
+    /// narrower than 64 bits does not hold. A zero divisor panics, as native division does.
     pub(crate) const fn div_rem_chunk<const N: usize>(
       value: &[Limb; N],
       divisor: u64,
     ) -> ([Limb; N], u64) {
-      let mut quotient = [0; N];
-      let mut remainder: u64 = 0;
-      let mut i = N;
-      while i > 0 {
-        i -= 1;
-        // `remainder < divisor`, so each quotient is below `2^B`, a limb.
-        if Limb::BITS >= 64 {
-          // A limb of 64 bits or more holds the divisor and the remainder.
-          let (limb, rest) = $div_rem_wide(remainder as Limb, value[i], divisor as Limb);
-          quotient[i] = limb;
-          remainder = rest as u64;
-        } else {
-          // The shift by the bits of a narrow limb does not overflow; a wider one took the other
-          // branch.
-          let high = match (remainder as u128).checked_shl(Limb::BITS) {
-            Some(high) => high,
-            None => 0,
-          };
-          let wide = high | value[i] as u128;
-          quotient[i] = (wide / divisor as u128) as Limb;
-          remainder = (wide % divisor as u128) as u64;
-        }
+      if divisor == 0 {
+        panic!("attempt to divide by zero");
       }
-      (quotient, remainder)
+      // The value is divided as 64-bit words, two a limb of 128 bits, one a limb of 64, and one for
+      // each `64 / B` limbs of a narrower limb, the top one partial, by the two-by-one step of the
+      // `u64` layer with the reciprocal of the shifted divisor: no division of 128 bits by 64. The
+      // words above the top significant one are zero, and so are their quotients.
+      let len = significant_limbs(value);
+      let mut words = if Limb::BITS == 128 {
+        2 * len
+      } else if Limb::BITS == 64 {
+        len
+      } else {
+        len.div_ceil((u64::BITS / Limb::BITS) as usize)
+      };
+      // The top limb of 128 bits may hold nothing in its high word.
+      if words > 0 && word(value, words - 1) == 0 {
+        words -= 1;
+      }
+      // One word divides as a `u64`, one hardware division, as one limb does in `div_rem_limb`.
+      if words == 1 {
+        let low = word(value, 0);
+        let mut quotient = [0; N];
+        set_word(&mut quotient, 0, low / divisor);
+        return (quotient, low % divisor);
+      }
+      let shift = divisor.leading_zeros();
+      let d = divisor << shift;
+      let v = $crate::int::unsigned::b64::reciprocal(d);
+      let mut quotient = [0; N];
+      let mut high = if words > 0 { word(value, words - 1) } else { 0 };
+      // The bits that the shift moves out of the top word start the remainder.
+      let mut remainder = if shift == 0 {
+        0
+      } else {
+        high >> (u64::BITS - shift)
+      };
+      let mut k = words;
+      while k > 0 {
+        k -= 1;
+        let low = if k > 0 { word(value, k - 1) } else { 0 };
+        let digit = if shift == 0 {
+          high
+        } else {
+          high << shift | low >> (u64::BITS - shift)
+        };
+        let (digit_quotient, digit_remainder) =
+          $crate::int::unsigned::b64::div_2by1(remainder, digit, d, v);
+        set_word(&mut quotient, k, digit_quotient);
+        remainder = digit_remainder;
+        high = low;
+      }
+      (quotient, remainder >> shift)
+    }
+
+    /// Writes `digit` as the 64-bit word at `index` of `value`, which [`word`] reads, into a value
+    /// that is zero there: the half of a limb of 128 bits, or the limbs of the word that `value`
+    /// has.
+    const fn set_word<const N: usize>(value: &mut [Limb; N], index: usize, digit: u64) {
+      if Limb::BITS == 128 {
+        if index / 2 < N {
+          value[index / 2] |= ((digit as u128) << (64 * (index % 2))) as Limb;
+        }
+        return;
+      }
+      let per_word = (u64::BITS / Limb::BITS) as usize;
+      let first = index * per_word;
+      let mut k = 0;
+      while k < per_word && first + k < N {
+        value[first + k] = (digit >> (Limb::BITS * k as u32)) as Limb;
+        k += 1;
+      }
     }
 
     /// Quotient and remainder of `value / 10^exp`.
