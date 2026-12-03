@@ -942,6 +942,14 @@ macro_rules! limb_layer_tests {
       let _ = div_rem_limb(&[0; 4], 0);
     }
 
+    /// A divisor of no limbs is zero, and fails as native division does, before any limb is read.
+    #[test]
+    #[should_panic(expected = "attempt to divide by zero")]
+    fn division_with_no_limbs_panics() {
+      const NONE: [Limb; 0] = [];
+      let _ = div_rem(&NONE, &NONE);
+    }
+
     /// `reciprocal_pair` against `(2^(3B) - 1) / (d1 * 2^B + d0) - 2^B`, and `quotient_limb`
     /// against the division of the window by the pair, in `num-bigint`: the pairs `(HIGH, 0)`,
     /// `(HIGH, MAX)`, `(MAX, 0)`, `(MAX, MAX)` and seeded draws with the top bit set, and windows

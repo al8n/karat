@@ -830,15 +830,20 @@ macro_rules! limb_layer {
 
     /// The quotient and the remainder of `lhs / rhs` where the division takes no working space,
     /// with `ln` and `dn` the significant limbs of `lhs` and `rhs`, and `None` where it takes some:
-    /// a divisor of one limb divides through `div_rem_limb`, where a zero divisor panics as native
-    /// division does, and a dividend below the divisor has the quotient zero.
+    /// a zero divisor panics as native division does, a divisor of one limb divides through
+    /// `div_rem_limb`, and a dividend below the divisor has the quotient zero.
     const fn div_rem_short<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       ln: usize,
       dn: usize,
     ) -> Option<([Limb; N], [Limb; N])> {
-      if dn < 2 {
+      // A zero divisor panics before `rhs[0]` is read, which no limbs would index out of bounds:
+      // every divisor of no limbs is zero.
+      if dn == 0 {
+        panic!("attempt to divide by zero");
+      }
+      if dn == 1 {
         // The kernel needs two divisor limbs.
         let (quotient, remainder) = div_rem_limb(lhs, rhs[0]);
         let mut wide = [0; N];
@@ -917,7 +922,7 @@ macro_rules! limb_layer {
       div_rem_in(lhs, rhs, ln, dn, work.as_flattened_mut())
     }
 
-    /// Quotient and remainder of `lhs / rhs`. Requires `rhs != 0`.
+    /// Quotient and remainder of `lhs / rhs`. A zero divisor panics, as native division does.
     ///
     /// A divisor of one significant limb goes through `div_rem_limb`, and a dividend below the
     /// divisor has the quotient zero. Every other division is `div_rem_in`'s, in working space that
@@ -1982,7 +1987,7 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       _bits: u32,
     ) -> Option<([Limb; N], [Limb; N], bool)> {
-      // A zero divisor never reaches `div_rem`, which would index out of bounds with no limbs.
+      // A zero divisor gives `None` and never reaches `div_rem`, which panics on one.
       if is_zero(rhs) {
         return None;
       }
