@@ -1727,8 +1727,9 @@ macro_rules! limb_layer {
 
     /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, by Hensel's division: from the lowest
     /// limb up, each quotient limb is the one that clears the lowest limb of what remains, so
-    /// nothing is estimated, normalized or corrected, and no remainder is computed. For a pair that
-    /// `rhs` does not divide, some value of `N` limbs; for a zero `rhs`, zero.
+    /// nothing is estimated, normalized or corrected, and no remainder is computed. At one limb it
+    /// is the limb's own division. For a pair that `rhs` does not divide, some value of `N` limbs;
+    /// for a zero `rhs`, zero.
     pub(crate) const fn exact_quotient<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -1739,6 +1740,14 @@ macro_rules! limb_layer {
         Some(shift) => shift,
         None => return [0; N],
       };
+      // One limb takes the limb's own division, which costs less than the chain of dependent
+      // products of the divisor's inverse. The divisor is not zero here, and for a pair that it
+      // does not divide the division gives the truncated quotient.
+      if N == 1 {
+        let mut quotient = [0; N];
+        quotient[0] = lhs[0] / rhs[0];
+        return quotient;
+      }
       let divisor = shift_right(rhs, shift);
       let mut rest = shift_right(lhs, shift);
       // The divisor keeps its lowest one, so it has at least one significant limb. A dividend with
@@ -1755,10 +1764,11 @@ macro_rules! limb_layer {
       while i < qn {
         let limb = rest[i].wrapping_mul(inverse);
         // `limb * divisor` subtracted at limb `i` clears limb `i`. The limbs from `qn` up take no
-        // part in the quotient, so the subtraction stops below them.
+        // part in the quotient, so the subtraction stops below them, and the last quotient limb
+        // subtracts nothing, as nothing reads `rest` after it.
         let mut carry: Limb = 0;
         let mut j = 0;
-        while j < dn && i + j < qn {
+        while i + 1 < qn && j < dn && i + j < qn {
           let (low, high) = $carrying_mul_add(limb, divisor[j], carry, 0);
           let (difference, borrow) = rest[i + j].overflowing_sub(low);
           rest[i + j] = difference;
