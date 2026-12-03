@@ -1600,8 +1600,8 @@ macro_rules! limb_layer_tests {
       exact_quotients::<6>();
       exact_quotients::<7>();
       exact_quotients::<8>();
-      assert_eq!(exact_quotient::<0>(&[], &[]), []);
-      assert_eq!(exact_quotient_bits::<0>(&[], &[], 0), []);
+      assert!(exact_quotient::<0>(&[], &[]).is_empty());
+      assert!(exact_quotient_bits::<0>(&[], &[], 0).is_empty());
     }
 
     /// `(2 * 2^B - 1) * (2^(3B) - 1)` by `2^(3B) - 1`, which is `[1, MAX - 1, MAX, MAX - 1, 1]` by
@@ -2186,7 +2186,7 @@ macro_rules! limb_layer_tests {
       exact_quotients::<2>();
       exact_quotients::<3>();
       exact_quotients::<8>();
-      assert_eq!(exact_quotient_bits::<0>(&[], &[], 0), []);
+      assert!(exact_quotient_bits::<0>(&[], &[], 0).is_empty());
     }
 
     /// Checks `round_div(value, divisor, mode)` against rounding by distance.
