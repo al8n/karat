@@ -2531,6 +2531,7 @@ mod division;
 mod floats;
 #[cfg(any(feature = "std", feature = "alloc"))]
 mod heap;
+mod kernels;
 mod limbs;
 mod nonzero;
 mod nonzero_casts;
