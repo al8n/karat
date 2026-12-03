@@ -429,12 +429,21 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       divisor: Limb,
     ) -> ([Limb; N], Limb) {
+      div_rem_limb_below(value, significant_limbs(value), divisor)
+    }
+
+    /// `div_rem_limb` of the low `len` limbs of `value`, above which every limb is zero, for a
+    /// caller that has counted its significant limbs. Requires `len <= N`.
+    const fn div_rem_limb_below<const N: usize>(
+      value: &[Limb; N],
+      len: usize,
+      divisor: Limb,
+    ) -> ([Limb; N], Limb) {
       // The reciprocal of zero would shift by `B` bits or index out of its table, and panic with
       // another message.
       if divisor == 0 {
         panic!("attempt to divide by zero");
       }
-      let len = significant_limbs(value);
       if len < RECIPROCAL_LIMBS {
         let mut quotient = [0; N];
         let mut remainder: Limb = 0;
@@ -484,8 +493,9 @@ macro_rules! limb_layer {
       if words > 0 && word(value, words - 1) == 0 {
         words -= 1;
       }
-      // One word divides as a `u64`, one hardware division, as one limb does in `div_rem_limb`.
-      if words == 1 {
+      // One word divides as a `u64`, one hardware division, as one limb does in `div_rem_limb`, and
+      // a value of no words as the word zero: neither takes a reciprocal.
+      if words <= 1 {
         let low = word(value, 0);
         let mut quotient = [0; N];
         set_word(&mut quotient, 0, low / divisor);
@@ -495,7 +505,7 @@ macro_rules! limb_layer {
       let d = divisor << shift;
       let v = $crate::int::unsigned::b64::reciprocal(d);
       let mut quotient = [0; N];
-      let mut high = if words > 0 { word(value, words - 1) } else { 0 };
+      let mut high = word(value, words - 1);
       // The bits that the shift moves out of the top word start the remainder.
       let mut remainder = if shift == 0 {
         0
@@ -846,7 +856,7 @@ macro_rules! limb_layer {
       }
       if dn == 1 {
         // The kernel needs two divisor limbs.
-        let (quotient, remainder) = div_rem_limb(lhs, rhs[0]);
+        let (quotient, remainder) = div_rem_limb_below(lhs, ln, rhs[0]);
         let mut wide = [0; N];
         wide[0] = remainder;
         return Some((quotient, wide));
