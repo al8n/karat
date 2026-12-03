@@ -414,6 +414,60 @@ macro_rules! limb_layer_tests {
       division_by_every_power::<8>();
     }
 
+    /// Each entry of `POW10_RECIPROCALS`, the power `10^k` at index `k - 1`, against `num-bigint`:
+    /// the shifted power `d` has its top bit set and is `10^k` shifted left by the entry's shift,
+    /// which together fix the shift, and the entry's reciprocal is `reciprocal(d)` and
+    /// `(2^(2B) - 1) / d - 2^B`.
+    #[test]
+    fn powers_of_ten_have_their_reciprocals() {
+      assert_eq!(POW10_RECIPROCALS.len(), MAX_STEP as usize);
+      let numerator = (BigInt::from(1u8) << (2 * B)) - 1u8;
+      let base = BigInt::from(1u8) << B;
+      for k in 1..=MAX_STEP {
+        let (d, shift, v) = POW10_RECIPROCALS[k as usize - 1];
+        assert!(d >= HIGH, "10^{k}");
+        assert_eq!(BigInt::from(d), bigint::pow10(k) << shift, "10^{k}");
+        assert_eq!(v, reciprocal(d), "10^{k}");
+        assert_eq!(
+          BigInt::from(v),
+          &numerator / BigInt::from(d) - &base,
+          "10^{k}"
+        );
+      }
+    }
+
+    /// Checks `div_rem_limb_by` by each entry of `POW10_RECIPROCALS` against `num-bigint` at `N`
+    /// limbs: zero, `MAX`, and two seeded draws of each length from one limb to `N`.
+    fn division_by_each_power_of_ten<const N: usize>() {
+      let mut rng = Rng(0x10f0_d1f5 ^ N as u64);
+      let mut values = vec![[0; N], [Limb::MAX; N]];
+      for length in 1..=N {
+        values.extend([rng.significant::<N>(length), rng.significant::<N>(length)]);
+      }
+      for k in 1..=MAX_STEP {
+        let (d, shift, v) = POW10_RECIPROCALS[k as usize - 1];
+        let power = bigint::pow10(k);
+        for value in &values {
+          let big_value = bigint::from_limbs(value, false);
+          let (quotient, remainder) = div_rem_limb_by(value, significant_limbs(value), d, shift, v);
+          assert_eq!(
+            (bigint::from_limbs(&quotient, false), BigInt::from(remainder)),
+            (&big_value / &power, &big_value % &power),
+            "{value:x?} / 10^{k}"
+          );
+        }
+      }
+    }
+
+    #[test]
+    fn division_by_each_power_of_ten_for_every_width() {
+      division_by_each_power_of_ten::<1>();
+      division_by_each_power_of_ten::<2>();
+      division_by_each_power_of_ten::<3>();
+      division_by_each_power_of_ten::<4>();
+      division_by_each_power_of_ten::<8>();
+    }
+
     fn digits_of_the_limits<const N: usize>() {
       for value in [[0; N], [Limb::MAX; N], boundary::<N>(N - 1)] {
         let expected = bigint::from_limbs(&value, false).to_string();

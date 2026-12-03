@@ -52,6 +52,22 @@ macro_rules! limb_layer {
     /// below `10^(MAX_STEP + 1)`.
     pub(crate) const DIGITS_PER_LIMB: usize = MAX_STEP as usize + 1;
 
+    /// The powers of ten that a limb holds, as `div_rem_limb_by` takes a divisor: at index `k - 1`,
+    /// for each `k` from 1 to `MAX_STEP`, `10^k` shifted left until its top bit is set, the shift,
+    /// and the reciprocal of the shifted power. A division by one of them computes no reciprocal.
+    const POW10_RECIPROCALS: [(Limb, u32, Limb); MAX_STEP as usize] = {
+      let mut table = [(0, 0, 0); MAX_STEP as usize];
+      let mut k = 0;
+      while k < MAX_STEP {
+        let power = Limb::pow(10, k + 1);
+        let shift = power.leading_zeros();
+        let d = power << shift;
+        table[k as usize] = (d, shift, $reciprocal(d));
+        k += 1;
+      }
+      table
+    };
+
     /// One.
     pub(crate) const fn one<const N: usize>() -> [Limb; N] {
       let mut one = [0; N];
@@ -482,11 +498,22 @@ macro_rules! limb_layer {
       exp: u32,
     ) -> ([Limb; N], [Limb; N]) {
       // Dividing by the factors of `10^exp` in turn truncates once, as dividing by `10^exp` does.
+      // A power of ten that a limb holds divides once, and that division leaves the remainder: no
+      // product rebuilds it.
+      if N > 0 && exp > 0 && exp <= MAX_STEP {
+        let (d, shift, v) = POW10_RECIPROCALS[exp as usize - 1];
+        let (quotient, low) = div_rem_limb_by(value, significant_limbs(value), d, shift, v);
+        let mut remainder = [0; N];
+        remainder[0] = low;
+        return (quotient, remainder);
+      }
       let mut quotient = *value;
       let mut rest = exp;
       while rest > 0 {
         let step = if rest < MAX_STEP { rest } else { MAX_STEP };
-        quotient = div_rem_limb(&quotient, Limb::pow(10, step)).0;
+        // The reciprocal of `10^step` is a constant, so the division takes it at every length.
+        let (d, shift, v) = POW10_RECIPROCALS[step as usize - 1];
+        quotient = div_rem_limb_by(&quotient, significant_limbs(&quotient), d, shift, v).0;
         rest -= step;
       }
       // `quotient * 10^exp <= value`, so neither the product nor the difference overflows.
@@ -713,9 +740,12 @@ macro_rules! limb_layer {
     ) -> usize {
       let mut value = *value;
       let mut start = buf.len();
+      // `10^MAX_STEP` as the division takes it, with its reciprocal, a constant.
+      let (d, shift, v) = POW10_RECIPROCALS[MAX_STEP as usize - 1];
       // Divides off `MAX_STEP` digits at a time, least significant first.
       loop {
-        let (quotient, mut chunk) = div_rem_limb(&value, TEN_POW);
+        let (quotient, mut chunk) =
+          div_rem_limb_by(&value, significant_limbs(&value), d, shift, v);
         value = quotient;
         if is_zero(&value) {
           // The most significant chunk, without leading zeros.
