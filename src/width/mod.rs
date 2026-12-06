@@ -330,6 +330,9 @@ mod sealed {
     /// itself for a native integer or an array of limbs, and the array of a heap storage.
     type Inline: UintCore;
 
+    /// Whether arithmetic over this storage may place working space on the heap.
+    const HEAP: bool = false;
+
     /// Lends the value, as its inline storage.
     fn inline(&self, token: Token) -> &Self::Inline;
 
@@ -753,6 +756,9 @@ mod sealed {
     /// [`UintCore::Inline`]. Its magnitude is an unsigned storage, so generic code can compute
     /// the magnitude of a lent value without a storage of its own.
     type Inline: IntCore<Magnitude: UintCore>;
+
+    /// Whether arithmetic over this storage may place working space on the heap.
+    const HEAP: bool = false;
 
     /// Lends the value, as its inline storage.
     fn inline(&self, token: Token) -> &Self::Inline;

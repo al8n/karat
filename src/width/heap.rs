@@ -662,6 +662,8 @@ macro_rules! heap_storage {
       type NonZeroStorage = Self;
       type Inline = [L; N];
 
+      const HEAP: bool = true;
+
       heap_rows!(UintCore, uint, $zero);
       heap_storage!(@writes $kind, UintCore, cast_signed_bits, saturating_cast_signed_bits);
 
@@ -790,6 +792,8 @@ macro_rules! heap_storage {
       type Magnitude = Self;
       type NonZeroStorage = Self;
       type Inline = [L; N];
+
+      const HEAP: bool = true;
 
       heap_rows!(IntCore, int, $zero);
       heap_storage!(@writes $kind, IntCore, cast_unsigned_bits, saturating_cast_unsigned_bits);

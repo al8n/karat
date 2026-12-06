@@ -11,7 +11,7 @@ use sealed::{
   ConvertFrom, DigitsOf, FractionNotReduced, HasDivIntermediate, InPlace, IntegralNotReduced,
   ReprWidensTo, SignKept, SignPick, WidensTo,
 };
-pub(crate) use sealed::{InlineCore, LayoutDigits, StorageCore, Token};
+pub(crate) use sealed::{InlineCore, LayoutDigits, StorageCore, Token, Work};
 
 use crate::{
   Int, Uint, i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024,
@@ -42,15 +42,39 @@ mod sealed {
     width::{Array, ArrayLength, ArraySize},
   };
 
+  /// Where a wide-integer operation places working space that exceeds the stack policy.
+  ///
+  /// Carried inside [`Token`] so [`UintCore`](crate::width::UintCore) and
+  /// [`IntCore`](crate::width::IntCore) receive placement through the token without exposing any
+  /// placement constant or method on the sealed core traits.
+  #[derive(Clone, Copy, PartialEq, Eq, Debug, derive_more::IsVariant)]
+  pub enum Work {
+    /// Place working space on the stack only.
+    #[is_variant(ignore)]
+    Stack,
+    /// Move working space to the heap when it exceeds the crate's stack limit and an allocator is
+    /// enabled.
+    Heap,
+  }
+
   /// Taken by every method of [`StorageCore`], [`InlineCore`] and [`ConvertFrom`]. A bound
   /// `R: Storage` or `R: InlineStorage` makes the methods of their sealed supertraits callable from
   /// any crate, although the traits cannot be named, and several have preconditions. Only this
-  /// crate can make a `Token`, which implements no trait that could make one, such as `Default`.
-  pub struct Token(());
+  /// crate can make a `Token`, which implements no trait that could make one, such as `Default`,
+  /// and which carries whether the operation may place working space on the heap.
+  pub struct Token(Work);
 
   impl Token {
     pub(crate) const fn new() -> Self {
-      Self(())
+      Self(Work::Stack)
+    }
+
+    pub(crate) const fn with_heap(heap: bool) -> Self {
+      Self(if heap { Work::Heap } else { Work::Stack })
+    }
+
+    pub(crate) const fn place(&self) -> Work {
+      self.0
     }
   }
 
