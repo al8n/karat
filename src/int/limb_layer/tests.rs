@@ -881,6 +881,46 @@ macro_rules! limb_layer_tests {
       check_overflowing_mul_at_64();
     }
 
+    /// Checks `widening_mul` and `overflowing_mul` in a storage of 300 limbs at `THRESHOLDS.toom4`
+    /// and its two neighbours, against `num-bigint`. An array of 300 limbs of 128 bits is
+    /// 4.8 KiB, held in this frame alone.
+    #[inline(never)]
+    fn check_toom4_at_300() {
+      let mut rng = Rng(0x3007_00a4);
+      let max = bigint::from_limbs(&[Limb::MAX; 300], false);
+      let modulus = &max + 1u8;
+      let to_limbs = |value: &BigInt| bigint::to_limbs_of::<Limb, 300>(value, false).expect("fits");
+      let t = THRESHOLDS.toom4;
+      for an in [t - 1, t, t + 1] {
+        for bn in [3 * an.div_ceil(4) + 1, an] {
+          for (lhs, rhs) in [
+            (ones_below::<300>(an), ones_below::<300>(bn)),
+            (rng.significant::<300>(an), rng.significant::<300>(bn)),
+          ] {
+            let product = bigint::from_limbs(&lhs, false) * bigint::from_limbs(&rhs, false);
+            let low = to_limbs(&(&product % &modulus));
+            let high = to_limbs(&(&product / &modulus));
+            assert_eq!(widening_mul(&lhs, &rhs), (low, high), "{an} * {bn}");
+            assert_eq!(
+              overflowing_mul(&lhs, &rhs),
+              (low, product > max),
+              "overflowing {an} * {bn}"
+            );
+          }
+        }
+      }
+    }
+
+    /// `widening_mul` and `overflowing_mul` in a storage of 300 limbs across the Toom-4
+    /// threshold, against `num-bigint`. Skipped under Miri.
+    #[test]
+    fn toom4_at_the_real_thresholds() {
+      if cfg!(miri) {
+        return;
+      }
+      check_toom4_at_300();
+    }
+
     fn division_by_every_power<const N: usize>() {
       let max = bigint::from_limbs(&[Limb::MAX; N], false);
       for value in [
@@ -1072,22 +1112,28 @@ macro_rules! limb_layer_tests {
     }
 
     /// Thresholds lowered so that every level of every recursion runs on operands of a few limbs,
-    /// each keeping the kernels' least lengths: Karatsuba 2.
+    /// each keeping the kernels' least lengths: Karatsuba 2 and Toom-4's squaring 10.
     const LOWERED: [Thresholds; 3] = [
       Thresholds {
         karatsuba: 2,
         square_karatsuba: 2,
         low_product: 2,
+        toom4: 4,
+        square_toom4: 10,
       },
       Thresholds {
         karatsuba: 3,
         square_karatsuba: 3,
         low_product: 3,
+        toom4: 5,
+        square_toom4: 10,
       },
       Thresholds {
         karatsuba: 4,
         square_karatsuba: 4,
         low_product: 4,
+        toom4: 8,
+        square_toom4: 12,
       },
     ];
 

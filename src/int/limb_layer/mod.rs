@@ -76,6 +76,8 @@ macro_rules! limb_layer {
       karatsuba: usize,
       square_karatsuba: usize,
       low_product: usize,
+      toom4: usize,
+      square_toom4: usize,
     }
 
     /// The thresholds of this limb type: a limb of 128 bits costs four products of 64-bit limbs,
@@ -86,12 +88,16 @@ macro_rules! limb_layer {
         karatsuba: 16,
         square_karatsuba: 22,
         low_product: 21,
+        toom4: 139,
+        square_toom4: 194,
       }
     } else {
       Thresholds {
         karatsuba: 32,
         square_karatsuba: 43,
         low_product: 41,
+        toom4: 277,
+        square_toom4: 388,
       }
     };
 
@@ -548,6 +554,8 @@ macro_rules! limb_layer {
       debug_assert!(bn >= 1 && rp.len() == an + bn, "invalid multiply lengths");
       if bn < t.karatsuba {
         multiply_basecase(rp, ap, bp);
+      } else if an >= t.toom4 && bn > 3 * an.div_ceil(4) {
+        toom4(rp, ap, bp, scratch, t);
       } else if bn > an.div_ceil(2) {
         karatsuba(rp, ap, bp, scratch, t);
       } else {
@@ -560,6 +568,15 @@ macro_rules! limb_layer {
       let (an, bn) = if an < bn { (bn, an) } else { (an, bn) };
       if bn < t.karatsuba {
         0
+      } else if an >= t.toom4 && bn > 3 * an.div_ceil(4) {
+        let k = an.div_ceil(4);
+        let s = an - 3 * k;
+        let tb = bn - 3 * k;
+        let recursive = larger(
+          larger(k + 1, multiply_need(k + 1, k + 1, t)),
+          larger(multiply_need(k, k, t), multiply_need(s, tb, t)),
+        );
+        8 * k + 8 + recursive
       } else if bn > an.div_ceil(2) {
         let n = an - an / 2;
         let s = an / 2;
@@ -654,6 +671,8 @@ macro_rules! limb_layer {
       debug_assert!(n >= 1 && rp.len() == 2 * n, "invalid square lengths");
       if n < t.square_karatsuba {
         square_basecase(rp, ap);
+      } else if n >= t.square_toom4 {
+        square_toom4(rp, ap, scratch, t);
       } else {
         square_karatsuba(rp, ap, scratch, t);
       }
@@ -663,6 +682,14 @@ macro_rules! limb_layer {
     const fn square_need(n: usize, t: Thresholds) -> usize {
       if n < t.square_karatsuba {
         0
+      } else if n >= t.square_toom4 {
+        let k = n.div_ceil(4);
+        let s = n - 3 * k;
+        let recursive = larger(
+          larger(k + 1, square_need(k + 1, t)),
+          larger(square_need(k, t), square_need(s, t)),
+        );
+        8 * k + 8 + recursive
       } else {
         let h = n - n / 2;
         2 * h + larger(square_need(h, t), square_need(n / 2, t))
@@ -689,8 +716,10 @@ macro_rules! limb_layer {
     const fn low_product_split(n: usize, t: Thresholds) -> usize {
       let split = if n < t.karatsuba * 36 / 25 {
         n / 2
-      } else {
+      } else if n < t.toom4 * 40 / 31 {
         (n as u64 * 11 / 36) as usize
+      } else {
+        (n as u64 * 7 / 39) as usize
       };
       larger(1, split)
     }
@@ -742,6 +771,403 @@ macro_rules! limb_layer {
           n1 + low_product_need(n1, t),
         )
       }
+    }
+
+    /// The inverse of 3 modulo `2^B`, for exact division by 3 in Toom interpolation.
+    const INVERSE_OF_3: Limb = inverse_of_odd_limb(3);
+
+    /// The inverse of 5 modulo `2^B`, for exact division by 5 in Toom-4 interpolation.
+    const INVERSE_OF_5: Limb = inverse_of_odd_limb(5);
+
+    /// `acc = x - acc` over their common length, equal; the borrow out.
+    const fn rsub_assign(acc: &mut [Limb], x: &[Limb]) -> bool {
+      debug_assert!(acc.len() == x.len(), "operands differ in length");
+      let mut borrow = false;
+      let mut i = 0;
+      while i < x.len() {
+        let (partial, first) = x[i].overflowing_sub(acc[i]);
+        let (limb, second) = partial.overflowing_sub(borrow as Limb);
+        acc[i] = limb;
+        borrow = first || second;
+        i += 1;
+      }
+      borrow
+    }
+
+    /// Shifts `acc` right in place by `bits` bits, returning the bits shifted out of the bottom.
+    /// Requires `0 < bits < B`.
+    const fn shr_assign(acc: &mut [Limb], bits: u32) -> Limb {
+      debug_assert!(bits > 0 && bits < Limb::BITS, "invalid shift amount");
+      if acc.is_empty() {
+        return 0;
+      }
+      let out = acc[0] & (Limb::MAX >> (Limb::BITS - bits));
+      let mut i = 0;
+      while i < acc.len() {
+        let hi = if i + 1 < acc.len() { acc[i + 1] } else { 0 };
+        acc[i] = (acc[i] >> bits) | (hi << (Limb::BITS - bits));
+        i += 1;
+      }
+      out
+    }
+
+    /// `acc /= d` in place for an odd `d` that divides `acc`, with `inverse` its inverse modulo
+    /// `2^B` (GMP's `mpn_divexact_1`).
+    const fn divexact_limb(acc: &mut [Limb], d: Limb, inverse: Limb) {
+      debug_assert!(
+        d & 1 == 1 && d.wrapping_mul(inverse) == 1,
+        "invalid exact divisor"
+      );
+      let mut borrow: Limb = 0;
+      let mut i = 0;
+      while i < acc.len() {
+        let (diff, underflow) = acc[i].overflowing_sub(borrow);
+        let q = diff.wrapping_mul(inverse);
+        acc[i] = q;
+        let (_, high) = $carrying_mul_add(q, d, 0, 0);
+        // `high(q * d)` is at most `2^B - 2`, so adding `underflow` stays within `Limb`.
+        borrow = high + underflow as Limb;
+        i += 1;
+      }
+      debug_assert!(borrow == 0, "exact division left a borrow");
+    }
+
+    /// `acc -= x * m`, the borrow through the rest of `acc`; the borrow out of `acc`. Requires
+    /// `x.len() <= acc.len()`.
+    const fn mul_limb_sub(acc: &mut [Limb], x: &[Limb], m: Limb) -> bool {
+      debug_assert!(x.len() <= acc.len(), "subtrahend longer than accumulator");
+      let mut carry: Limb = 0;
+      let mut i = 0;
+      while i < x.len() {
+        let (low, high) = $carrying_mul_add(x[i], m, carry, 0);
+        let (diff, borrow) = acc[i].overflowing_sub(low);
+        acc[i] = diff;
+        // `high == 2^B - 1` occurs only when `low == 0` (`borrow == false`), so `carry` fits.
+        carry = high + borrow as Limb;
+        i += 1;
+      }
+      let rest = acc.split_at_mut(x.len()).1;
+      if carry == 0 {
+        false
+      } else if rest.is_empty() {
+        true
+      } else {
+        sub_assign(rest, &[carry])
+      }
+    }
+
+    /// `acc *= m` in place over its limbs; the carry limb.
+    const fn scale_assign(acc: &mut [Limb], m: Limb) -> Limb {
+      let mut carry: Limb = 0;
+      let mut i = 0;
+      while i < acc.len() {
+        (acc[i], carry) = $carrying_mul_add(acc[i], m, carry, 0);
+        i += 1;
+      }
+      carry
+    }
+
+    /// Adds `coefficient` into `rp` starting at index `at`. Requires `at <= rp.len()`, any limbs
+    /// of `coefficient` past `rp` to be zero, and the addition not to carry out of `rp`.
+    const fn add_coefficient(rp: &mut [Limb], coefficient: &[Limb], at: usize) {
+      debug_assert!(at <= rp.len(), "coefficient offset past product");
+      let room = rp.len() - at;
+      let used = smaller(coefficient.len(), room);
+      let mut i = used;
+      while i < coefficient.len() {
+        debug_assert!(coefficient[i] == 0, "nonzero coefficient past product");
+        i += 1;
+      }
+      let carry = add_assign(part_mut(rp, at, room), coefficient.split_at(used).0);
+      debug_assert!(!carry, "coefficient addition overflowed");
+    }
+
+    /// Evaluates a four-part operand `x` of `3 * k + sx` limbs (`1 <= sx <= k`) at `point` (1 or 2)
+    /// into `ep` and `|x(-point)|` into `em`, returning whether `x(-point) < 0`. `ep`, `em` and
+    /// `tmp` each hold `k + 1` limbs.
+    const fn toom4_evaluate_pm(
+      ep: &mut [Limb],
+      em: &mut [Limb],
+      tmp: &mut [Limb],
+      x: &[Limb],
+      k: usize,
+      point: u8,
+    ) -> bool {
+      let sx = x.len() - 3 * k;
+      debug_assert!(
+        ep.len() == k + 1 && em.len() == k + 1 && tmp.len() == k + 1 && sx >= 1 && sx <= k,
+        "invalid Toom-4 evaluation lengths"
+      );
+      let (x0, x1, x2, x3) = (
+        part(x, 0, k),
+        part(x, k, k),
+        part(x, 2 * k, k),
+        part(x, 3 * k, sx),
+      );
+      if point == 1 {
+        ep[k] = add_sum(ep.split_at_mut(k).0, x0, x2) as Limb;
+        tmp[k] = add_sum(tmp.split_at_mut(k).0, x1, x3) as Limb;
+      } else {
+        let mut i = 0;
+        while i < k {
+          ep[i] = x2[i];
+          i += 1;
+        }
+        ep[k] = 0;
+        let shifted = shl_assign(ep, 2);
+        debug_assert!(shifted == 0, "Toom-4 evaluation shift overflowed");
+        let carried = add_assign(ep, x0);
+        debug_assert!(!carried, "Toom-4 evaluation sum overflowed");
+        i = 0;
+        while i < sx {
+          tmp[i] = x3[i];
+          i += 1;
+        }
+        while i <= k {
+          tmp[i] = 0;
+          i += 1;
+        }
+        let shifted = shl_assign(tmp, 2);
+        debug_assert!(shifted == 0, "Toom-4 evaluation shift overflowed");
+        let carried = add_assign(tmp, x1);
+        debug_assert!(!carried, "Toom-4 evaluation sum overflowed");
+        let shifted = shl_assign(tmp, 1);
+        debug_assert!(shifted == 0, "Toom-4 evaluation shift overflowed");
+      }
+      let negative = diff_abs(em, ep, tmp);
+      let carried = add_assign(ep, tmp);
+      debug_assert!(!carried, "Toom-4 evaluation sum overflowed");
+      negative
+    }
+
+    /// Evaluates `2^3 * a(1/2) = 8 * x0 + 4 * x1 + 2 * x2 + x3` into `e` of `k + 1` limbs for a
+    /// four-part operand `x` of `3 * k + sx` limbs.
+    const fn toom4_evaluate_half(e: &mut [Limb], x: &[Limb], k: usize) {
+      let sx = x.len() - 3 * k;
+      debug_assert!(
+        e.len() == k + 1 && sx >= 1 && sx <= k,
+        "invalid Toom-4 half evaluation lengths"
+      );
+      let (x0, x1, x2, x3) = (
+        part(x, 0, k),
+        part(x, k, k),
+        part(x, 2 * k, k),
+        part(x, 3 * k, sx),
+      );
+      let mut i = 0;
+      while i < k {
+        e[i] = x0[i];
+        i += 1;
+      }
+      e[k] = 0;
+      let s1 = shl_assign(e, 1);
+      let c1 = add_assign(e, x1);
+      let s2 = shl_assign(e, 1);
+      let c2 = add_assign(e, x2);
+      let s3 = shl_assign(e, 1);
+      let c3 = add_assign(e, x3);
+      debug_assert!(
+        s1 == 0 && !c1 && s2 == 0 && !c2 && s3 == 0 && !c3,
+        "Toom-4 half evaluation overflowed"
+      );
+    }
+
+    /// Interpolates a Toom-4 product in place in `rp[..6 * k + st]`, where `rp[..2 * k]` holds
+    /// `v0`, `rp[2 * k..4 * k + 2]` holds `v1`, `rp[6 * k..]` holds `vinf`, and `points` holds
+    /// `V2`, `VM2`, `VH` and `VM1` back-to-back (`2 * k + 2` limbs each).
+    const fn interpolate_toom4(
+      rp: &mut [Limb],
+      points: &mut [Limb],
+      k: usize,
+      st: usize,
+      neg2: bool,
+      neg1: bool,
+    ) {
+      let m = 2 * k + 2;
+      debug_assert!(
+        k >= 1 && rp.len() == 6 * k + st && points.len() == 4 * m,
+        "invalid Toom-4 interpolation lengths"
+      );
+      let (v2, pts) = points.split_at_mut(m);
+      let (vm2, pts) = pts.split_at_mut(m);
+      let (vh, vm1) = pts.split_at_mut(m);
+      {
+        let (v0, hi) = rp.split_at_mut(2 * k);
+        let (v1, hi) = hi.split_at_mut(m);
+        let vinf = hi.split_at(2 * k - 2).1;
+        // Every subtraction is non-negative and every division exact for values above 4-bit limbs.
+        let b1 = if neg1 {
+          add_n(vm1, v1)
+        } else {
+          rsub_assign(vm1, v1)
+        };
+        let r1 = shr_assign(vm1, 1);
+        let b2 = sub_assign(v1, vm1);
+        let b3 = if neg2 {
+          add_n(vm2, v2)
+        } else {
+          rsub_assign(vm2, v2)
+        };
+        let r2 = shr_assign(vm2, 1);
+        let b4 = sub_assign(v2, vm2);
+        let r3 = shr_assign(vm2, 1);
+        debug_assert!(
+          !b1 && r1 == 0 && !b2 && !b3 && r2 == 0 && !b4 && r3 == 0,
+          "Toom-4 sign elimination overflowed"
+        );
+        let b5 = sub_assign(v1, v0);
+        let b6 = sub_assign(v1, vinf);
+        let b7 = sub_assign(v2, v0);
+        let b8 = mul_limb_sub(v2, vinf, 64);
+        let r4 = shr_assign(v2, 2);
+        let b9 = sub_assign(v2, v1);
+        debug_assert!(
+          !b5 && !b6 && !b7 && !b8 && r4 == 0 && !b9,
+          "Toom-4 even interpolation borrowed"
+        );
+        divexact_limb(v2, 3, INVERSE_OF_3);
+        let b10 = sub_assign(v1, v2);
+        let b11 = mul_limb_sub(vh, v0, 64);
+        let b12 = mul_limb_sub(vh, v1, 16);
+        let b13 = mul_limb_sub(vh, v2, 4);
+        let b14 = sub_assign(vh, vinf);
+        let r5 = shr_assign(vh, 1);
+        debug_assert!(
+          !b10 && !b11 && !b12 && !b13 && !b14 && r5 == 0,
+          "Toom-4 half interpolation borrowed"
+        );
+        let b15 = sub_assign(vm2, vm1);
+        divexact_limb(vm2, 3, INVERSE_OF_3);
+        let b16 = sub_assign(vh, vm1);
+        divexact_limb(vh, 3, INVERSE_OF_3);
+        let c5 = scale_assign(vm1, 5);
+        let b17 = sub_assign(vm1, vm2);
+        let b18 = sub_assign(vm1, vh);
+        divexact_limb(vm1, 3, INVERSE_OF_3);
+        let b19 = sub_assign(vm2, vm1);
+        divexact_limb(vm2, 5, INVERSE_OF_5);
+        let b20 = sub_assign(vh, vm1);
+        divexact_limb(vh, 5, INVERSE_OF_5);
+        debug_assert!(
+          !b15 && !b16 && c5 == 0 && !b17 && !b18 && !b19 && !b20,
+          "Toom-4 odd interpolation borrowed"
+        );
+      }
+      // `v0` ends at `2k`, `v1` at `4k + 2` and `vinf` starts at `6k`; zero the gap before adding.
+      let mut i = 4 * k + 2;
+      while i < 6 * k {
+        rp[i] = 0;
+        i += 1;
+      }
+      add_coefficient(rp, vh, k);
+      add_coefficient(rp, vm1, 3 * k);
+      add_coefficient(rp, v2, 4 * k);
+      add_coefficient(rp, vm2, 5 * k);
+    }
+
+    /// `rp = ap * bp` by Toom-Cook 4-way (GMP's `mpn_toom44_mul`). Requires
+    /// `ap.len() >= bp.len() > 3 * ap.len().div_ceil(4)`, `rp.len() == ap.len() + bp.len()`, and
+    /// `scratch` holding at least `multiply_need(ap.len(), bp.len(), t)` limbs.
+    const fn toom4(
+      rp: &mut [Limb],
+      ap: &[Limb],
+      bp: &[Limb],
+      scratch: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (an, bn) = (ap.len(), bp.len());
+      let k = an.div_ceil(4);
+      let (s, tb) = (an - 3 * k, bn - 3 * k);
+      debug_assert!(
+        s > 0 && s <= k && tb > 0 && tb <= k && rp.len() == an + bn,
+        "invalid Toom-4 lengths"
+      );
+      let m = 2 * k + 2;
+      let (points, rest) = scratch.split_at_mut(4 * m);
+      let (neg2, neg1) = {
+        let (v2, pts) = points.split_at_mut(m);
+        let (vm2, pts) = pts.split_at_mut(m);
+        let (vh, vm1) = pts.split_at_mut(m);
+        let neg2 = {
+          let tmp = rest.split_at_mut(k + 1).0;
+          let (apx, r1) = rp.split_at_mut(k + 1);
+          let (amx, r2) = r1.split_at_mut(k + 1);
+          let (bmx, r3) = r2.split_at_mut(k + 1);
+          let bpx = part_mut(r3, k - 1, k + 1);
+          toom4_evaluate_pm(apx, amx, tmp, ap, k, 2)
+            != toom4_evaluate_pm(bpx, bmx, tmp, bp, k, 2)
+        };
+        multiply(v2, part(rp, 0, k + 1), part(rp, 4 * k + 2, k + 1), rest, t);
+        multiply(vm2, part(rp, k + 1, k + 1), part(rp, 2 * k + 2, k + 1), rest, t);
+        {
+          let (apx, r1) = rp.split_at_mut(k + 1);
+          let bpx = part_mut(r1, 3 * k + 1, k + 1);
+          toom4_evaluate_half(apx, ap, k);
+          toom4_evaluate_half(bpx, bp, k);
+        }
+        multiply(vh, part(rp, 0, k + 1), part(rp, 4 * k + 2, k + 1), rest, t);
+        let neg1 = {
+          let tmp = rest.split_at_mut(k + 1).0;
+          let (apx, r1) = rp.split_at_mut(k + 1);
+          let (amx, r2) = r1.split_at_mut(k + 1);
+          let (bmx, r3) = r2.split_at_mut(k + 1);
+          let bpx = part_mut(r3, k - 1, k + 1);
+          toom4_evaluate_pm(apx, amx, tmp, ap, k, 1)
+            != toom4_evaluate_pm(bpx, bmx, tmp, bp, k, 1)
+        };
+        multiply(vm1, part(rp, k + 1, k + 1), part(rp, 2 * k + 2, k + 1), rest, t);
+        (neg2, neg1)
+      };
+      // `apx` stays below `2k`, `v1` fills `2k..4k + 2` and `bpx` starts at `4k + 2`.
+      {
+        let (low_rp, high_rp) = rp.split_at_mut(2 * k);
+        let (v1, tail_rp) = high_rp.split_at_mut(m);
+        multiply(v1, low_rp.split_at(k + 1).0, tail_rp.split_at(k + 1).0, rest, t);
+      }
+      multiply(rp.split_at_mut(2 * k).0, ap.split_at(k).0, bp.split_at(k).0, rest, t);
+      multiply(part_mut(rp, 6 * k, s + tb), part(ap, 3 * k, s), part(bp, 3 * k, tb), rest, t);
+      interpolate_toom4(rp, points, k, s + tb, neg2, neg1);
+    }
+
+    /// `rp = ap * ap` by Toom-Cook 4-way (GMP's `mpn_toom4_sqr`). Requires `ap.len() >= 10`,
+    /// `rp.len() == 2 * ap.len()`, and `scratch` holding at least `square_need(ap.len(), t)` limbs.
+    const fn square_toom4(rp: &mut [Limb], ap: &[Limb], scratch: &mut [Limb], t: Thresholds) {
+      let n = ap.len();
+      let k = n.div_ceil(4);
+      let s = n - 3 * k;
+      debug_assert!(
+        n >= 10 && s > 0 && s <= k && rp.len() == 2 * n,
+        "invalid Toom-4 square lengths"
+      );
+      let m = 2 * k + 2;
+      let (points, rest) = scratch.split_at_mut(4 * m);
+      {
+        let (v2, pts) = points.split_at_mut(m);
+        let (vm2, pts) = pts.split_at_mut(m);
+        let (vh, vm1) = pts.split_at_mut(m);
+        {
+          let tmp = rest.split_at_mut(k + 1).0;
+          let (apx, r1) = rp.split_at_mut(k + 1);
+          toom4_evaluate_pm(apx, r1.split_at_mut(k + 1).0, tmp, ap, k, 2);
+        }
+        square(v2, rp.split_at(k + 1).0, rest, t);
+        square(vm2, part(rp, k + 1, k + 1), rest, t);
+        toom4_evaluate_half(rp.split_at_mut(k + 1).0, ap, k);
+        square(vh, rp.split_at(k + 1).0, rest, t);
+        {
+          let tmp = rest.split_at_mut(k + 1).0;
+          let (apx, r1) = rp.split_at_mut(k + 1);
+          toom4_evaluate_pm(apx, r1.split_at_mut(k + 1).0, tmp, ap, k, 1);
+        }
+        square(vm1, part(rp, k + 1, k + 1), rest, t);
+      }
+      {
+        let (low_rp, high_rp) = rp.split_at_mut(2 * k);
+        square(high_rp.split_at_mut(m).0, low_rp.split_at(k + 1).0, rest, t);
+      }
+      square(rp.split_at_mut(2 * k).0, ap.split_at(k).0, rest, t);
+      square(part_mut(rp, 6 * k, 2 * s), part(ap, 3 * k, s), rest, t);
+      interpolate_toom4(rp, points, k, 2 * s, false, false);
     }
 
     /// At least the scratch that `multiply` and `square` use for operands of at most `n` limbs
