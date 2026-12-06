@@ -1152,8 +1152,8 @@ macro_rules! limb_layer_tests {
     }
 
     /// Thresholds lowered so that every level of every recursion runs on operands of a few limbs,
-    /// each keeping the kernels' least lengths: Karatsuba 2, Toom-4's squaring 10, Toom-3's 5 and
-    /// the division by halves 4.
+    /// each keeping the kernels' least lengths: Karatsuba 2, Toom-4's squaring 10, Toom-3's 5,
+    /// the division by halves 4 and Hensel's 2.
     const LOWERED: [Thresholds; 3] = [
       Thresholds {
         karatsuba: 2,
@@ -1164,6 +1164,7 @@ macro_rules! limb_layer_tests {
         toom3: 3,
         square_toom3: 5,
         division_halves: 4,
+        hensel_halves: 2,
       },
       Thresholds {
         karatsuba: 3,
@@ -1174,6 +1175,7 @@ macro_rules! limb_layer_tests {
         toom3: 4,
         square_toom3: 5,
         division_halves: 4,
+        hensel_halves: 3,
       },
       Thresholds {
         karatsuba: 4,
@@ -1184,6 +1186,7 @@ macro_rules! limb_layer_tests {
         toom3: 6,
         square_toom3: 6,
         division_halves: 5,
+        hensel_halves: 4,
       },
     ];
 
@@ -3127,6 +3130,190 @@ macro_rules! limb_layer_tests {
       }
       check::<5>();
       check::<8>();
+    }
+
+    /// `exact_divide_halves` at each set of [`LOWERED`] on exact dividends built as `q * d` modulo
+    /// `2^(B * n)`, quotients of 1 to 60 limbs and divisors of 1 to `n` limbs with the low bit set
+    /// (every 7th length under Miri), in a slice of exactly `exact_divide_need` limbs in all ones
+    /// and in zeros, leaving equal slices, against `q`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn exact_divisions_in_place() {
+      let mut rng = Rng(0xe4a7_d1f1);
+      for t in LOWERED {
+        for n in 1..=60 {
+          if cfg!(miri) && !(n - 1).is_multiple_of(7) {
+            continue;
+          }
+          let byte_len = n * LIMB_BYTES;
+          for draw in 0..4 {
+            let m = match draw {
+              0 => 1,
+              1 => (n / 2).max(1),
+              2 => n,
+              _ => (rng.next() as usize % n) + 1,
+            };
+            let q: Vec<Limb> = (0..n).map(|_| rng.limb()).collect();
+            let mut d: Vec<Limb> = (0..m).map(|_| rng.limb()).collect();
+            d[0] |= 1;
+            let product = bigint::from_limbs(&q, false) * bigint::from_limbs(&d, false);
+            let (_, mut bytes) = product.to_bytes_le();
+            bytes.resize(byte_len, 0);
+            let dividend: Vec<Limb> = bytes
+              .chunks_exact(LIMB_BYTES)
+              .map(|chunk| Limb::from_le_bytes(chunk.try_into().expect("limb bytes")))
+              .collect();
+            let inverse = inverse_of_odd_limb(d[0]);
+            let need = exact_divide_need(n, m, t);
+            let mut ones = vec![Limb::MAX; need];
+            let mut zeros = vec![0; need];
+            for scratch in [&mut ones, &mut zeros] {
+              let mut np = dividend.clone();
+              exact_divide_halves(&mut np, &d, inverse, scratch, t);
+              assert_eq!(np, q, "n={n}, m={m}");
+            }
+            assert_eq!(ones, zeros, "n={n}, m={m}");
+          }
+        }
+      }
+    }
+
+    /// `exact_quotient_in` through each of its three divisor arms (one limb, whole-limb shift, and
+    /// bit shift) at each set of [`LOWERED`] in a storage of 40 limbs, in a slice of exactly
+    /// `exact_quotient_need` limbs in all ones and in zeros, leaving equal slices, against
+    /// `num-bigint`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn exact_quotient_in_exactly_its_working_space() {
+      let mut rng = Rng(0x40e4_a7d1);
+      let to_limbs = |value: &BigInt| bigint::to_limbs_of::<Limb, 40>(value, false).expect("fits");
+      let step = if cfg!(miri) { 9 } else { 3 };
+      for t in LOWERED {
+        for q_len in (t.hensel_halves..=34).step_by(step) {
+          let arms = [
+            (1, if q_len.is_multiple_of(2) { 3 } else { B }),
+            ((39 - q_len).min(q_len), B),
+            ((38 - q_len).min(q_len), B + 5),
+          ];
+          for (dn, shift) in arms {
+            let mut q = rng.significant::<40>(q_len);
+            q[q_len - 1] |= 1;
+            let mut d = rng.significant::<40>(dn);
+            d[0] |= 1;
+            let big_q = bigint::from_limbs(&q, false);
+            let big_d = bigint::from_limbs(&d, false) << shift;
+            let lhs = to_limbs(&(&big_q * &big_d));
+            let rhs = to_limbs(&big_d);
+            let qn = shifted_limbs(&lhs, shift) - shifted_limbs(&rhs, shift) + 1;
+            let dl = smaller(shifted_limbs(&rhs, shift), qn);
+            let need = exact_quotient_need(qn, dl, !shift.is_multiple_of(B), t);
+            let mut ones = vec![Limb::MAX; need];
+            let mut zeros = vec![0; need];
+            for work in [&mut ones, &mut zeros] {
+              let got = exact_quotient_in(&lhs, &rhs, shift, qn, dl, work, t);
+              assert_eq!(got, q, "qn={qn}, dl={dl}, shift={shift}");
+            }
+            assert_eq!(ones, zeros, "qn={qn}, dl={dl}, shift={shift}");
+          }
+        }
+      }
+    }
+
+    /// Checks `exact_quotient` in a storage of `N` limbs across `THRESHOLDS.hensel_halves` against
+    /// `num-bigint`. Holds its `N`-limb arrays in this frame alone.
+    #[inline(never)]
+    fn check_exact_quotient_at<const N: usize>() {
+      let mut rng = Rng(0xe4a7_0000 ^ N as u64);
+      let max = bigint::max(B * N as u32, false);
+      let to_limbs = |value: &BigInt| bigint::to_limbs_of::<Limb, N>(value, false).expect("fits");
+      let hh = THRESHOLDS.hensel_halves;
+      let mut check = |q_len: usize, dn: usize, shift: u32| {
+        let mut d_vec: Vec<Limb> = (0..dn).map(|_| rng.limb()).collect();
+        d_vec[0] |= 1;
+        d_vec[dn - 1] |= 1;
+        let big_d = bigint::from_limbs(&d_vec, false) << shift;
+        let q = rng.significant::<N>(q_len);
+        let big_q = bigint::from_limbs(&q, false);
+        let lhs = to_limbs(&(&big_q * &big_d));
+        let rhs = to_limbs(&big_d);
+        assert_eq!(exact_quotient(&lhs, &rhs), q, "N={N}, dn={dn}, shift={shift}");
+      };
+      for dn in [1, 2, 7, 70] {
+        if hh + dn <= N {
+          check(hh, dn, 0);
+          if !cfg!(miri) && N - dn > hh {
+            check(N - dn, dn, 0);
+          }
+        }
+      }
+      // A one-limb odd divisor reaching `N`-limb quotients.
+      let mut three = [0; N];
+      three[0] = 3;
+      let big_q = &max / 3u8;
+      let lhs = to_limbs(&(&big_q * 3u8));
+      assert_eq!(exact_quotient(&lhs, &three), to_limbs(&big_q), "N={N} / 3");
+      for (dn, shift) in [(3, 5), (70, 5), (3, 2 * B), (70, 2 * B)] {
+        let shift_limbs = shift.div_ceil(B) as usize;
+        if hh + dn + shift_limbs <= N {
+          check(hh, dn, shift);
+          if !cfg!(miri) && N - dn - shift_limbs > hh {
+            check(N - dn - shift_limbs, dn, shift);
+          }
+        }
+      }
+    }
+
+    /// `exact_quotient` in storages of 200 and 256 limbs across the real threshold (180 limbs, 90
+    /// for 128-bit limbs) for odd, bit-shifted and whole-limb-shifted divisors, against
+    /// `num-bigint`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn exact_quotient_at_the_real_thresholds() {
+      check_exact_quotient_at::<200>();
+      check_exact_quotient_at::<256>();
+    }
+
+    /// The working space of `exact_quotient` holds every need of its width, with no division
+    /// computed: for each storage of up to 1024 limbs (64 under Miri), `exact_quotient_need` over
+    /// `qn + dl <= n + 1`, `1 <= dl <= qn` at a stride of 7 and its ends stays within
+    /// `exact_quotient_bound`, and that within `exact_quotient_arrays(n) * n`, and likewise beyond
+    /// at a stride of 37 to 8192.
+    #[test]
+    fn exact_quotient_within_its_bound() {
+      assert_eq!(exact_quotient_bound(0, THRESHOLDS), 0);
+      let widest = if cfg!(miri) { 64 } else { 1024 };
+      let mut largest: usize = 0;
+      for n in 0..=widest {
+        for qn in 1..=n {
+          let max_dl = qn.min(n + 1 - qn);
+          for dl in (1..=max_dl).step_by(7) {
+            largest = largest.max(exact_quotient_need(qn, dl, true, THRESHOLDS));
+          }
+          largest = largest.max(exact_quotient_need(qn, max_dl, true, THRESHOLDS));
+        }
+        let bound = exact_quotient_bound(n, THRESHOLDS);
+        assert!(largest <= bound, "{n} limbs");
+        assert!(bound <= exact_quotient_arrays(n) * n, "{n} limbs");
+      }
+      for n in (1024..=8192).step_by(37) {
+        let bound = exact_quotient_bound(n, THRESHOLDS);
+        for (qn, dl) in [(n, 1), (n - 1, 2), (n - n / 4, n / 4), (n / 2 + 1, n / 2)] {
+          assert!(
+            exact_quotient_need(qn, dl, true, THRESHOLDS) <= bound,
+            "{n} limbs: qn={qn}, dl={dl}"
+          );
+        }
+        assert!(bound <= exact_quotient_arrays(n) * n, "{n} limbs");
+      }
     }
 
     /// Checks `checked_read_digits` at each width of `widths::<N>()` against the model, at every

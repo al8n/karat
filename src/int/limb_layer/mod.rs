@@ -81,6 +81,7 @@ macro_rules! limb_layer {
       toom3: usize,
       square_toom3: usize,
       division_halves: usize,
+      hensel_halves: usize,
     }
 
     /// The thresholds of this limb type: a limb of 128 bits costs four products of 64-bit limbs,
@@ -96,6 +97,7 @@ macro_rules! limb_layer {
         toom3: 48,
         square_toom3: 70,
         division_halves: 32,
+        hensel_halves: 90,
       }
     } else {
       Thresholds {
@@ -107,6 +109,7 @@ macro_rules! limb_layer {
         toom3: 96,
         square_toom3: 139,
         division_halves: 64,
+        hensel_halves: 180,
       }
     };
 
@@ -3788,11 +3791,231 @@ macro_rules! limb_layer {
       inverse
     }
 
+    /// Writes the `out.len()` limbs of `value` from limb `at` on, shifted right by `shift` bits,
+    /// to `out`: the low bits of each limb above come down into the one below, and beyond `value`
+    /// there are none. Requires `shift < B` and `at + out.len() <= value.len()`.
+    const fn shift_right_into(out: &mut [Limb], value: &[Limb], at: usize, shift: u32) {
+      let mut i = 0;
+      while i < out.len() {
+        out[i] = value[at + i] >> shift;
+        // A shift of zero takes no bits from the limb above, and the shift by `B` bits would
+        // overflow.
+        if shift > 0 && at + i + 1 < value.len() {
+          out[i] |= value[at + i + 1] << (Limb::BITS - shift);
+        }
+        i += 1;
+      }
+    }
+
+    /// The significant limbs of `value >> shift`, computed without the shift, and without `B * N`,
+    /// which a 16-bit `usize` does not hold at the widest storages.
+    const fn shifted_limbs<const N: usize>(value: &[Limb; N], shift: u32) -> usize {
+      let len = significant_limbs(value);
+      let (at, bits) = ((shift / Limb::BITS) as usize, shift % Limb::BITS);
+      if len <= at {
+        0
+      } else if value[len - 1] >> bits != 0 {
+        len - at
+      } else {
+        len - at - 1
+      }
+    }
+
+    /// Divides `np` by `dp` modulo `2^(B * np.len())` in place, leaving the quotient in `np`: each
+    /// step finds the limb that clears the lowest limb of what remains, from `dp[0]` odd and its
+    /// inverse modulo `2^B`. Requires `1 <= dp.len() <= np.len()`.
+    const fn exact_divide_schoolbook(np: &mut [Limb], dp: &[Limb], inverse: Limb) {
+      let (n, m) = (np.len(), dp.len());
+      debug_assert!(
+        m >= 1 && m <= n && dp[0] & 1 == 1 && dp[0].wrapping_mul(inverse) == 1,
+        "invalid exact schoolbook arguments"
+      );
+      let mut i = 0;
+      while i < n {
+        let q = np[i].wrapping_mul(inverse);
+        // The limbs from `n` up take no part in the quotient, and the last step writes straight to
+        // `np[n - 1]`.
+        if i + 1 < n {
+          let len = smaller(m, n - i);
+          let mut carry = submul_limb(np, i, dp, len, q);
+          let mut k = i + len;
+          while k < n && carry != 0 {
+            let (difference, borrow) = np[k].overflowing_sub(carry);
+            np[k] = difference;
+            carry = borrow as Limb;
+            k += 1;
+          }
+          debug_assert!(np[i] == 0, "Hensel step did not clear the limb");
+        }
+        np[i] = q;
+        i += 1;
+      }
+    }
+
+    /// Divides `np` by `dp` modulo `2^(B * np.len())` in place, leaving the quotient in `np`, by
+    /// halves from `t.hensel_halves` limbs (GMP's `mpn_dcpi1_bdiv_q`), where `dp[0]` is odd with
+    /// `inverse` its inverse modulo `2^B`. Requires `1 <= dp.len() <= np.len()` and `scratch` to
+    /// hold at least `exact_divide_need(np.len(), dp.len(), t)` limbs.
+    const fn exact_divide_halves(
+      np: &mut [Limb],
+      dp: &[Limb],
+      inverse: Limb,
+      scratch: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (n, m) = (np.len(), dp.len());
+      debug_assert!(m >= 1 && m <= n, "invalid Hensel halves lengths");
+      if n < t.hensel_halves {
+        exact_divide_schoolbook(np, dp, inverse);
+        return;
+      }
+      let h = n - n / 2;
+      let (lo, hi) = np.split_at_mut(h);
+      let len0 = smaller(m, h);
+      exact_divide_halves(lo, dp.split_at(len0).0, inverse, scratch, t);
+      // `hi` loses limbs `h..n` of `lo * dp`, split into the product by `dp[..len0]` and the low
+      // product by `dp[h..]`. Borrows out of `hi` are modulo `2^(B * n)`.
+      {
+        let (prod, rest) = scratch.split_at_mut(h + len0);
+        multiply(prod, lo, dp.split_at(len0).0, rest, t);
+        let k = smaller(len0, n - h);
+        if k > 0 {
+          sub_assign(hi, part(prod, h, k));
+        }
+      }
+      let mn = smaller(m, n);
+      let len1 = if mn > h { mn - h } else { 0 };
+      if len1 == n - h {
+        let (low, rest) = scratch.split_at_mut(n - h);
+        low_product(low, lo.split_at(n - h).0, part(dp, h, n - h), rest, t);
+        sub_assign(hi, low);
+      } else if len1 > 0 {
+        let (prod, rest) = scratch.split_at_mut(n - h + len1);
+        multiply(prod, lo.split_at(n - h).0, part(dp, h, len1), rest, t);
+        sub_assign(hi, prod.split_at(n - h).0);
+      }
+      exact_divide_halves(hi, dp.split_at(smaller(m, n - h)).0, inverse, scratch, t);
+    }
+
+    /// At least the scratch limbs that `exact_divide_halves` touches for a quotient of `n` limbs
+    /// and a divisor of `m` limbs.
+    const fn exact_divide_need(n: usize, m: usize, t: Thresholds) -> usize {
+      if n < t.hensel_halves {
+        return 0;
+      }
+      let h = n - n / 2;
+      let len0 = smaller(m, h);
+      let mn = smaller(m, n);
+      let len1 = if mn > h { mn - h } else { 0 };
+      let high_part = if len1 == n - h {
+        (n - h) + low_product_need(n - h, t)
+      } else if len1 > 0 {
+        (n - h + len1) + multiply_need(n - h, len1, t)
+      } else {
+        0
+      };
+      larger(
+        larger(
+          exact_divide_need(h, len0, t),
+          h + len0 + multiply_need(h, len0, t),
+        ),
+        larger(high_part, exact_divide_need(n - h, smaller(m, n - h), t)),
+      )
+    }
+
+    /// The limbs of working space that `exact_quotient_in` uses for a quotient of `qn` limbs by a
+    /// divisor whose `dl` low limbs count, shifted by a count of bits that is not a multiple of
+    /// `B` where `bit_shift`: the shifted divisor, where it has two limbs or more and a bit shift,
+    /// and the scratch of the division by halves.
+    const fn exact_quotient_need(qn: usize, dl: usize, bit_shift: bool, t: Thresholds) -> usize {
+      let divisor = if bit_shift && dl >= 2 { dl } else { 0 };
+      divisor + exact_divide_need(qn, dl, t)
+    }
+
+    /// At least the limbs that `exact_quotient_in` uses for any two values of a storage of `n`
+    /// limbs: the shifted divisor, at most half the storage, below the threshold of the division
+    /// by halves, and twice the storage from it. A closed form; it saturates.
+    const fn exact_quotient_bound(n: usize, t: Thresholds) -> usize {
+      if n < t.hensel_halves {
+        n.div_ceil(2)
+      } else {
+        n.saturating_mul(2)
+      }
+    }
+
+    /// The arrays of the storage that `exact_quotient` declares: one, and two from the threshold of
+    /// the division by halves, which hold `exact_quotient_bound`.
+    const fn exact_quotient_arrays(n: usize) -> usize {
+      if n < THRESHOLDS.hensel_halves { 1 } else { 2 }
+    }
+
+    /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, by Hensel's division in the array
+    /// that it returns, which holds the low `qn` limbs of `lhs` shifted right by `shift`, the
+    /// trailing zeros of `rhs`, and becomes the quotient limb by limb. `dl` is the count of the
+    /// shifted divisor's limbs that the division reads, and `work` holds at least
+    /// `exact_quotient_need` limbs.
+    const fn exact_quotient_in<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      shift: u32,
+      qn: usize,
+      dl: usize,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let (at, bits) = ((shift / Limb::BITS) as usize, shift % Limb::BITS);
+      debug_assert!(
+        work.len() >= exact_quotient_need(qn, dl, bits != 0, t),
+        "the working space is short"
+      );
+      let mut quotient = [0; N];
+      shift_right_into(quotient.split_at_mut(qn).0, lhs, at, bits);
+      if dl == 1 {
+        // A divisor of one limb is a scalar, which no region holds.
+        let mut divisor: [Limb; 1] = [0];
+        shift_right_into(&mut divisor, rhs, at, bits);
+        let inverse = inverse_of_odd_limb(divisor[0]);
+        exact_divide_halves(quotient.split_at_mut(qn).0, &divisor, inverse, work, t);
+      } else if bits == 0 {
+        // A shift of whole limbs needs no copy: the divisor's limbs are read where they are.
+        let divisor = part(rhs, at, dl);
+        let inverse = inverse_of_odd_limb(divisor[0]);
+        exact_divide_halves(quotient.split_at_mut(qn).0, divisor, inverse, work, t);
+      } else {
+        let (divisor, scratch) = work.split_at_mut(dl);
+        shift_right_into(divisor, rhs, at, bits);
+        let inverse = inverse_of_odd_limb(divisor[0]);
+        exact_divide_halves(quotient.split_at_mut(qn).0, divisor, inverse, scratch, t);
+      }
+      quotient
+    }
+
+    /// `exact_quotient_in` with `K` arrays of the storage as its working space, or, in a storage
+    /// whose arrays hold more than the local buffer, with that buffer when `need` fits.
+    /// `exact_quotient` checks that `K` arrays hold every need of the width.
+    const fn exact_quotient_on<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      shift: u32,
+      qn: usize,
+      dl: usize,
+      need: usize,
+    ) -> [Limb; N] {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } && need <= LOCAL_LIMBS {
+        let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+        let (work, _) = local.split_at_mut(need);
+        return exact_quotient_in(lhs, rhs, shift, qn, dl, work, THRESHOLDS);
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      exact_quotient_in(lhs, rhs, shift, qn, dl, work.as_flattened_mut(), THRESHOLDS)
+    }
+
     /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, by Hensel's division: from the lowest
     /// limb up, each quotient limb is the one that clears the lowest limb of what remains, so
     /// nothing is estimated, normalized or corrected, and no remainder is computed. At one limb it
     /// is the limb's own division. For a pair that `rhs` does not divide, some value of `N` limbs;
-    /// for a zero `rhs`, zero.
+    /// for a zero `rhs`, zero. The quotient is computed in place in the array that it returns, and
+    /// from 180 limbs (90 for limbs of 128 bits) by halves.
     pub(crate) const fn exact_quotient<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -3811,45 +4034,33 @@ macro_rules! limb_layer {
         quotient[0] = lhs[0] / rhs[0];
         return quotient;
       }
-      let divisor = shift_right(rhs, shift);
-      let mut rest = shift_right(lhs, shift);
+      let (nn, dn) = (shifted_limbs(lhs, shift), shifted_limbs(rhs, shift));
       // The divisor keeps its lowest one, so it has at least one significant limb. A dividend with
       // fewer of them is below the divisor: it is zero when the division is exact, as the quotient
       // is.
-      let (dn, nn) = (significant_limbs(&divisor), significant_limbs(&rest));
       if nn < dn {
         return [0; N];
       }
+      // Quotient limb `i` depends on the limbs up to `i` of the dividend and of the divisor alone.
       let qn = nn - dn + 1;
-      let inverse = inverse_of_odd_limb(divisor[0]);
-      let mut quotient = [0; N];
-      let mut i = 0;
-      while i < qn {
-        let limb = rest[i].wrapping_mul(inverse);
-        // `limb * divisor` subtracted at limb `i` clears limb `i`. The limbs from `qn` up take no
-        // part in the quotient, so the subtraction stops below them, and the last quotient limb
-        // subtracts nothing, as nothing reads `rest` after it.
-        let mut carry: Limb = 0;
-        let mut j = 0;
-        while i + 1 < qn && j < dn && i + j < qn {
-          let (low, high) = $carrying_mul_add(limb, divisor[j], carry, 0);
-          let (difference, borrow) = rest[i + j].overflowing_sub(low);
-          rest[i + j] = difference;
-          // `high` is `2^B - 1` only with `low` zero, which borrows nothing, so the sum is a limb.
-          carry = high + borrow as Limb;
-          j += 1;
-        }
-        let mut k = i + j;
-        while k < qn && carry != 0 {
-          let (difference, borrow) = rest[k].overflowing_sub(carry);
-          rest[k] = difference;
-          carry = borrow as Limb;
-          k += 1;
-        }
-        quotient[i] = limb;
-        i += 1;
+      let dl = smaller(dn, qn);
+      let need = exact_quotient_need(qn, dl, shift % Limb::BITS != 0, THRESHOLDS);
+      // A quotient below the threshold of the division by halves takes no working space when its
+      // divisor is read where it is: shifted by whole limbs, or of one limb.
+      if need == 0 {
+        let mut none: [Limb; 0] = [];
+        return exact_quotient_in(lhs, rhs, shift, qn, dl, &mut none, THRESHOLDS);
       }
-      quotient
+      // The one check of the working space, as in `div_rem`. The `2` and the `1` of the calls are
+      // `exact_quotient_arrays(N)`.
+      const {
+        assert!(exact_quotient_bound(N, THRESHOLDS) <= exact_quotient_arrays(N).saturating_mul(N))
+      };
+      if const { exact_quotient_arrays(N) == 2 } {
+        exact_quotient_on::<N, 2>(lhs, rhs, shift, qn, dl, need)
+      } else {
+        exact_quotient_on::<N, 1>(lhs, rhs, shift, qn, dl, need)
+      }
     }
 
     /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, as [`exact_quotient`] gives it,
