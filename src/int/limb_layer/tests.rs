@@ -385,6 +385,213 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// `multiply` against `multiply_basecase` and `num-bigint` at each set of [`LOWERED`] and at
+    /// `THRESHOLDS`: every pair of lengths from 1 to 6 limbs with structured operands and 20 draws
+    /// (2 under Miri), and 100 draws (5 under Miri) up to 40 limbs, each in a `Vec` of `an + bn`
+    /// limbs with a scratch of exactly `multiply_need(an, bn, t)`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn karatsuba_products() {
+      let mut rng = Rng(0x2a4a_75ba);
+      let (small_draws, wide_draws) = if cfg!(miri) { (2, 5) } else { (20, 100) };
+      let structured = |len: usize| -> Vec<Vec<Limb>> {
+        let mut values = vec![vec![0; len], vec![Limb::MAX; len]];
+        let mut one = vec![0; len];
+        one[0] = 1;
+        values.push(one);
+        let mut top = vec![0; len];
+        top[len - 1] = HIGH;
+        values.push(top);
+        if len >= 3 {
+          let mut inside_zero = vec![Limb::MAX; len];
+          inside_zero[len / 2] = 0;
+          values.push(inside_zero);
+        }
+        values
+      };
+      let check = |ap: &[Limb], bp: &[Limb], t: Thresholds| {
+        let (an, bn) = (ap.len(), bp.len());
+        let expected = bigint::from_limbs(ap, false) * bigint::from_limbs(bp, false);
+        let mut rp = vec![Limb::MAX; an + bn];
+        let mut scratch = vec![Limb::MAX; multiply_need(an, bn, t)];
+        multiply(&mut rp, ap, bp, &mut scratch, t);
+        assert_eq!(
+          bigint::from_limbs(&rp, false),
+          expected,
+          "{ap:x?} * {bp:x?}"
+        );
+        let mut plain = vec![Limb::MAX; an + bn];
+        if an >= bn {
+          multiply_basecase(&mut plain, ap, bp);
+        } else {
+          multiply_basecase(&mut plain, bp, ap);
+        }
+        assert_eq!(rp, plain, "{ap:x?} * {bp:x?}");
+      };
+      for t in LOWERED.into_iter().chain([THRESHOLDS]) {
+        for an in 1..=6 {
+          let lefts = structured(an);
+          for bn in 1..=6 {
+            let rights = structured(bn);
+            for ap in &lefts {
+              for bp in &rights {
+                check(ap, bp, t);
+              }
+            }
+            for _ in 0..small_draws {
+              let ap: Vec<Limb> = (0..an).map(|_| rng.limb()).collect();
+              let bp: Vec<Limb> = (0..bn).map(|_| rng.limb()).collect();
+              check(&ap, &bp, t);
+            }
+          }
+        }
+        for _ in 0..wide_draws {
+          let an = (rng.next() % 40) as usize + 1;
+          let bn = (rng.next() % 40) as usize + 1;
+          let mut ap: Vec<Limb> = (0..an).map(|_| rng.limb()).collect();
+          let mut bp: Vec<Limb> = (0..bn).map(|_| rng.limb()).collect();
+          if an >= 3 && rng.next().is_multiple_of(4) {
+            ap[an / 2] = 0;
+          }
+          if bn >= 3 && rng.next().is_multiple_of(4) {
+            bp[bn / 2] = 0;
+          }
+          check(&ap, &bp, t);
+        }
+      }
+    }
+
+    /// `widening_mul_in` in a storage of 16 limbs, at each set of [`LOWERED`], for every pair of
+    /// significant lengths from the set's Karatsuba threshold to 16 (every 7th pair under Miri),
+    /// in a slice of exactly `multiply_need(la, lb, t)` limbs: run once in all ones and once in
+    /// zeros, it gives `num-bigint`'s product and leaves equal slices.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn widening_mul_in_exactly_its_working_space() {
+      let mut rng = Rng(0x16ab_cdef);
+      let modulus = bigint::from_limbs(&[Limb::MAX; 16], false) + 1u8;
+      let half = |value: &BigInt| bigint::to_limbs_of::<Limb, 16>(value, false).expect("fits");
+      for t in LOWERED {
+        let mut pair = 0usize;
+        for la in t.karatsuba..=16 {
+          for lb in t.karatsuba..=16 {
+            let index = pair;
+            pair += 1;
+            if cfg!(miri) && !index.is_multiple_of(7) {
+              continue;
+            }
+            let (lhs, rhs) = (rng.significant::<16>(la), rng.significant::<16>(lb));
+            let product = bigint::from_limbs(&lhs, false) * bigint::from_limbs(&rhs, false);
+            let expected = (half(&(&product % &modulus)), half(&(&product / &modulus)));
+            let need = multiply_need(la, lb, t);
+            let mut ones = vec![Limb::MAX; need];
+            let mut zeros = vec![0; need];
+            for work in [&mut ones, &mut zeros] {
+              assert_eq!(
+                widening_mul_in(&lhs, &rhs, la, lb, work, t),
+                expected,
+                "{la} * {lb}"
+              );
+            }
+            assert_eq!(ones, zeros, "{la} * {lb}");
+          }
+        }
+      }
+    }
+
+    /// Checks `widening_mul` in a storage of 64 limbs at each pair of significant lengths from
+    /// `lengths`, a draw and all ones each, against `num-bigint`. An array of 64 limbs of 128 bits
+    /// is 1 KiB, which this function holds in its own frame.
+    #[inline(never)]
+    fn check_widening_mul_at_64(lengths: &[usize]) {
+      let mut rng = Rng(0x64ca_7a50);
+      let modulus = bigint::from_limbs(&[Limb::MAX; 64], false) + 1u8;
+      let half = |value: &BigInt| bigint::to_limbs_of::<Limb, 64>(value, false).expect("fits");
+      let values = |rng: &mut Rng, len: usize| [rng.significant::<64>(len), ones_below::<64>(len)];
+      for &la in lengths {
+        for lhs in values(&mut rng, la) {
+          for &lb in lengths {
+            for rhs in values(&mut rng, lb) {
+              let product = bigint::from_limbs(&lhs, false) * bigint::from_limbs(&rhs, false);
+              assert_eq!(
+                widening_mul(&lhs, &rhs),
+                (half(&(&product % &modulus)), half(&(&product / &modulus))),
+                "{la} * {lb}"
+              );
+            }
+          }
+        }
+      }
+    }
+
+    /// `widening_mul` in a storage of 64 limbs across the Karatsuba threshold: pairs of `{1, k - 1,
+    /// k, k + 1, 48, 63, 64}` (`{1, k, k + 1}` under Miri), each a draw and all ones, against
+    /// `num-bigint`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn widening_mul_at_the_real_thresholds() {
+      let k = THRESHOLDS.karatsuba;
+      if cfg!(miri) {
+        check_widening_mul_at_64(&[1, k, k + 1]);
+      } else {
+        check_widening_mul_at_64(&[1, k - 1, k, k + 1, 48, 63, 64]);
+      }
+    }
+
+    /// The working space of `widening_mul` holds every need of its width, with no product computed:
+    /// for each storage of up to 1024 limbs (64 under Miri), the largest `multiply_need` over
+    /// `1 <= lb <= la <= n`, kept as a running maximum, is at most `product_bound`, and that at
+    /// most the arrays that `widening_mul` declares; beyond, at a stride up to 8192 limbs,
+    /// `multiply_need` at nine shorter lengths stays within `product_bound`.
+    /// `widening_mul_matches_big_integers` names the product with no limbs, so that the build of
+    /// the tests compiles the shell at `N = 0`, where its constants hold.
+    #[test]
+    fn products_within_their_bound() {
+      assert_eq!(product_bound(0, THRESHOLDS), 0);
+      assert_eq!(product_bound(1, THRESHOLDS), 0);
+      let widest = if cfg!(miri) { 64 } else { 1024 };
+      let mut largest: usize = 0;
+      for n in 0..=widest {
+        for lb in 1..=n {
+          largest = largest.max(multiply_need(n, lb, THRESHOLDS));
+        }
+        let bound = product_bound(n, THRESHOLDS);
+        assert!(largest <= bound, "{n} limbs");
+        assert!(bound <= widening_mul_arrays(n) * n, "{n} limbs");
+      }
+      for n in (1024..=8192).step_by(37) {
+        for lb in [
+          1,
+          32,
+          n / 3,
+          n / 2,
+          n / 2 + 1,
+          2 * n / 3 + 1,
+          3 * n / 4 + 1,
+          n - 1,
+          n,
+        ] {
+          assert!(
+            multiply_need(n, lb, THRESHOLDS) <= product_bound(n, THRESHOLDS),
+            "{n} * {lb}"
+          );
+        }
+        assert!(
+          product_bound(n, THRESHOLDS) <= widening_mul_arrays(n) * n,
+          "{n} limbs"
+        );
+      }
+    }
+
     fn division_by_every_power<const N: usize>() {
       let max = bigint::from_limbs(&[Limb::MAX; N], false);
       for value in [
@@ -574,6 +781,14 @@ macro_rules! limb_layer_tests {
         value
       }
     }
+
+    /// Thresholds lowered so that every level of every recursion runs on operands of a few limbs,
+    /// each keeping the kernels' least lengths: Karatsuba 2.
+    const LOWERED: [Thresholds; 3] = [
+      Thresholds { karatsuba: 2 },
+      Thresholds { karatsuba: 3 },
+      Thresholds { karatsuba: 4 },
+    ];
 
     /// Checks `div_rem(a, b)` against `num-bigint`.
     fn check_division<const N: usize>(a: &[Limb; N], b: &[Limb; N]) {

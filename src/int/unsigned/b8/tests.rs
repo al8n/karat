@@ -329,3 +329,19 @@ fn one_of_every_value() {
   }
   assert!(!is_one::<0>(&[]));
 }
+
+/// `multiply` of one limb by one limb of `u8` for all 65,536 pairs, against `u16`.
+#[test]
+fn one_limb_multiply_matches_u16() {
+  for a in 0..=u8::MAX {
+    for b in 0..=u8::MAX {
+      let mut product = [0; 2];
+      multiply(&mut product, &[a], &[b], &mut [], THRESHOLDS);
+      assert_eq!(
+        u16::from_le_bytes(product),
+        u16::from(a) * u16::from(b),
+        "{a} * {b}"
+      );
+    }
+  }
+}

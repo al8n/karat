@@ -68,6 +68,23 @@ macro_rules! limb_layer {
       table
     };
 
+    /// The lengths, in limbs, from which each kernel takes its faster form: starting values for
+    /// the benchmarks to tune. The tests pass smaller ones, so that every level of every recursion
+    /// runs on operands of a few limbs.
+    #[derive(Clone, Copy)]
+    struct Thresholds {
+      karatsuba: usize,
+    }
+
+    /// The thresholds of this limb type: a limb of 128 bits costs four products of 64-bit limbs,
+    /// so it takes half the limbs, the same bits, and a narrower limb the same limbs as one of 64
+    /// bits.
+    const THRESHOLDS: Thresholds = if Limb::BITS == 128 {
+      Thresholds { karatsuba: 16 }
+    } else {
+      Thresholds { karatsuba: 32 }
+    };
+
     /// One.
     pub(crate) const fn one<const N: usize>() -> [Limb; N] {
       let mut one = [0; N];
@@ -254,6 +271,338 @@ macro_rules! limb_layer {
       }
     }
 
+    /// The larger of `a` and `b`: `Ord::max` is not `const`.
+    const fn larger(a: usize, b: usize) -> usize {
+      if a > b { a } else { b }
+    }
+
+    /// The smaller of `a` and `b`: `Ord::min` is not `const`.
+    const fn smaller(a: usize, b: usize) -> usize {
+      if a < b { a } else { b }
+    }
+
+    /// The `len` limbs of `slice` from index `at`.
+    const fn part(slice: &[Limb], at: usize, len: usize) -> &[Limb] {
+      slice.split_at(at).1.split_at(len).0
+    }
+
+    /// The `len` limbs of `slice` from index `at`, to write.
+    const fn part_mut(slice: &mut [Limb], at: usize, len: usize) -> &mut [Limb] {
+      slice.split_at_mut(at).1.split_at_mut(len).0
+    }
+
+    /// `acc += x` over their common length, equal; the carry out.
+    const fn add_n(acc: &mut [Limb], x: &[Limb]) -> bool {
+      debug_assert!(acc.len() == x.len(), "operands differ in length");
+      let mut carry = false;
+      let mut i = 0;
+      while i < x.len() {
+        let (partial, first) = acc[i].overflowing_add(x[i]);
+        let (limb, second) = partial.overflowing_add(carry as Limb);
+        acc[i] = limb;
+        carry = first || second;
+        i += 1;
+      }
+      carry
+    }
+
+    /// `r = a + b`, `a` as long as `r` and `b` no longer; the carry out.
+    const fn add_sum(r: &mut [Limb], a: &[Limb], b: &[Limb]) -> bool {
+      debug_assert!(
+        a.len() == r.len() && b.len() <= a.len(),
+        "invalid slice lengths"
+      );
+      let mut carry = false;
+      let mut i = 0;
+      while i < b.len() {
+        let (partial, first) = a[i].overflowing_add(b[i]);
+        let (limb, second) = partial.overflowing_add(carry as Limb);
+        r[i] = limb;
+        carry = first || second;
+        i += 1;
+      }
+      while i < r.len() {
+        let (limb, next) = a[i].overflowing_add(carry as Limb);
+        r[i] = limb;
+        carry = next;
+        i += 1;
+      }
+      carry
+    }
+
+    /// `acc += x`, the carry through the rest of `acc`; the carry out of `acc`.
+    const fn add_assign(acc: &mut [Limb], x: &[Limb]) -> bool {
+      debug_assert!(x.len() <= acc.len(), "addend longer than accumulator");
+      let mut carry = false;
+      let mut i = 0;
+      while i < x.len() {
+        let (partial, first) = acc[i].overflowing_add(x[i]);
+        let (limb, second) = partial.overflowing_add(carry as Limb);
+        acc[i] = limb;
+        carry = first || second;
+        i += 1;
+      }
+      while i < acc.len() && carry {
+        let (limb, next) = acc[i].overflowing_add(1);
+        acc[i] = limb;
+        carry = next;
+        i += 1;
+      }
+      carry
+    }
+
+    /// `acc -= x`, the borrow through the rest of `acc`; the borrow out of `acc`.
+    const fn sub_assign(acc: &mut [Limb], x: &[Limb]) -> bool {
+      debug_assert!(x.len() <= acc.len(), "subtrahend longer than accumulator");
+      let mut borrow = false;
+      let mut i = 0;
+      while i < x.len() {
+        let (partial, first) = acc[i].overflowing_sub(x[i]);
+        let (limb, second) = partial.overflowing_sub(borrow as Limb);
+        acc[i] = limb;
+        borrow = first || second;
+        i += 1;
+      }
+      while i < acc.len() && borrow {
+        let (limb, next) = acc[i].overflowing_sub(1);
+        acc[i] = limb;
+        borrow = next;
+        i += 1;
+      }
+      borrow
+    }
+
+    /// `r = |a - b|`, `a` as long as `r` and `b` no longer; whether `a < b`.
+    const fn diff_abs(r: &mut [Limb], a: &[Limb], b: &[Limb]) -> bool {
+      debug_assert!(
+        a.len() == r.len() && b.len() <= a.len(),
+        "invalid slice lengths"
+      );
+      let mut less = false;
+      let mut i = a.len();
+      while i > 0 {
+        i -= 1;
+        let y = if i < b.len() { b[i] } else { 0 };
+        if a[i] != y {
+          less = a[i] < y;
+          break;
+        }
+      }
+      let mut borrow = false;
+      i = 0;
+      while i < r.len() {
+        let y = if i < b.len() { b[i] } else { 0 };
+        let (left, right) = if less { (y, a[i]) } else { (a[i], y) };
+        let (partial, first) = left.overflowing_sub(right);
+        let (limb, second) = partial.overflowing_sub(borrow as Limb);
+        r[i] = limb;
+        borrow = first || second;
+        i += 1;
+      }
+      debug_assert!(!borrow, "the difference borrowed past the top");
+      less
+    }
+
+    /// `r = x * m` over their common length, equal; the carry limb.
+    const fn mul_limb(r: &mut [Limb], x: &[Limb], m: Limb) -> Limb {
+      debug_assert!(r.len() == x.len(), "operands differ in length");
+      let mut carry: Limb = 0;
+      let mut i = 0;
+      while i < x.len() {
+        (r[i], carry) = $carrying_mul_add(x[i], m, carry, 0);
+        i += 1;
+      }
+      carry
+    }
+
+    /// `acc += x * m` over their common length, equal; the carry limb.
+    const fn mul_limb_add(acc: &mut [Limb], x: &[Limb], m: Limb) -> Limb {
+      debug_assert!(acc.len() == x.len(), "operands differ in length");
+      let mut carry: Limb = 0;
+      let mut i = 0;
+      while i < x.len() {
+        (acc[i], carry) = $carrying_mul_add(x[i], m, carry, acc[i]);
+        i += 1;
+      }
+      carry
+    }
+
+    /// `acc += c`, the carry through `acc`; the carry out.
+    const fn increment(acc: &mut [Limb], c: Limb) -> bool {
+      if c == 0 {
+        false
+      } else {
+        add_assign(acc, &[c])
+      }
+    }
+
+    /// `rp = ap * bp` by schoolbook rows over slices, writing every limb of `rp`. Requires
+    /// `ap.len() >= bp.len() >= 1` and `rp.len() == ap.len() + bp.len()`.
+    const fn multiply_basecase(rp: &mut [Limb], ap: &[Limb], bp: &[Limb]) {
+      let (an, bn) = (ap.len(), bp.len());
+      debug_assert!(
+        an >= bn && bn >= 1 && rp.len() == an + bn,
+        "invalid basecase lengths"
+      );
+      let carry = mul_limb(rp.split_at_mut(an).0, ap, bp[0]);
+      rp[an] = carry;
+      let mut j = 1;
+      while j < bn {
+        let carry = mul_limb_add(part_mut(rp, j, an), ap, bp[j]);
+        rp[an + j] = carry;
+        j += 1;
+      }
+    }
+
+    /// Interpolates a Karatsuba product in place in `rp[..2 * n + st]`, which holds `v0` in
+    /// `..2 * n` and `vinf` in `2 * n..2 * n + st`, with `vm1` of `2 * n` limbs and its sign
+    /// `negative` (GMP's `toom22`).
+    const fn interpolate_karatsuba(
+      rp: &mut [Limb],
+      vm1: &[Limb],
+      n: usize,
+      st: usize,
+      negative: bool,
+    ) {
+      let (rp_lo, rp_hi) = rp.split_at_mut(2 * n);
+      let mut cy = add_n(rp_hi.split_at_mut(n).0, part(rp_lo, n, n)) as i32;
+      let (r0, r1) = rp_lo.split_at_mut(n);
+      let (r2, r3) = rp_hi.split_at_mut(n);
+      let cy2 = cy + add_sum(r1, r2, r0) as i32;
+      cy += add_assign(r2, r3) as i32;
+      if negative {
+        cy += add_n(part_mut(rp, n, 2 * n), vm1) as i32;
+      } else {
+        cy -= sub_assign(part_mut(rp, n, 2 * n), vm1) as i32;
+        if cy < 0 {
+          let carried = increment(part_mut(rp, 2 * n, n), cy2 as Limb);
+          debug_assert!(cy2 == 1 && carried, "borrow mismatch in Karatsuba");
+          return;
+        }
+      }
+      increment(part_mut(rp, 2 * n, st), cy2 as Limb);
+      if st > n {
+        increment(part_mut(rp, 3 * n, st - n), cy as Limb);
+      } else {
+        debug_assert!(cy == 0, "unexpected carry in Karatsuba");
+      }
+    }
+
+    /// `rp = ap * bp` by Karatsuba's algorithm (GMP's `mpn_toom22_mul`). Requires
+    /// `ap.len() >= bp.len() > ap.len().div_ceil(2)`, `rp.len() == ap.len() + bp.len()`, and
+    /// `scratch` holding at least `multiply_need(ap.len(), bp.len(), t)` limbs.
+    const fn karatsuba(
+      rp: &mut [Limb],
+      ap: &[Limb],
+      bp: &[Limb],
+      scratch: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (an, bn) = (ap.len(), bp.len());
+      let n = an - an / 2;
+      let s = an / 2;
+      let tb = bn - n;
+      debug_assert!(tb > 0 && tb <= s, "Karatsuba requires bn > ceil(an / 2)");
+      let (a0, a1) = ap.split_at(n);
+      let (b0, b1) = bp.split_at(n);
+      let (r_low, r_high) = rp.split_at_mut(n);
+      let negative = diff_abs(r_low, a0, a1) != diff_abs(r_high.split_at_mut(n).0, b0, b1);
+      let (vm1, rest) = scratch.split_at_mut(2 * n);
+      multiply(vm1, part(rp, 0, n), part(rp, n, n), rest, t);
+      multiply(part_mut(rp, 2 * n, s + tb), a1, b1, rest, t);
+      multiply(part_mut(rp, 0, 2 * n), a0, b0, rest, t);
+      interpolate_karatsuba(rp, vm1, n, s + tb, negative);
+    }
+
+    /// `rp = ap * bp` for `bp.len() <= ap.len().div_ceil(2)` by multiplying `bp` by pieces of
+    /// `ap`. Requires `ap.len() >= bp.len() >= 1`, `rp.len() == ap.len() + bp.len()`, and
+    /// `scratch` holding at least `multiply_need(ap.len(), bp.len(), t)` limbs.
+    const fn multiply_pieces(
+      rp: &mut [Limb],
+      ap: &[Limb],
+      bp: &[Limb],
+      scratch: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (an, bn) = (ap.len(), bp.len());
+      multiply(rp.split_at_mut(2 * bn).0, ap.split_at(bn).0, bp, scratch, t);
+      let mut off = bn;
+      while off < an {
+        let ln = smaller(bn, an - off);
+        let (prod, rest) = scratch.split_at_mut(ln + bn);
+        multiply(prod, bp, part(ap, off, ln), rest, t);
+        let top = part_mut(rp, off + bn, ln);
+        let mut i = 0;
+        while i < ln {
+          top[i] = prod[bn + i];
+          i += 1;
+        }
+        let carry = add_assign(part_mut(rp, off, bn + ln), prod.split_at(bn).0);
+        debug_assert!(!carry, "piecewise multiplication overflowed");
+        off += bn;
+      }
+    }
+
+    /// `rp = ap * bp`. Requires `ap.len() >= 1`, `bp.len() >= 1`, `rp.len() == ap.len() + bp.len()`
+    /// and `scratch` holding at least `multiply_need(ap.len(), bp.len(), t)` limbs.
+    const fn multiply(
+      rp: &mut [Limb],
+      ap: &[Limb],
+      bp: &[Limb],
+      scratch: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (ap, bp) = if ap.len() < bp.len() {
+        (bp, ap)
+      } else {
+        (ap, bp)
+      };
+      let (an, bn) = (ap.len(), bp.len());
+      debug_assert!(bn >= 1 && rp.len() == an + bn, "invalid multiply lengths");
+      if bn < t.karatsuba {
+        multiply_basecase(rp, ap, bp);
+      } else if bn > an.div_ceil(2) {
+        karatsuba(rp, ap, bp, scratch, t);
+      } else {
+        multiply_pieces(rp, ap, bp, scratch, t);
+      }
+    }
+
+    /// At least the scratch limbs that `multiply` touches for operands of `an` and `bn` limbs.
+    const fn multiply_need(an: usize, bn: usize, t: Thresholds) -> usize {
+      let (an, bn) = if an < bn { (bn, an) } else { (an, bn) };
+      if bn < t.karatsuba {
+        0
+      } else if bn > an.div_ceil(2) {
+        let n = an - an / 2;
+        let s = an / 2;
+        let tb = bn - n;
+        2 * n + larger(multiply_need(n, n, t), multiply_need(s, tb, t))
+      } else {
+        let mut need = multiply_need(bn, bn, t);
+        if an >= 2 * bn {
+          need = larger(need, 2 * bn + multiply_need(bn, bn, t));
+        }
+        let r = an % bn;
+        if r > 0 {
+          need = larger(need, r + bn + multiply_need(bn, r, t));
+        }
+        need
+      }
+    }
+
+    /// At least the scratch that `multiply` uses for operands of at most `n` limbs each, at the
+    /// thresholds of `THRESHOLDS`: none below the Karatsuba threshold, and three times `n` from it.
+    /// A closed form, which the compiler evaluates for every width that a build names; the tests
+    /// check it against every pair of lengths. It saturates where it would leave `usize`.
+    const fn product_bound(n: usize, t: Thresholds) -> usize {
+      if n < t.karatsuba {
+        0
+      } else {
+        n.saturating_mul(3)
+      }
+    }
+
     /// `lhs * rhs` modulo `2^(B * N)`, and whether the product is `2^(B * N)` or more.
     pub(crate) const fn overflowing_mul<const N: usize>(
       lhs: &[Limb; N],
@@ -283,22 +632,30 @@ macro_rules! limb_layer {
       (product, overflow)
     }
 
-    /// `lhs * rhs` as `2 * N` limbs in two arrays, the low `N` limbs first. It is below
-    /// `2^(2 * B * N)`, so it does not overflow. It takes one limb product for each pair of
-    /// significant limbs, those up to the top nonzero limb of each operand: the limbs above are
-    /// zero and add nothing, and every limb of the product that no row reaches stays zero.
-    pub(crate) const fn widening_mul<const N: usize>(
+    /// The arrays of the storage that `widening_mul` declares as its working space for a storage of
+    /// `n` limbs: none below the Karatsuba threshold, where every product takes rows, and three
+    /// from it, which hold `product_bound`.
+    const fn widening_mul_arrays(n: usize) -> usize {
+      if n < THRESHOLDS.karatsuba { 0 } else { 3 }
+    }
+
+    /// `lhs * rhs` as `2 * N` limbs in two arrays, the low `N` limbs first, by one row of limb
+    /// products for each of the `la` significant limbs of `lhs`, over the `lb` of `rhs`: the limbs
+    /// above them are zero and add nothing, and every limb of the product that no row reaches stays
+    /// zero. Requires `la` and `lb` to be the significant limbs of `lhs` and `rhs`.
+    const fn widening_mul_rows<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
     ) -> ([Limb; N], [Limb; N]) {
       let mut low = [0; N];
       let mut high = [0; N];
-      let (rows, top) = (significant_limbs(lhs), significant_limbs(rhs));
       let mut i = 0;
-      while i < rows {
+      while i < la {
         let mut carry: Limb = 0;
         let mut j = 0;
-        while j < top {
+        while j < lb {
           // Limb `i + j` of the product is in `low` below `N`, and in `high` from `N`.
           if i + j < N {
             (low[i + j], carry) = $carrying_mul_add(lhs[i], rhs[j], carry, low[i + j]);
@@ -307,16 +664,84 @@ macro_rules! limb_layer {
           }
           j += 1;
         }
-        // The carry of row `i` is limb `i + top`, below `2 * N`, which no row before it has
+        // The carry of row `i` is limb `i + lb`, below `2 * N`, which no row before it has
         // reached.
-        if i + top < N {
-          low[i + top] = carry;
+        if i + lb < N {
+          low[i + lb] = carry;
         } else {
-          high[i + top - N] = carry;
+          high[i + lb - N] = carry;
         }
         i += 1;
       }
       (low, high)
+    }
+
+    /// `lhs * rhs` as `2 * N` limbs, computed in the pair that it returns, with the scratch of
+    /// `multiply` in `work`, which holds at least `multiply_need(la, lb, t)` limbs and is written
+    /// before it is read. Requires `la` and `lb`, the significant limbs, to be one or more.
+    const fn widening_mul_in<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> ([Limb; N], [Limb; N]) {
+      debug_assert!(
+        work.len() >= multiply_need(la, lb, t),
+        "the working space is short"
+      );
+      // The product goes into the result: its two arrays, flattened, hold its limbs, and those
+      // above them stay zero. So the working space is the scratch alone.
+      let mut product: [[Limb; N]; 2] = [[0; N]; 2];
+      let (rp, _) = product.as_flattened_mut().split_at_mut(la + lb);
+      multiply(rp, lhs.split_at(la).0, rhs.split_at(lb).0, work, t);
+      (product[0], product[1])
+    }
+
+    /// `widening_mul_in` with `K` arrays of the storage as its working space, or, in a storage
+    /// whose arrays hold more than the local buffer, with that buffer for operands whose need it
+    /// holds. `widening_mul` checks that `K` arrays hold every need of the width.
+    const fn widening_mul_on<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+    ) -> ([Limb; N], [Limb; N]) {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
+        let need = multiply_need(la, lb, THRESHOLDS);
+        if need <= LOCAL_LIMBS {
+          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+          let (work, _) = local.split_at_mut(need);
+          return widening_mul_in(lhs, rhs, la, lb, work, THRESHOLDS);
+        }
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      widening_mul_in(lhs, rhs, la, lb, work.as_flattened_mut(), THRESHOLDS)
+    }
+
+    /// `lhs * rhs` as `2 * N` limbs in two arrays, the low `N` limbs first. It is below
+    /// `2^(2 * B * N)`, so it does not overflow. Operands whose shorter one has fewer significant
+    /// limbs than the Karatsuba threshold multiply by rows; the others by the kernels of
+    /// `multiply`, in working space that this function declares: three arrays of the storage, or a
+    /// local buffer for short operands of a wide storage.
+    pub(crate) const fn widening_mul<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+    ) -> ([Limb; N], [Limb; N]) {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      // The arrays hold what any two values of this width need. The check is made once, here, where
+      // the count of the arrays is chosen, and for every width that a build names: the function
+      // that is given the arrays checks nothing, since the compiler may evaluate its constants for
+      // a count that this width never takes. The `3` of the call is `widening_mul_arrays(N)`,
+      // which stable Rust cannot pass as a constant argument computed from a generic `N`.
+      const {
+        assert!(product_bound(N, THRESHOLDS) <= widening_mul_arrays(N).saturating_mul(N))
+      };
+      if const { widening_mul_arrays(N) == 0 } || smaller(la, lb) < THRESHOLDS.karatsuba {
+        return widening_mul_rows(lhs, rhs, la, lb);
+      }
+      widening_mul_on::<N, 3>(lhs, rhs, la, lb)
     }
 
     /// `value * 10^exp`, or `None` if the product is not representable.
