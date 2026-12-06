@@ -78,6 +78,8 @@ macro_rules! limb_layer {
       low_product: usize,
       toom4: usize,
       square_toom4: usize,
+      toom3: usize,
+      square_toom3: usize,
     }
 
     /// The thresholds of this limb type: a limb of 128 bits costs four products of 64-bit limbs,
@@ -90,6 +92,8 @@ macro_rules! limb_layer {
         low_product: 21,
         toom4: 139,
         square_toom4: 194,
+        toom3: 48,
+        square_toom3: 70,
       }
     } else {
       Thresholds {
@@ -98,6 +102,8 @@ macro_rules! limb_layer {
         low_product: 41,
         toom4: 277,
         square_toom4: 388,
+        toom3: 96,
+        square_toom3: 139,
       }
     };
 
@@ -556,6 +562,8 @@ macro_rules! limb_layer {
         multiply_basecase(rp, ap, bp);
       } else if an >= t.toom4 && bn > 3 * an.div_ceil(4) {
         toom4(rp, ap, bp, scratch, t);
+      } else if an >= t.toom3 && bn > 2 * an.div_ceil(3) {
+        toom3(rp, ap, bp, scratch, t);
       } else if bn > an.div_ceil(2) {
         karatsuba(rp, ap, bp, scratch, t);
       } else {
@@ -577,6 +585,15 @@ macro_rules! limb_layer {
           larger(multiply_need(k, k, t), multiply_need(s, tb, t)),
         );
         8 * k + 8 + recursive
+      } else if an >= t.toom3 && bn > 2 * an.div_ceil(3) {
+        let k = an.div_ceil(3);
+        let s = an - 2 * k;
+        let tb = bn - 2 * k;
+        let recursive = larger(
+          multiply_need(k + 1, k + 1, t),
+          larger(multiply_need(k, k, t), multiply_need(s, tb, t)),
+        );
+        6 * k + 6 + recursive
       } else if bn > an.div_ceil(2) {
         let n = an - an / 2;
         let s = an / 2;
@@ -673,6 +690,8 @@ macro_rules! limb_layer {
         square_basecase(rp, ap);
       } else if n >= t.square_toom4 {
         square_toom4(rp, ap, scratch, t);
+      } else if n >= t.square_toom3 {
+        square_toom3(rp, ap, scratch, t);
       } else {
         square_karatsuba(rp, ap, scratch, t);
       }
@@ -690,6 +709,14 @@ macro_rules! limb_layer {
           larger(square_need(k, t), square_need(s, t)),
         );
         8 * k + 8 + recursive
+      } else if n >= t.square_toom3 {
+        let k = n.div_ceil(3);
+        let s = n - 2 * k;
+        let recursive = larger(
+          square_need(k + 1, t),
+          larger(square_need(k, t), square_need(s, t)),
+        );
+        6 * k + 6 + recursive
       } else {
         let h = n - n / 2;
         2 * h + larger(square_need(h, t), square_need(n / 2, t))
@@ -716,8 +743,10 @@ macro_rules! limb_layer {
     const fn low_product_split(n: usize, t: Thresholds) -> usize {
       let split = if n < t.karatsuba * 36 / 25 {
         n / 2
-      } else if n < t.toom4 * 40 / 31 {
+      } else if n < t.toom3 * 36 / 25 {
         (n as u64 * 11 / 36) as usize
+      } else if n < t.toom4 * 40 / 31 {
+        (n as u64 * 9 / 40) as usize
       } else {
         (n as u64 * 7 / 39) as usize
       };
@@ -1168,6 +1197,203 @@ macro_rules! limb_layer {
       square(rp.split_at_mut(2 * k).0, ap.split_at(k).0, rest, t);
       square(part_mut(rp, 6 * k, 2 * s), part(ap, 3 * k, s), rest, t);
       interpolate_toom4(rp, points, k, 2 * s, false, false);
+    }
+
+    /// Evaluates a three-part operand `x` of `2 * k + sx` limbs (`1 <= sx <= k`) at `point` (`-1`,
+    /// `1` or `2`) into `out` (`k + 1` limbs), returning whether `x(-1) < 0` for `point == -1`.
+    /// Requires `tmp` to hold `k + 1` limbs when `point == -1`.
+    const fn toom3_evaluate(
+      out: &mut [Limb],
+      tmp: &mut [Limb],
+      x: &[Limb],
+      k: usize,
+      point: i8,
+    ) -> bool {
+      let sx = x.len() - 2 * k;
+      debug_assert!(
+        out.len() == k + 1 && sx >= 1 && sx <= k,
+        "invalid Toom-3 evaluation lengths"
+      );
+      let (x0, x1, x2) = (part(x, 0, k), part(x, k, k), part(x, 2 * k, sx));
+      if point == 1 {
+        out[k] = add_sum(out.split_at_mut(k).0, x0, x1) as Limb;
+        let carried = add_assign(out, x2);
+        debug_assert!(!carried, "Toom-3 evaluation sum overflowed");
+        false
+      } else if point == -1 {
+        debug_assert!(tmp.len() == k + 1, "invalid Toom-3 temp length");
+        tmp[k] = add_sum(tmp.split_at_mut(k).0, x0, x2) as Limb;
+        diff_abs(out, tmp, x1)
+      } else {
+        let mut i = 0;
+        while i < sx {
+          out[i] = x2[i];
+          i += 1;
+        }
+        while i <= k {
+          out[i] = 0;
+          i += 1;
+        }
+        let s1 = shl_assign(out, 1);
+        let c1 = add_assign(out, x1);
+        let s2 = shl_assign(out, 1);
+        let c2 = add_assign(out, x0);
+        debug_assert!(
+          s1 == 0 && !c1 && s2 == 0 && !c2,
+          "Toom-3 evaluation overflowed"
+        );
+        false
+      }
+    }
+
+    /// Interpolates a Toom-3 product in place in `rp[..4 * k + st]`, where `rp[..2 * k]` holds
+    /// `v0`, `rp[4 * k..]` holds `vinf`, and `points` holds `W0 = vm1`, `W1 = v1` and `W2 = v2`
+    /// back-to-back (`2 * k + 2` limbs each), using Bodrato's sequence.
+    const fn interpolate_toom3(
+      rp: &mut [Limb],
+      points: &mut [Limb],
+      k: usize,
+      st: usize,
+      negative: bool,
+    ) {
+      let m = 2 * k + 2;
+      debug_assert!(
+        k >= 1 && rp.len() == 4 * k + st && points.len() == 3 * m,
+        "invalid Toom-3 interpolation lengths"
+      );
+      let (w0, pts) = points.split_at_mut(m);
+      let (w1, w2) = pts.split_at_mut(m);
+      {
+        let (v0, hi) = rp.split_at(2 * k);
+        let vinf = hi.split_at(2 * k).1;
+        // Every subtraction is non-negative and every division exact for values above 3-bit limbs.
+        let b1 = if negative {
+          add_n(w2, w0)
+        } else {
+          sub_assign(w2, w0)
+        };
+        divexact_limb(w2, 3, INVERSE_OF_3);
+        let b2 = if negative {
+          add_n(w0, w1)
+        } else {
+          rsub_assign(w0, w1)
+        };
+        let r1 = shr_assign(w0, 1);
+        let b3 = sub_assign(w1, v0);
+        let b4 = sub_assign(w2, w1);
+        let r2 = shr_assign(w2, 1);
+        let b5 = sub_assign(w1, w0);
+        let b6 = sub_assign(w1, vinf);
+        let b7 = sub_assign(w2, vinf);
+        let b8 = sub_assign(w2, vinf);
+        let b9 = sub_assign(w0, w2);
+        debug_assert!(
+          !b1 && !b2 && r1 == 0 && !b3 && !b4 && r2 == 0 && !b5 && !b6 && !b7 && !b8 && !b9,
+          "Toom-3 interpolation borrowed"
+        );
+      }
+      let mut i = 2 * k;
+      while i < 4 * k {
+        rp[i] = 0;
+        i += 1;
+      }
+      add_coefficient(rp, w0, k);
+      add_coefficient(rp, w1, 2 * k);
+      add_coefficient(rp, w2, 3 * k);
+    }
+
+    /// `rp = ap * bp` by Toom-Cook 3-way (GMP's `mpn_toom33_mul`). Requires
+    /// `ap.len() >= bp.len() > 2 * ap.len().div_ceil(3)`, `rp.len() == ap.len() + bp.len()`, and
+    /// `scratch` holding at least `multiply_need(ap.len(), bp.len(), t)` limbs.
+    const fn toom3(
+      rp: &mut [Limb],
+      ap: &[Limb],
+      bp: &[Limb],
+      scratch: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (an, bn) = (ap.len(), bp.len());
+      let k = an.div_ceil(3);
+      let (s, tb) = (an - 2 * k, bn - 2 * k);
+      debug_assert!(
+        s > 0 && s <= k && tb > 0 && tb <= k && rp.len() == an + bn,
+        "invalid Toom-3 lengths"
+      );
+      let m = 2 * k + 2;
+      let (points, rest) = scratch.split_at_mut(3 * m);
+      let negative = {
+        let (w0, pts) = points.split_at_mut(m);
+        let (w1, w2) = pts.split_at_mut(m);
+        let neg = {
+          let (ea, r1) = rp.split_at_mut(k + 1);
+          let (eb, r2) = r1.split_at_mut(k + 1);
+          let tmp = r2.split_at_mut(k + 1).0;
+          toom3_evaluate(ea, tmp, ap, k, -1) != toom3_evaluate(eb, tmp, bp, k, -1)
+        };
+        multiply(w0, part(rp, 0, k + 1), part(rp, k + 1, k + 1), rest, t);
+        {
+          let mut none: [Limb; 0] = [];
+          let (ea, r1) = rp.split_at_mut(k + 1);
+          let eb = r1.split_at_mut(k + 1).0;
+          toom3_evaluate(ea, &mut none, ap, k, 1);
+          toom3_evaluate(eb, &mut none, bp, k, 1);
+        }
+        multiply(w1, part(rp, 0, k + 1), part(rp, k + 1, k + 1), rest, t);
+        {
+          let mut none: [Limb; 0] = [];
+          let (ea, r1) = rp.split_at_mut(k + 1);
+          let eb = r1.split_at_mut(k + 1).0;
+          toom3_evaluate(ea, &mut none, ap, k, 2);
+          toom3_evaluate(eb, &mut none, bp, k, 2);
+        }
+        multiply(w2, part(rp, 0, k + 1), part(rp, k + 1, k + 1), rest, t);
+        neg
+      };
+      multiply(
+        part_mut(rp, 4 * k, s + tb),
+        part(ap, 2 * k, s),
+        part(bp, 2 * k, tb),
+        rest,
+        t,
+      );
+      multiply(rp.split_at_mut(2 * k).0, ap.split_at(k).0, bp.split_at(k).0, rest, t);
+      interpolate_toom3(rp, points, k, s + tb, negative);
+    }
+
+    /// `rp = ap * ap` by Toom-Cook 3-way (GMP's `mpn_toom3_sqr`). Requires `ap.len() >= 5`,
+    /// `rp.len() == 2 * ap.len()`, and `scratch` holding at least `square_need(ap.len(), t)` limbs.
+    const fn square_toom3(rp: &mut [Limb], ap: &[Limb], scratch: &mut [Limb], t: Thresholds) {
+      let n = ap.len();
+      let k = n.div_ceil(3);
+      let s = n - 2 * k;
+      debug_assert!(
+        n >= 5 && s > 0 && s <= k && rp.len() == 2 * n,
+        "invalid Toom-3 square lengths"
+      );
+      let m = 2 * k + 2;
+      let (points, rest) = scratch.split_at_mut(3 * m);
+      {
+        let (w0, pts) = points.split_at_mut(m);
+        let (w1, w2) = pts.split_at_mut(m);
+        {
+          let (ea, r1) = rp.split_at_mut(k + 1);
+          toom3_evaluate(ea, r1.split_at_mut(k + 1).0, ap, k, -1);
+        }
+        square(w0, rp.split_at(k + 1).0, rest, t);
+        {
+          let mut none: [Limb; 0] = [];
+          toom3_evaluate(rp.split_at_mut(k + 1).0, &mut none, ap, k, 1);
+        }
+        square(w1, rp.split_at(k + 1).0, rest, t);
+        {
+          let mut none: [Limb; 0] = [];
+          toom3_evaluate(rp.split_at_mut(k + 1).0, &mut none, ap, k, 2);
+        }
+        square(w2, rp.split_at(k + 1).0, rest, t);
+      }
+      square(part_mut(rp, 4 * k, 2 * s), part(ap, 2 * k, s), rest, t);
+      square(rp.split_at_mut(2 * k).0, ap.split_at(k).0, rest, t);
+      interpolate_toom3(rp, points, k, 2 * s, false);
     }
 
     /// At least the scratch that `multiply` and `square` use for operands of at most `n` limbs
