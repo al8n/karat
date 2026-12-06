@@ -1152,7 +1152,8 @@ macro_rules! limb_layer_tests {
     }
 
     /// Thresholds lowered so that every level of every recursion runs on operands of a few limbs,
-    /// each keeping the kernels' least lengths: Karatsuba 2, Toom-4's squaring 10 and Toom-3's 5.
+    /// each keeping the kernels' least lengths: Karatsuba 2, Toom-4's squaring 10, Toom-3's 5 and
+    /// the division by halves 4.
     const LOWERED: [Thresholds; 3] = [
       Thresholds {
         karatsuba: 2,
@@ -1162,6 +1163,7 @@ macro_rules! limb_layer_tests {
         square_toom4: 10,
         toom3: 3,
         square_toom3: 5,
+        division_halves: 4,
       },
       Thresholds {
         karatsuba: 3,
@@ -1171,6 +1173,7 @@ macro_rules! limb_layer_tests {
         square_toom4: 10,
         toom3: 4,
         square_toom3: 5,
+        division_halves: 4,
       },
       Thresholds {
         karatsuba: 4,
@@ -1180,6 +1183,7 @@ macro_rules! limb_layer_tests {
         square_toom4: 12,
         toom3: 6,
         square_toom3: 6,
+        division_halves: 5,
       },
     ];
 
@@ -1813,11 +1817,11 @@ macro_rules! limb_layer_tests {
               bigint::from_limbs(&rhs, false),
             );
             let expected = (&big_lhs / &big_rhs, &big_lhs % &big_rhs);
-            let need = div_rem_need(ln, dn);
+            let need = div_rem_need(ln, dn, THRESHOLDS);
             let mut ones = vec![Limb::MAX; need];
             let mut zeros = vec![0; need];
             for work in [&mut ones, &mut zeros] {
-              let (quotient, remainder) = div_rem_in(&lhs, &rhs, ln, dn, work);
+              let (quotient, remainder) = div_rem_in(&lhs, &rhs, ln, dn, work, THRESHOLDS);
               assert_eq!(
                 (
                   bigint::from_limbs(&quotient, false),
@@ -1843,22 +1847,40 @@ macro_rules! limb_layer_tests {
     /// compiles the shell at `N = 0`, where its constants hold.
     #[test]
     fn division_working_space_within_its_bound() {
-      assert_eq!(div_rem_bound(0), 0);
-      assert_eq!(div_rem_bound(1), 0);
+      assert_eq!(div_rem_bound(0, THRESHOLDS), 0);
+      assert_eq!(div_rem_bound(1, THRESHOLDS), 0);
       let widest = if cfg!(miri) { 64 } else { 1024 };
       let mut largest: usize = 0;
+      let dh = THRESHOLDS.division_halves;
       for n in 0..=widest {
-        for dn in 2..=n {
-          largest = largest.max(div_rem_need(n, dn));
+        for dn in 2..dh.min(n + 1) {
+          largest = largest.max(div_rem_need(n, dn, THRESHOLDS));
         }
-        assert!(largest <= div_rem_bound(n), "{n} limbs");
-        assert!(div_rem_bound(n) <= div_rem_arrays(n) * n, "{n} limbs");
+        if n >= dh {
+          for dn in (dh..=n).step_by(7) {
+            largest = largest.max(div_rem_need(n, dn, THRESHOLDS));
+          }
+          if n - dh >= 2 {
+            largest = largest.max(div_rem_need(n, n - dh, THRESHOLDS));
+          }
+        }
+        assert!(largest <= div_rem_bound(n, THRESHOLDS), "{n} limbs");
+        assert!(
+          div_rem_bound(n, THRESHOLDS) <= div_rem_arrays(n) * n,
+          "{n} limbs"
+        );
       }
       for n in (1024..=8192).step_by(37) {
         for dn in [2, n / 2, n - 1, n] {
-          assert!(div_rem_need(n, dn) <= div_rem_bound(n), "{n} limbs by {dn}");
+          assert!(
+            div_rem_need(n, dn, THRESHOLDS) <= div_rem_bound(n, THRESHOLDS),
+            "{n} limbs by {dn}"
+          );
         }
-        assert!(div_rem_bound(n) <= div_rem_arrays(n) * n, "{n} limbs");
+        assert!(
+          div_rem_bound(n, THRESHOLDS) <= div_rem_arrays(n) * n,
+          "{n} limbs"
+        );
       }
     }
 
@@ -1895,6 +1917,166 @@ macro_rules! limb_layer_tests {
         lengths.extend([(512, 2), (512, 511), (512, 512)]);
       }
       check_divisions_at_lengths(&lengths);
+    }
+
+    /// `divide_by_halves` at each set of [`LOWERED`], divisors of 4 to 30 limbs with the top bit
+    /// set and quotients of 4 to 70 (every 9th divisor and 3 quotients under Miri), in a slice of
+    /// exactly `divide_by_halves_need` limbs in all ones and in zeros, leaving equal slices,
+    /// against `num-bigint`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn divisions_by_halves() {
+      let mut rng = Rng(0x2a1f_e50d);
+      let dns: Vec<usize> = if cfg!(miri) {
+        (4..=30).step_by(9).collect()
+      } else {
+        (4..=30).collect()
+      };
+      let mut pair = 0usize;
+      for t in LOWERED {
+        for &dn in &dns {
+          let mut dp: Vec<Limb> = (0..dn).map(|_| rng.limb()).collect();
+          dp[dn - 1] |= HIGH;
+          let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+          let big_d = bigint::from_limbs(&dp, false);
+          let qns: Vec<usize> = if cfg!(miri) {
+            vec![4, dn + 1, 70]
+          } else {
+            (4..=70).collect()
+          };
+          for qn in qns {
+            let nn = dn + qn;
+            let form = pair % 5;
+            pair += 1;
+            let num: Vec<Limb> = match form {
+              0 => (0..nn).map(|_| rng.limb()).collect(),
+              1 => vec![Limb::MAX; nn],
+              _ => {
+                let mut value: Vec<Limb> = (0..qn).map(|_| rng.limb()).collect();
+                value.extend_from_slice(&dp);
+                if form == 3 {
+                  let _ = add_assign(&mut value[qn..], &[1]);
+                } else if form == 4 {
+                  let _ = sub_assign(&mut value[qn..], &[1]);
+                }
+                value
+              }
+            };
+            let big_n = bigint::from_limbs(&num, false);
+            let expected_q = &big_n / &big_d;
+            let expected_r = &big_n % &big_d;
+            let need = divide_by_halves_need(nn, dn, t);
+            let mut ones = vec![Limb::MAX; need];
+            let mut zeros = vec![0; need];
+            for scratch in [&mut ones, &mut zeros] {
+              let mut np = num.clone();
+              let mut qp = vec![Limb::MAX; qn];
+              let top = divide_by_halves(&mut qp, &mut np, &dp, v, scratch, t);
+              qp.push(top);
+              assert_eq!(bigint::from_limbs(&qp, false), expected_q, "{nn} / {dn}");
+              assert_eq!(
+                bigint::from_limbs(&np[..dn], false),
+                expected_r,
+                "{nn} % {dn}"
+              );
+            }
+            assert_eq!(ones, zeros, "halves scratch {nn} / {dn}");
+          }
+        }
+      }
+    }
+
+    /// `div_rem_in` in a storage of 80 limbs at each set of [`LOWERED`], for divisors from the
+    /// set's threshold to 30 limbs and dividends of 8 to 30 limbs more, in a slice of exactly
+    /// `div_rem_need` limbs in all ones and in zeros, against `num-bigint`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn division_in_exactly_its_working_space_by_halves() {
+      let mut rng = Rng(0x802a_1fe5);
+      let tops = [
+        Some(Limb::MAX),
+        Some(1),
+        Some(HIGH),
+        Some(Limb::MAX >> (B / 2)),
+        None,
+      ];
+      let step = if cfg!(miri) { 7 } else { 1 };
+      for t in LOWERED {
+        for dn in (t.division_halves..=30).step_by(step) {
+          for extra in (8..=30).step_by(step) {
+            let ln = dn + extra;
+            let mut rhs = rng.significant::<80>(dn);
+            if let Some(top) = tops[(dn + ln) % tops.len()] {
+              rhs[dn - 1] = top;
+            }
+            let lhs = rng.significant::<80>(ln);
+            let (big_lhs, big_rhs) = (
+              bigint::from_limbs(&lhs, false),
+              bigint::from_limbs(&rhs, false),
+            );
+            let expected = (&big_lhs / &big_rhs, &big_lhs % &big_rhs);
+            let need = div_rem_need(ln, dn, t);
+            for mut work in [vec![Limb::MAX; need], vec![0; need]] {
+              let (quotient, remainder) = div_rem_in(&lhs, &rhs, ln, dn, &mut work, t);
+              assert_eq!(
+                (
+                  bigint::from_limbs(&quotient, false),
+                  bigint::from_limbs(&remainder, false)
+                ),
+                expected,
+                "{ln} / {dn}"
+              );
+            }
+          }
+        }
+      }
+    }
+
+    /// Checks `div_rem` in a storage of 256 limbs across the real threshold of the division by
+    /// halves, against `num-bigint`. An array of 256 limbs of 128 bits is 4 KiB, held in this
+    /// frame alone.
+    #[inline(never)]
+    fn check_division_by_halves_at_256() {
+      let mut rng = Rng(0x256a_1fe5);
+      let pairs: &[(usize, usize)] = if cfg!(miri) {
+        &[(128, 64), (128, 63), (127, 64), (200, 100)]
+      } else {
+        &[
+          (128, 64),
+          (128, 63),
+          (127, 64),
+          (256, 64),
+          (256, 128),
+          (256, 192),
+          (200, 100),
+        ]
+      };
+      for &(ln, dn) in pairs {
+        let mut rhs_mid = rng.significant::<256>(dn);
+        rhs_mid[dn - 1] = (rng.limb() | HIGH) >> (B / 2);
+        let lhs_draw = rng.significant::<256>(ln);
+        check_division(&lhs_draw, &rhs_mid);
+        let mut rhs_low = rng.significant::<256>(dn);
+        rhs_low[dn - 1] = 1;
+        check_division(&ones_below::<256>(ln), &rhs_low);
+      }
+    }
+
+    /// `div_rem` in a storage of 256 limbs across the real threshold of the division by halves,
+    /// against `num-bigint`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn division_by_halves_at_the_real_thresholds() {
+      check_division_by_halves_at_256();
     }
 
     /// Checks `round_div(value, divisor, mode)` against rounding by distance.

@@ -80,6 +80,7 @@ macro_rules! limb_layer {
       square_toom4: usize,
       toom3: usize,
       square_toom3: usize,
+      division_halves: usize,
     }
 
     /// The thresholds of this limb type: a limb of 128 bits costs four products of 64-bit limbs,
@@ -94,6 +95,7 @@ macro_rules! limb_layer {
         square_toom4: 194,
         toom3: 48,
         square_toom3: 70,
+        division_halves: 32,
       }
     } else {
       Thresholds {
@@ -104,6 +106,7 @@ macro_rules! limb_layer {
         square_toom4: 388,
         toom3: 96,
         square_toom3: 139,
+        division_halves: 64,
       }
     };
 
@@ -2132,6 +2135,216 @@ macro_rules! limb_layer {
       top as Limb
     }
 
+    /// `qp -= 1` over `qp`; the borrow out.
+    const fn decrement(qp: &mut [Limb]) -> bool {
+      sub_assign(qp, &[1])
+    }
+
+    /// Divides `2 * n` limbs of `np` by the `n` limbs of `dp` (normalized, with reciprocal `v`)
+    /// into `qp`, leaving the remainder in `np[..n]` and returning the quotient's top limb (GMP's
+    /// `mpn_dcpi1_div_qr_n`).
+    const fn divide_halves_n(
+      qp: &mut [Limb],
+      np: &mut [Limb],
+      dp: &[Limb],
+      v: Limb,
+      scratch: &mut [Limb],
+      t: Thresholds,
+    ) -> Limb {
+      let n = dp.len();
+      let lo = n / 2;
+      let hi = n - lo;
+      debug_assert!(
+        n >= 4 && np.len() == 2 * n && qp.len() == n,
+        "invalid balanced halves lengths"
+      );
+      let (qlo, qhi) = qp.split_at_mut(lo);
+      let mut qh = if hi < t.division_halves {
+        let top = divide_schoolbook(part_mut(np, 2 * lo, 2 * hi), dp.split_at(lo).1, v);
+        let mut i = 0;
+        while i < hi {
+          qhi[i] = np[2 * lo + hi + i];
+          i += 1;
+        }
+        top
+      } else {
+        divide_halves_n(qhi, part_mut(np, 2 * lo, 2 * hi), dp.split_at(lo).1, v, scratch, t)
+      };
+      {
+        let (tp, rest) = scratch.split_at_mut(n);
+        multiply(tp, qhi, dp.split_at(lo).0, rest, t);
+        let mut cy = sub_assign(part_mut(np, lo, n), tp) as usize;
+        if qh != 0 {
+          debug_assert!(qh == 1, "high quotient overflowed");
+          cy += sub_assign(part_mut(np, n, lo), dp.split_at(lo).0) as usize;
+        }
+        while cy != 0 {
+          qh -= decrement(qhi) as Limb;
+          cy -= add_assign(part_mut(np, lo, n), dp) as usize;
+        }
+      }
+      let ql = if lo < t.division_halves {
+        let top = divide_schoolbook(part_mut(np, hi, 2 * lo), dp.split_at(hi).1, v);
+        let mut i = 0;
+        while i < lo {
+          qlo[i] = np[hi + lo + i];
+          i += 1;
+        }
+        top
+      } else {
+        divide_halves_n(qlo, part_mut(np, hi, 2 * lo), dp.split_at(hi).1, v, scratch, t)
+      };
+      {
+        let (tp, rest) = scratch.split_at_mut(n);
+        multiply(tp, dp.split_at(hi).0, qlo, rest, t);
+        let mut cy = sub_assign(np.split_at_mut(n).0, tp) as usize;
+        if ql != 0 {
+          debug_assert!(ql == 1, "low quotient overflowed");
+          cy += sub_assign(part_mut(np, lo, hi), dp.split_at(hi).0) as usize;
+        }
+        while cy != 0 {
+          decrement(qlo);
+          cy -= add_assign(np.split_at_mut(n).0, dp) as usize;
+        }
+      }
+      qh
+    }
+
+    /// Divides `dn + m` limbs of `np` by `dp` (`m = qp.len() <= dn`), writing the quotient to `qp`,
+    /// the remainder to `np[..dn]`, and returning the quotient's top limb.
+    const fn divide_block(
+      qp: &mut [Limb],
+      np: &mut [Limb],
+      dp: &[Limb],
+      v: Limb,
+      scratch: &mut [Limb],
+      t: Thresholds,
+    ) -> Limb {
+      let (m, dn) = (qp.len(), dp.len());
+      debug_assert!(
+        m >= 1 && m <= dn && np.len() == dn + m && dn >= 2,
+        "invalid block division lengths"
+      );
+      if m < t.division_halves {
+        let qh = divide_schoolbook(np, dp, v);
+        let mut i = 0;
+        while i < m {
+          qp[i] = np[dn + i];
+          i += 1;
+        }
+        return qh;
+      }
+      let mut qh = divide_halves_n(
+        qp,
+        part_mut(np, dn - m, 2 * m),
+        part(dp, dn - m, m),
+        v,
+        scratch,
+        t,
+      );
+      if m < dn {
+        let (tp, rest) = scratch.split_at_mut(dn);
+        multiply(tp, qp, dp.split_at(dn - m).0, rest, t);
+        let mut cy = sub_assign(np.split_at_mut(dn).0, tp) as usize;
+        if qh != 0 {
+          debug_assert!(qh == 1, "block quotient overflowed");
+          cy += sub_assign(part_mut(np, m, dn - m), dp.split_at(dn - m).0) as usize;
+        }
+        while cy != 0 {
+          qh -= decrement(qp) as Limb;
+          cy -= add_assign(np.split_at_mut(dn).0, dp) as usize;
+        }
+      }
+      qh
+    }
+
+    /// Divides `np` by `dp` (normalized, with reciprocal `v`) by halves, after Burnikel and
+    /// Ziegler (GMP's `mpn_dcpi1_div_qr`), writing `np.len() - dp.len()` quotient limbs to `qp`,
+    /// the remainder to `np[..dp.len()]`, and returning the quotient's top limb. Requires `scratch`
+    /// to hold at least `divide_by_halves_need(np.len(), dp.len(), t)` limbs.
+    const fn divide_by_halves(
+      qp: &mut [Limb],
+      np: &mut [Limb],
+      dp: &[Limb],
+      v: Limb,
+      scratch: &mut [Limb],
+      t: Thresholds,
+    ) -> Limb {
+      let (nn, dn) = (np.len(), dp.len());
+      let qn = nn - dn;
+      debug_assert!(
+        nn > dn && dn >= 2 && qp.len() == qn,
+        "invalid division by halves lengths"
+      );
+      if qn <= dn {
+        return divide_block(qp, np, dp, v, scratch, t);
+      }
+      let first = (qn - 1) % dn + 1;
+      let qh = divide_block(
+        part_mut(qp, qn - first, first),
+        part_mut(np, qn - first, dn + first),
+        dp,
+        v,
+        scratch,
+        t,
+      );
+      let mut j = qn - first;
+      while j > 0 {
+        j -= dn;
+        let top = divide_halves_n(
+          part_mut(qp, j, dn),
+          part_mut(np, j, 2 * dn),
+          dp,
+          v,
+          scratch,
+          t,
+        );
+        debug_assert!(top == 0, "lower block carried out");
+      }
+      qh
+    }
+
+    /// At least the scratch limbs that `divide_halves_n` touches for `n` divisor limbs.
+    const fn divide_halves_need(n: usize, t: Thresholds) -> usize {
+      let lo = n / 2;
+      let hi = n - lo;
+      let high = if hi >= t.division_halves {
+        divide_halves_need(hi, t)
+      } else {
+        0
+      };
+      let low = if lo >= t.division_halves {
+        divide_halves_need(lo, t)
+      } else {
+        0
+      };
+      larger(larger(high, n + multiply_need(hi, lo, t)), low)
+    }
+
+    /// At least the scratch limbs that `divide_block` touches for `m` quotient limbs and `dn`
+    /// divisor limbs.
+    const fn divide_block_need(m: usize, dn: usize, t: Thresholds) -> usize {
+      if m < t.division_halves {
+        0
+      } else if m < dn {
+        larger(divide_halves_need(m, t), dn + multiply_need(m, dn - m, t))
+      } else {
+        divide_halves_need(m, t)
+      }
+    }
+
+    /// At least the scratch limbs that `divide_by_halves` touches for a dividend of `nn` limbs
+    /// and a divisor of `dn` limbs.
+    const fn divide_by_halves_need(nn: usize, dn: usize, t: Thresholds) -> usize {
+      let qn = nn - dn;
+      if qn <= dn {
+        divide_block_need(qn, dn, t)
+      } else {
+        let first = (qn - 1) % dn + 1;
+        larger(divide_block_need(first, dn, t), divide_halves_need(dn, t))
+      }
+    }
+
     /// Writes the low `len` limbs of `value`, shifted left by `shift` bits, to the low `len` limbs
     /// of `out`, and returns the bits that the shift moves out of them. Requires `shift < B`,
     /// `len <= value.len()` and `len <= out.len()`.
@@ -2192,26 +2405,37 @@ macro_rules! limb_layer {
     const LOCAL_LIMBS: usize = 1024 / LIMB_BYTES;
 
     /// The limbs of working space that `div_rem_in` uses for a dividend of `ln` significant limbs
-    /// and a divisor of `dn`: the dividend with the limb above it, and the divisor.
-    const fn div_rem_need(ln: usize, dn: usize) -> usize {
-      ln + 1 + dn
+    /// and a divisor of `dn`: the dividend with the limb above it, the divisor, and, for a long
+    /// divisor and a long quotient, the scratch of the division by halves, for a normalized
+    /// dividend of `ln` or `ln + 1` limbs, which the shift decides.
+    const fn div_rem_need(ln: usize, dn: usize, t: Thresholds) -> usize {
+      let halves = if dn >= t.division_halves && ln >= dn + t.division_halves {
+        larger(divide_by_halves_need(ln, dn, t), divide_by_halves_need(ln + 1, dn, t))
+      } else {
+        0
+      };
+      ln + 1 + dn + halves
     }
 
     /// The arrays of the storage that `div_rem` declares as its working space for a storage of `n`
-    /// limbs: three hold the limbs of `div_rem_bound`, which pass two arrays, and stable Rust names
-    /// no array of `2 * n + 1` limbs for a generic `n`. Every width takes the same count.
-    const fn div_rem_arrays(_n: usize) -> usize {
-      3
+    /// limbs: three hold the limbs of `div_rem_bound` below the storages where the division by
+    /// halves runs, and stable Rust names no array of `2 * n + 1` limbs for a generic `n`; four
+    /// from there.
+    const fn div_rem_arrays(n: usize) -> usize {
+      if n < 2 * THRESHOLDS.division_halves { 3 } else { 4 }
     }
 
-    /// At least the limbs that `div_rem_in` uses for any two values of a storage of `n` limbs: none
-    /// where no divisor has two limbs, and otherwise those of a dividend and a divisor that fill
-    /// the storage. It saturates where the count would leave `usize`.
-    const fn div_rem_bound(n: usize) -> usize {
+    /// At least the limbs that `div_rem_in` uses for any two values of a storage of `n` limbs:
+    /// none where no divisor has two limbs; a dividend and a divisor that fill the storage, below
+    /// the storages where the division by halves runs; and four times `n` from there, which holds
+    /// the halves' scratch too, at most 2.8 times the divisor. A closed form; it saturates.
+    const fn div_rem_bound(n: usize, t: Thresholds) -> usize {
       if n < 2 {
         0
-      } else {
+      } else if n < 2 * t.division_halves {
         n.saturating_mul(2).saturating_add(1)
+      } else {
+        n.saturating_mul(4)
       }
     }
 
@@ -2304,24 +2528,29 @@ macro_rules! limb_layer {
     }
 
     /// The quotient and the remainder of `lhs / rhs`, with `ln` and `dn` the significant limbs of
-    /// `lhs` and `rhs`, computed in `work`, which holds at least `div_rem_need(ln, dn)` limbs and
-    /// is written before it is read. Both operands are shifted left into it until the high bit of
-    /// the divisor's top limb is set, `divide_schoolbook` divides them there, each quotient limb
-    /// from the top three limbs of its window by the three-by-two step of Möller and Granlund, and
-    /// the remainder is shifted back. Requires `dn >= 2` and `ln >= dn`, which a dividend that is
-    /// not below the divisor has.
+    /// `lhs` and `rhs`, computed in `work`, which holds at least `div_rem_need(ln, dn, t)` limbs
+    /// and is written before it is read. Both operands are shifted left into it until the high bit
+    /// of the divisor's top limb is set. A long divisor and a long quotient then divide by halves,
+    /// after Burnikel and Ziegler, in the rest of `work`; the others by `divide_schoolbook`, each
+    /// quotient limb from the top three limbs of its window by the three-by-two step of Möller and
+    /// Granlund. The remainder is shifted back. Requires `dn >= 2` and `ln >= dn`, which a dividend
+    /// that is not below the divisor has.
     const fn div_rem_in<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       ln: usize,
       dn: usize,
       work: &mut [Limb],
+      t: Thresholds,
     ) -> ([Limb; N], [Limb; N]) {
-      debug_assert!(work.len() >= div_rem_need(ln, dn), "the working space is short");
+      debug_assert!(
+        work.len() >= div_rem_need(ln, dn, t),
+        "the working space is short"
+      );
       // The dividend's region has one limb above its significant ones, for the bits that the shift
-      // moves there, and the divisor's region follows it.
+      // moves there, the divisor's region follows it, and the division by halves takes the rest.
       let (np, rest) = work.split_at_mut(ln + 1);
-      let (dp, _) = rest.split_at_mut(dn);
+      let (dp, scratch) = rest.split_at_mut(dn);
       // The shift drops only zero bits of the divisor.
       let shift = rhs[dn - 1].leading_zeros();
       let lost = shift_left_into(dp, rhs, dn, shift);
@@ -2333,17 +2562,27 @@ macro_rules! limb_layer {
       // it.
       let nn = if top != 0 { ln + 1 } else { ln };
       let (np, _) = np.split_at_mut(nn);
+      // One reciprocal serves every step: each part of the divisor that a step of the halves
+      // divides by has the divisor's top two limbs.
       let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
-      let high = divide_schoolbook(np, dp, v);
-      // The kernel leaves the quotient in the limbs that it frees, above the remainder.
       let mut quotient = [0; N];
-      let mut j = 0;
-      while j < nn - dn {
-        quotient[j] = np[dn + j];
-        j += 1;
-      }
       // At most `N - 1`, since `nn <= N + 1` and `dn >= 2`.
-      quotient[nn - dn] = high;
+      let qn = nn - dn;
+      if dn >= t.division_halves && ln >= dn + t.division_halves {
+        // The division by halves writes the quotient's limbs into the result, and returns its top
+        // one.
+        let high = divide_by_halves(quotient.split_at_mut(qn).0, np, dp, v, scratch, t);
+        quotient[qn] = high;
+      } else {
+        let high = divide_schoolbook(np, dp, v);
+        // The kernel leaves the quotient in the limbs that it frees, above the remainder.
+        let mut j = 0;
+        while j < qn {
+          quotient[j] = np[dn + j];
+          j += 1;
+        }
+        quotient[qn] = high;
+      }
       (quotient, shift_right_from::<N>(np, dn, shift))
     }
 
@@ -2357,15 +2596,15 @@ macro_rules! limb_layer {
       dn: usize,
     ) -> ([Limb; N], [Limb; N]) {
       if const { K.saturating_mul(N) > LOCAL_LIMBS } {
-        let need = div_rem_need(ln, dn);
+        let need = div_rem_need(ln, dn, THRESHOLDS);
         if need <= LOCAL_LIMBS {
           let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
           let (work, _) = local.split_at_mut(need);
-          return div_rem_in(lhs, rhs, ln, dn, work);
+          return div_rem_in(lhs, rhs, ln, dn, work, THRESHOLDS);
         }
       }
       let mut work: [[Limb; N]; K] = [[0; N]; K];
-      div_rem_in(lhs, rhs, ln, dn, work.as_flattened_mut())
+      div_rem_in(lhs, rhs, ln, dn, work.as_flattened_mut(), THRESHOLDS)
     }
 
     /// Quotient and remainder of `lhs / rhs`. A zero divisor panics, as native division does.
@@ -2374,7 +2613,8 @@ macro_rules! limb_layer {
     /// divisor has the quotient zero, one of the divisor's bit length the quotient one, and one of
     /// as many limbs and fewer than `B / 2` bits more the quotient of its top limbs. Every other
     /// division is `div_rem_in`'s, in working space that this function declares: three arrays of
-    /// the storage, or a local buffer for short operands of a wide storage.
+    /// the storage, or four from the storages where the division by halves runs, or a local
+    /// buffer for short operands of a wide storage.
     pub(crate) const fn div_rem<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -2386,10 +2626,17 @@ macro_rules! limb_layer {
       // The arrays hold what any two values of this width need. The check is made once, here, where
       // the count of the arrays is chosen, and for every width that a build names: the function
       // that is given the arrays checks nothing, since the compiler may evaluate its constants for
-      // a count that this width never takes. The `3` of the call is `div_rem_arrays(N)`, which
-      // stable Rust cannot pass as a constant argument computed from a generic `N`.
-      const { assert!(div_rem_bound(N) <= div_rem_arrays(N).saturating_mul(N)) };
-      div_rem_on::<N, 3>(lhs, rhs, ln, dn)
+      // a count that this width never takes. The `4` and the `3` of the calls are
+      // `div_rem_arrays(N)`, which stable Rust cannot pass as a constant argument computed from a
+      // generic `N`.
+      const {
+        assert!(div_rem_bound(N, THRESHOLDS) <= div_rem_arrays(N).saturating_mul(N))
+      };
+      if const { div_rem_arrays(N) == 4 } {
+        div_rem_on::<N, 4>(lhs, rhs, ln, dn)
+      } else {
+        div_rem_on::<N, 3>(lhs, rhs, ln, dn)
+      }
     }
 
     /// Returns `true` if `mode` rounds a quotient one step away from zero, given the magnitudes of
