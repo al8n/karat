@@ -75,6 +75,7 @@ macro_rules! limb_layer {
     struct Thresholds {
       karatsuba: usize,
       square_karatsuba: usize,
+      low_product: usize,
     }
 
     /// The thresholds of this limb type: a limb of 128 bits costs four products of 64-bit limbs,
@@ -84,11 +85,13 @@ macro_rules! limb_layer {
       Thresholds {
         karatsuba: 16,
         square_karatsuba: 22,
+        low_product: 21,
       }
     } else {
       Thresholds {
         karatsuba: 32,
         square_karatsuba: 43,
+        low_product: 41,
       }
     };
 
@@ -233,29 +236,6 @@ macro_rules! limb_layer {
         i += 1;
       }
       (product, carry)
-    }
-
-    /// `lhs * rhs` modulo `2^(B * N)`. Requires the product to be representable.
-    pub(crate) const fn mul<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
-      let mut product = [0; N];
-      let mut i = 0;
-      while i < N {
-        let mut carry: Limb = 0;
-        let mut j = 0;
-        while i + j < N {
-          (product[i + j], carry) = $carrying_mul_add(lhs[i], rhs[j], carry, product[i + j]);
-          j += 1;
-        }
-        // A representable product carries nothing past the top limb, and the partial products that
-        // would land there are zero.
-        debug_assert!(carry == 0, "multiplication overflowed");
-        while j < N {
-          debug_assert!(lhs[i] == 0 || rhs[j] == 0, "multiplication overflowed");
-          j += 1;
-        }
-        i += 1;
-      }
-      product
     }
 
     /// The index of the most significant nonzero limb, or `None` for zero.
@@ -689,6 +669,81 @@ macro_rules! limb_layer {
       }
     }
 
+    /// The low `rp.len()` limbs of `ap * bp` by schoolbook rows. Requires
+    /// `ap.len() == rp.len()`, `bp.len() == rp.len()` and `rp.len() >= 1`.
+    const fn low_product_basecase(rp: &mut [Limb], ap: &[Limb], bp: &[Limb]) {
+      let n = rp.len();
+      debug_assert!(
+        n >= 1 && ap.len() == n && bp.len() == n,
+        "invalid low basecase lengths"
+      );
+      mul_limb(rp, ap, bp[0]);
+      let mut j = 1;
+      while j < n {
+        mul_limb_add(part_mut(rp, j, n - j), ap.split_at(n - j).0, bp[j]);
+        j += 1;
+      }
+    }
+
+    /// The high part's length in Mulders' low product of `n` limbs (GMP's `mpn_dc_mullo_n` split).
+    const fn low_product_split(n: usize, t: Thresholds) -> usize {
+      let split = if n < t.karatsuba * 36 / 25 {
+        n / 2
+      } else {
+        (n as u64 * 11 / 36) as usize
+      };
+      larger(1, split)
+    }
+
+    /// The low `rp.len()` limbs of `ap * bp` by Mulders' short product (GMP's `mpn_dc_mullo_n`).
+    /// Requires `ap.len() == rp.len()`, `bp.len() == rp.len()`, `rp.len() >= 1`, and `scratch`
+    /// holding at least `low_product_need(rp.len(), t)` limbs.
+    const fn low_product(
+      rp: &mut [Limb],
+      ap: &[Limb],
+      bp: &[Limb],
+      scratch: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let n = rp.len();
+      debug_assert!(
+        n >= 1 && ap.len() == n && bp.len() == n,
+        "invalid low product lengths"
+      );
+      if n < t.low_product {
+        low_product_basecase(rp, ap, bp);
+        return;
+      }
+      let n1 = low_product_split(n, t);
+      let n2 = n - n1;
+      let (full, rest) = scratch.split_at_mut(2 * n2);
+      multiply(full, ap.split_at(n2).0, bp.split_at(n2).0, rest, t);
+      let mut i = 0;
+      while i < n {
+        rp[i] = full[i];
+        i += 1;
+      }
+      let (low_part, rest) = scratch.split_at_mut(n1);
+      low_product(low_part, part(ap, n2, n1), bp.split_at(n1).0, rest, t);
+      add_n(part_mut(rp, n2, n1), low_part);
+      low_product(low_part, ap.split_at(n1).0, part(bp, n2, n1), rest, t);
+      add_n(part_mut(rp, n2, n1), low_part);
+    }
+
+    /// At least the scratch limbs that `low_product` touches for operands of `n` limbs.
+    const fn low_product_need(n: usize, t: Thresholds) -> usize {
+      if n < t.low_product {
+        0
+      } else {
+        let n1 = low_product_split(n, t);
+        let n2 = n - n1;
+        larger(
+          2 * n2 + multiply_need(n2, n2, t),
+          n1 + low_product_need(n1, t),
+        )
+      }
+    }
+
     /// At least the scratch that `multiply` and `square` use for operands of at most `n` limbs
     /// each, at the thresholds of `THRESHOLDS`: none below the Karatsuba threshold, and three
     /// times `n` from it. A closed form, which the compiler evaluates for every width that a build
@@ -702,33 +757,160 @@ macro_rules! limb_layer {
       }
     }
 
-    /// `lhs * rhs` modulo `2^(B * N)`, and whether the product is `2^(B * N)` or more.
+    /// `lhs * rhs` modulo `2^(B * N)`, and whether the product is `2^(B * N)` or more, by one row
+    /// of limb products for each of the `la` significant limbs of `lhs` over the `lb` of `rhs`,
+    /// each row stopping at the top limb. Requires `la` and `lb` to be the significant limbs.
+    const fn overflowing_mul_rows<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+    ) -> ([Limb; N], bool) {
+      let mut product = [0; N];
+      // The top limbs' product lands at `la + lb - 2`, past the top limb from `la + lb >= N + 2`.
+      // A zero operand never gets there: neither length passes `N`.
+      let mut overflow = la + lb >= N + 2;
+      let mut i = 0;
+      while i < la {
+        let mut carry: Limb = 0;
+        let mut j = 0;
+        while j < lb && i + j < N {
+          (product[i + j], carry) = $carrying_mul_add(lhs[i], rhs[j], carry, product[i + j]);
+          j += 1;
+        }
+        // The carry of row `i` is limb `i + lb`, which no row before it has reached, or, past the
+        // top limb, the overflow: a product of `N + 1` limbs carries into limb `N` only there.
+        if i + lb < N {
+          product[i + lb] = carry;
+        } else {
+          overflow |= carry != 0;
+        }
+        i += 1;
+      }
+      (product, overflow)
+    }
+
+    /// The limbs of working space that `overflowing_mul_in` uses for operands of `la` and `lb`
+    /// significant limbs in a storage of `n` limbs: the scratch of their product where it fits;
+    /// one limb more than the storage and the scratch where the product has `n + 1` limbs; and the
+    /// low product's scratch where it has more.
+    const fn overflowing_mul_need(la: usize, lb: usize, n: usize, t: Thresholds) -> usize {
+      if la + lb <= n {
+        multiply_need(la, lb, t)
+      } else if la + lb == n + 1 {
+        n + 1 + multiply_need(la, lb, t)
+      } else {
+        low_product_need(n, t)
+      }
+    }
+
+    /// At least the limbs that `overflowing_mul_in` uses for any operands of a storage of `n`
+    /// limbs: none below the Karatsuba threshold, and four times `n` from it. A closed form; it
+    /// saturates.
+    const fn overflowing_mul_bound(n: usize, t: Thresholds) -> usize {
+      if n < t.karatsuba {
+        0
+      } else {
+        n.saturating_mul(4)
+      }
+    }
+
+    /// The arrays of the storage that `overflowing_mul` declares: none below the Karatsuba
+    /// threshold, where every product takes rows, and four from it, which hold
+    /// `overflowing_mul_bound`.
+    const fn overflowing_mul_arrays(n: usize) -> usize {
+      if n < THRESHOLDS.karatsuba { 0 } else { 4 }
+    }
+
+    /// `lhs * rhs` modulo `2^(B * N)`, and whether the product is `2^(B * N)` or more, computed in
+    /// the array that it returns, with `work` holding at least
+    /// `overflowing_mul_need(la, lb, N, t)` limbs, written before they are read. Requires `la` and
+    /// `lb`, the significant limbs, to be one or more. The flag comes from the lengths or from
+    /// the exact product, never from carries.
+    const fn overflowing_mul_in<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> ([Limb; N], bool) {
+      debug_assert!(
+        work.len() >= overflowing_mul_need(la, lb, N, t),
+        "the working space is short"
+      );
+      let mut product = [0; N];
+      let (ap, bp) = (lhs.split_at(la).0, rhs.split_at(lb).0);
+      let overflow = if la + lb <= N {
+        multiply(product.split_at_mut(la + lb).0, ap, bp, work, t);
+        false
+      } else if la + lb == N + 1 {
+        // One limb past the top: the product goes into the working space, and that limb is the
+        // flag.
+        let (wide, scratch) = work.split_at_mut(N + 1);
+        multiply(wide, ap, bp, scratch, t);
+        let mut i = 0;
+        while i < N {
+          product[i] = wide[i];
+          i += 1;
+        }
+        wide[N] != 0
+      } else {
+        // The top limbs' product lands past the top limb: the product overflows, and its low
+        // limbs are the low product of the two arrays.
+        low_product(&mut product, lhs, rhs, work, t);
+        true
+      };
+      (product, overflow)
+    }
+
+    /// `overflowing_mul_in` with `K` arrays of the storage as its working space, or, in a storage
+    /// whose arrays hold more than the local buffer, with that buffer for operands whose need it
+    /// holds. `overflowing_mul` checks that `K` arrays hold every need of the width.
+    const fn overflowing_mul_on<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+    ) -> ([Limb; N], bool) {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
+        let need = overflowing_mul_need(la, lb, N, THRESHOLDS);
+        if need <= LOCAL_LIMBS {
+          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+          let (work, _) = local.split_at_mut(need);
+          return overflowing_mul_in(lhs, rhs, la, lb, work, THRESHOLDS);
+        }
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      overflowing_mul_in(lhs, rhs, la, lb, work.as_flattened_mut(), THRESHOLDS)
+    }
+
+    /// `lhs * rhs` modulo `2^(B * N)`, and whether the product is `2^(B * N)` or more. Operands
+    /// whose shorter one has fewer significant limbs than the Karatsuba threshold multiply by
+    /// rows; the others by the kernels of `multiply`, or by Mulders' low product where the product
+    /// passes the top limb by two limbs or more, in working space that this function declares: four
+    /// arrays of the storage, or a local buffer for short operands of a wide storage.
     pub(crate) const fn overflowing_mul<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
     ) -> ([Limb; N], bool) {
-      let mut product = [0; N];
-      // A partial product `lhs[i] * rhs[j]` with `i + j >= N` lands past the top limb unless a
-      // factor is zero. A zero factor, as every value of no limbs is, has no top limb.
-      let mut overflow = match (top_limb(lhs), top_limb(rhs)) {
-        (Some(i), Some(j)) => i + j >= N,
-        _ => false,
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      // The one check of the working space, as in `widening_mul`. The `4` of the call is
+      // `overflowing_mul_arrays(N)`.
+      const {
+        assert!(overflowing_mul_bound(N, THRESHOLDS) <= overflowing_mul_arrays(N).saturating_mul(N))
       };
-      let mut i = 0;
-      while i < N {
-        let mut carry: Limb = 0;
-        let mut j = 0;
-        while i + j < N {
-          (product[i + j], carry) = $carrying_mul_add(lhs[i], rhs[j], carry, product[i + j]);
-          j += 1;
-        }
-        // The partial products that would land past the top limb are zero, so the rows hold the
-        // whole product, and it reaches `2^(B * N)` exactly when a row carries out of the top
-        // limb.
-        overflow |= carry != 0;
-        i += 1;
+      if const { overflowing_mul_arrays(N) == 0 } || smaller(la, lb) < THRESHOLDS.karatsuba {
+        return overflowing_mul_rows(lhs, rhs, la, lb);
       }
-      (product, overflow)
+      overflowing_mul_on::<N, 4>(lhs, rhs, la, lb)
+    }
+
+    /// `lhs * rhs` modulo `2^(B * N)`. Requires the product to be representable.
+    pub(crate) const fn mul<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
+      let (product, overflow) = overflowing_mul(lhs, rhs);
+      debug_assert!(!overflow, "multiplication overflowed");
+      product
     }
 
     /// The arrays of the storage that `widening_mul` declares as its working space for a storage of
