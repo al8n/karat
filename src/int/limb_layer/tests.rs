@@ -672,7 +672,7 @@ macro_rules! limb_layer_tests {
       let mut rng = Rng(0x90a1_b2c3 ^ N as u64);
       let max = bigint::max(B * N as u32, false);
       let mut lengths = vec![1, 2, N / 4, N / 2, N];
-      lengths.retain(|&len| len >= 1 && len <= N);
+      lengths.retain(|&len| (1..=N).contains(&len));
       lengths.sort_unstable();
       lengths.dedup();
       for len in lengths {
@@ -3144,7 +3144,7 @@ macro_rules! limb_layer_tests {
     fn exact_divisions_in_place() {
       let mut rng = Rng(0xe4a7_d1f1);
       for t in LOWERED {
-        for n in 1..=60 {
+        for n in 1usize..=60 {
           if cfg!(miri) && !(n - 1).is_multiple_of(7) {
             continue;
           }
