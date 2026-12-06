@@ -2215,17 +2215,46 @@ macro_rules! limb_layer {
       }
     }
 
+    /// The `B` bits of `high * 2^B + low` that start `shift` bits below the top of `high`. Requires
+    /// `shift < B`.
+    const fn top_bits(high: Limb, low: Limb, shift: u32) -> Limb {
+      // A shift of zero takes no bits from the limb below, and the shift by `B` bits would
+      // overflow.
+      if shift == 0 {
+        high
+      } else {
+        high << shift | low >> (Limb::BITS - shift)
+      }
+    }
+
+    /// Returns `true` if `lhs / rhs` takes the working space of `div_rem_in`, with `ln` and `dn`
+    /// the significant limbs: a divisor of two limbs or more, by a longer dividend, or by a
+    /// dividend of as many limbs whose top bit is `B / 2` bits or more above the divisor's. Every
+    /// other division is `div_rem_short`'s.
+    const fn div_rem_takes_work<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      ln: usize,
+      dn: usize,
+    ) -> bool {
+      dn >= 2
+        && (ln > dn
+          || (ln == dn
+            && rhs[dn - 1].leading_zeros() >= lhs[ln - 1].leading_zeros() + Limb::BITS / 2))
+    }
+
     /// The quotient and the remainder of `lhs / rhs` where the division takes no working space,
-    /// with `ln` and `dn` the significant limbs of `lhs` and `rhs`, and `None` where it takes some:
-    /// a zero divisor panics as native division does, a divisor of one limb divides as
-    /// `div_rem_limb` does, a dividend below the divisor has the quotient zero, and a dividend of
-    /// the divisor's bit length that is not below it has the quotient one.
+    /// which `div_rem_takes_work` decides, with `ln` and `dn` the significant limbs: a zero divisor
+    /// panics as native division does, a divisor of one limb divides as `div_rem_limb` does, a
+    /// dividend below the divisor has the quotient zero, one of the divisor's bit length the
+    /// quotient one, and one of as many limbs and fewer than `B / 2` bits more a quotient that one
+    /// division of its top limbs gives.
     const fn div_rem_short<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       ln: usize,
       dn: usize,
-    ) -> Option<([Limb; N], [Limb; N])> {
+    ) -> ([Limb; N], [Limb; N]) {
       // A zero divisor panics before `rhs[0]` is read, which no limbs would index out of bounds:
       // every divisor of no limbs is zero.
       if dn == 0 {
@@ -2236,19 +2265,42 @@ macro_rules! limb_layer {
         let (quotient, remainder) = div_rem_limb_below(lhs, ln, rhs[0]);
         let mut wide = [0; N];
         wide[0] = remainder;
-        return Some((quotient, wide));
+        return (quotient, wide);
       }
-      // A dividend with as many significant limbs as the divisor is below it when those limbs are.
-      if ln < dn || (ln == dn && matches!(cmp_below(lhs, rhs, dn), Ordering::Less)) {
-        return Some(([0; N], *lhs));
+      if ln < dn {
+        return ([0; N], *lhs);
+      }
+      // Here the dividend has as many limbs as the divisor, and fewer than `B / 2` bits more.
+      let (dividend_zeros, divisor_zeros) =
+        (lhs[ln - 1].leading_zeros(), rhs[dn - 1].leading_zeros());
+      // A divisor of more bits is above the dividend; one of as many is above it when its limbs
+      // are.
+      if divisor_zeros < dividend_zeros
+        || (divisor_zeros == dividend_zeros && matches!(cmp_below(lhs, rhs, dn), Ordering::Less))
+      {
+        return ([0; N], *lhs);
       }
       // A dividend of the divisor's bit length that is not below it is below twice the divisor: it
-      // holds the divisor once, and the difference, which borrows nothing, is the remainder. The
-      // kernel would divide no window of it, and the reciprocal would serve no step.
-      if ln == dn && lhs[ln - 1].leading_zeros() == rhs[dn - 1].leading_zeros() {
-        return Some((one(), overflowing_sub(lhs, rhs).0));
+      // holds the divisor once, and the difference, which borrows nothing, is the remainder.
+      if divisor_zeros == dividend_zeros {
+        return (one(), overflowing_sub(lhs, rhs).0);
       }
-      None
+      // A dividend fewer than `B / 2` bits longer has a quotient below `2^(B / 2)`. The `B` bits
+      // from its top bit, divided by the divisor's at the same place, which have more than `B / 2`
+      // bits, give it or one more, and the remainder is the dividend less that many divisors, on
+      // the operands as they are: no reciprocal, no shifted copy and no working space.
+      let mut estimate = top_bits(lhs[ln - 1], lhs[ln - 2], dividend_zeros)
+        / top_bits(rhs[dn - 1], rhs[dn - 2], dividend_zeros);
+      let mut remainder = *lhs;
+      if submul_limb(&mut remainder, 0, rhs, dn, estimate) != 0 {
+        // One divisor too many, which one addition gives back: its carry cancels the borrow.
+        estimate -= 1;
+        let carry = add_back(&mut remainder, 0, rhs.split_at(dn).0);
+        debug_assert!(carry, "the add-back cancels the borrow");
+      }
+      let mut quotient = [0; N];
+      quotient[0] = estimate;
+      (quotient, remainder)
     }
 
     /// The quotient and the remainder of `lhs / rhs`, with `ln` and `dn` the significant limbs of
@@ -2319,17 +2371,17 @@ macro_rules! limb_layer {
     /// Quotient and remainder of `lhs / rhs`. A zero divisor panics, as native division does.
     ///
     /// A divisor of one significant limb divides as `div_rem_limb` does, a dividend below the
-    /// divisor has the quotient zero, and a dividend of the divisor's bit length that is not below
-    /// it has the quotient one. Every other division is `div_rem_in`'s, in working space that this
-    /// function declares: three arrays of the storage, or a local buffer for short operands of a
-    /// wide storage.
+    /// divisor has the quotient zero, one of the divisor's bit length the quotient one, and one of
+    /// as many limbs and fewer than `B / 2` bits more the quotient of its top limbs. Every other
+    /// division is `div_rem_in`'s, in working space that this function declares: three arrays of
+    /// the storage, or a local buffer for short operands of a wide storage.
     pub(crate) const fn div_rem<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
     ) -> ([Limb; N], [Limb; N]) {
       let (ln, dn) = (significant_limbs(lhs), significant_limbs(rhs));
-      if let Some(short) = div_rem_short(lhs, rhs, ln, dn) {
-        return short;
+      if !div_rem_takes_work(lhs, rhs, ln, dn) {
+        return div_rem_short(lhs, rhs, ln, dn);
       }
       // The arrays hold what any two values of this width need. The check is made once, here, where
       // the count of the arrays is chosen, and for every width that a build names: the function

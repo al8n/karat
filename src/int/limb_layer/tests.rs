@@ -1707,7 +1707,8 @@ macro_rules! limb_layer_tests {
 
     /// A dividend of the divisor's bit length that is not below it holds the divisor once, with the
     /// difference as the remainder: under a top limb with its top bit set, under a narrow top limb,
-    /// and a value by itself. A dividend with one more bit in its top limb divides in the kernel.
+    /// and a value by itself. A dividend with one more bit in its top limb divides by one division
+    /// of its top limbs.
     #[test]
     fn dividends_of_the_divisor_bit_length() {
       const MAX: Limb = Limb::MAX;
@@ -1722,6 +1723,55 @@ macro_rules! limb_layer_tests {
       let (a, b) = ([0, 0, 2], [MAX, MAX, 1]);
       assert_eq!(div_rem(&a, &b), ([1, 0, 0], [1, 0, 0]));
       check_division(&a, &b);
+    }
+
+    /// Checks `div_rem` on `draws` equal-length pairs of `N` significant limbs, cycling the
+    /// difference in leading zeros between the divisor and the dividend through `0..B`.
+    fn check_equal_length_draws<const N: usize>(rng: &mut Rng, step: &mut u32, draws: usize) {
+      for _ in 0..draws {
+        let fewer = *step % B;
+        *step += 1;
+        let divisor_zeros = fewer + (rng.next() as u32 % (B - fewer));
+        let dividend_zeros = divisor_zeros - fewer;
+        let mut rhs = rng.significant::<N>(N);
+        rhs[N - 1] = (rng.limb() | HIGH) >> divisor_zeros;
+        let mut lhs = rng.significant::<N>(N);
+        lhs[N - 1] = (rng.limb() | HIGH) >> dividend_zeros;
+        if fewer == 0 && matches!(cmp(&lhs, &rhs), Ordering::Less) {
+          (lhs, rhs) = (rhs, lhs);
+        }
+        check_division(&lhs, &rhs);
+      }
+    }
+
+    /// Equal-length divisions across the boundary at `B / 2` bits: the one-limb estimate with an
+    /// add-back, an exact estimate, the kernel from `B - 1` bits longer, and seeded draws across
+    /// every count of leading zeros fewer for 2 to 8 limbs, against `num-bigint`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn dividends_of_the_divisor_length() {
+      const MAX: Limb = Limb::MAX;
+      let (a, b) = ([0, HIGH], [MAX, HIGH >> 2]);
+      assert_eq!(div_rem(&a, &b), ([3, 0], [3, (HIGH >> 2) - 3]));
+      check_division(&a, &b);
+      let (a, b) = ([5, HIGH], [0, HIGH >> 2]);
+      assert_eq!(div_rem(&a, &b), ([4, 0], [5, 0]));
+      check_division(&a, &b);
+      let (a, b) = ([MAX, MAX], [MAX, 1]);
+      check_division(&a, &b);
+      let mut rng = Rng(0x0e01_e2a1);
+      let mut step = 0u32;
+      let draws = if cfg!(miri) { 2 } else { 20 };
+      check_equal_length_draws::<2>(&mut rng, &mut step, draws);
+      check_equal_length_draws::<3>(&mut rng, &mut step, draws);
+      check_equal_length_draws::<4>(&mut rng, &mut step, draws);
+      check_equal_length_draws::<5>(&mut rng, &mut step, draws);
+      check_equal_length_draws::<6>(&mut rng, &mut step, draws);
+      check_equal_length_draws::<7>(&mut rng, &mut step, draws);
+      check_equal_length_draws::<8>(&mut rng, &mut step, draws);
     }
 
     /// `div_rem_in` in a slice of exactly `div_rem_need(ln, dn)` limbs, in a storage of 8 limbs,
@@ -1815,8 +1865,8 @@ macro_rules! limb_layer_tests {
     /// Checks `div_rem` at each pair of significant lengths of `lengths` in a storage of 512 limbs,
     /// with seeded operands, swapped where the dividend is below the divisor. Where the lengths are
     /// equal, the dividend's top limb is all ones and the divisor's 1, so that the kernel divides
-    /// them, and not the shortcut of the quotient one. An array of 512 limbs of 128 bits is 8 KiB,
-    /// which this function holds in its own frame.
+    /// them, and not the quotient one or the division of the top limbs. An array of 512 limbs of
+    /// 128 bits is 8 KiB, which this function holds in its own frame.
     #[inline(never)]
     fn check_divisions_at_lengths(lengths: &[(usize, usize)]) {
       let mut rng = Rng(0x51de_d1f5);
