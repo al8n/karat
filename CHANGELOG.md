@@ -396,21 +396,27 @@ FEATURES
     of the remainder. An array of limbs divides by the reciprocal of the divisor's top limbs, after
     Möller and Granlund's division by invariant integers, so that `[u64; N]` takes no division of
     two limbs by one. The reciprocals of the powers of ten that a limb holds are constants, which
-    the decimal digits of an array divide by.
+    the decimal digits of an array divide by. A dividend of as many limbs as its divisor divides by
+    one division of its top limbs, and from a divisor and a quotient of 64 limbs each (32 for limbs
+    of 128 bits) an array divides by halves, after Burnikel and Ziegler.
   - `unchecked_add`, `unchecked_sub`, `unchecked_mul`, `unchecked_div_exact`, `unchecked_shl` and
     `unchecked_shr`, and `unchecked_neg` for `Int`, as `const unsafe fn`s of every storage: the
     caller guarantees that the `checked_*` method of the same operation would return `Some`, and the
     behavior is undefined otherwise. In the array storages `unchecked_div_exact` computes the exact
-    quotient by Hensel's division, from the low limbs, with no remainder, or at one limb by the
-    limb's own division, and in the native ones the checked quotient, as the native method is
-    unstable.
+    quotient by Hensel's division, from the low limbs, with no remainder, by halves from a quotient
+    of 180 limbs (90 for limbs of 128 bits), or at one limb by the limb's own division, and in the
+    native ones the checked quotient, as the native method is unstable.
   - The operators `+`, `-` and `*` in every form of values and references, `+=`, `-=` and `*=` for
     a value and a reference, `-` for `Int`, `Sum`, and `Product` where `ONE` exists, for every
     storage. On overflow they repeat a native overflow, so that `overflow-checks` decides whether
     they panic or wrap, as for the native integers: with a per-package override, an unoptimized
     build follows the setting of this crate, and an optimized build panics only when both crates
     check. A panic reports the expression of the caller, and a panicking compound assignment leaves
-    its target unchanged. `abs` handles `MIN` in the same way.
+    its target unchanged. `abs` handles `MIN` in the same way. An array of limbs multiplies the
+    significant limbs of its operands, those of a negative operand's magnitude, by Karatsuba's,
+    Toom-3's and Toom-4's algorithms from 32, 96 and 277 limbs (16, 48 and 139 for limbs of 128
+    bits), squares by squarings of their own in `pow`, and takes the low half of a product that
+    overflows by Mulders' short product.
   - The operators `/` and `%` in every form of values and references, and `/=` and `%=` for a value
     and a reference, for every storage: as the native operators do, they panic on a zero divisor
     and on `MIN / -1` in every build, report the expression of the caller, and leave the target of a
