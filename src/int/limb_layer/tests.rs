@@ -3329,6 +3329,117 @@ macro_rules! limb_layer_tests {
       carrying_products_against_big_integers::<3>();
     }
 
+    /// Checks the upper `widening_mul` at `N` limbs against `num-bigint`, for every pair of `MIN`,
+    /// `MIN + 1`, -1, -2, 0, 1, `MAX`, a short negative value and four draws of [`Rng`].
+    fn widening_products_by_magnitudes<const N: usize>() {
+      let mut rng = Rng(0x519e_d201 ^ N as u64);
+      let mut min_plus_one = min::<N>();
+      min_plus_one[0] |= 1;
+      let mut minus_two = [Limb::MAX; N];
+      minus_two[0] -= 1;
+      let mut one = [0; N];
+      one[0] = 1;
+      let mut short_mag = [0; N];
+      short_mag[0] = (rng.limb() >> 1).max(1);
+      let mut operands = vec![
+        min::<N>(),
+        min_plus_one,
+        [Limb::MAX; N],
+        minus_two,
+        [0; N],
+        one,
+        max::<N>(),
+        neg(&short_mag),
+      ];
+      operands.extend((0..4).map(|_| rng.signed::<N>()));
+      for lhs in &operands {
+        let a = bigint::from_limbs(lhs, true);
+        for rhs in &operands {
+          let b = bigint::from_limbs(rhs, true);
+          let (low, high) = widening_mul(lhs, rhs);
+          assert_eq!(
+            bigint::from_limbs(&[low, high].concat(), true),
+            &a * &b,
+            "{a} * {b}"
+          );
+        }
+      }
+    }
+
+    /// The upper `widening_mul` at one to four and eight limbs, and at no limbs, against
+    /// `num-bigint`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn signed_widening_products_match_big_integers() {
+      widening_products_by_magnitudes::<1>();
+      widening_products_by_magnitudes::<2>();
+      widening_products_by_magnitudes::<3>();
+      widening_products_by_magnitudes::<4>();
+      widening_products_by_magnitudes::<8>();
+      assert_eq!(widening_mul::<0>(&[], &[]), ([], []));
+    }
+
+    /// Checks the upper `widening_mul` in a storage of 64 limbs: `-1`, `MIN` and a negative value
+    /// of 2 limbs by values of 1, 40 and 64 limbs, and two negative values of 40 limbs, against
+    /// `num-bigint`. An array of 64 limbs of 128 bits is 1 KiB, held in this frame alone.
+    #[inline(never)]
+    fn check_short_negative_of_wide_storage() {
+      let mut rng = Rng(0x6451_9eed);
+      let mut mag_of = |len: usize| {
+        let mut mag = [0; 64];
+        for limb in &mut mag[..len] {
+          *limb = rng.limb();
+        }
+        mag[len - 1] = mag[len - 1].max(1);
+        if len == 64 {
+          mag[63] &= HIGH - 1;
+          if mag[63] == 0 {
+            mag[63] = 1;
+          }
+        }
+        mag
+      };
+      let short_neg_2 = neg(&mag_of(2));
+      let lefts = [[Limb::MAX; 64], min::<64>(), short_neg_2];
+      let mut rights = Vec::new();
+      for len in [1, 40, 64] {
+        let pos = mag_of(len);
+        rights.push(pos);
+        rights.push(neg(&pos));
+      }
+      let check = |lhs: &[Limb; 64], rhs: &[Limb; 64]| {
+        let (a, b) = (bigint::from_limbs(lhs, true), bigint::from_limbs(rhs, true));
+        let (low, high) = widening_mul(lhs, rhs);
+        assert_eq!(
+          bigint::from_limbs(&[low, high].concat(), true),
+          &a * &b,
+          "{a} * {b}"
+        );
+      };
+      for lhs in &lefts {
+        for rhs in &rights {
+          check(lhs, rhs);
+          check(rhs, lhs);
+        }
+      }
+      let neg_40_a = neg(&mag_of(40));
+      let neg_40_b = neg(&mag_of(40));
+      check(&neg_40_a, &neg_40_b);
+    }
+
+    /// Short negative operands and Karatsuba through magnitudes in a storage of 64 limbs.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn a_short_negative_operand_of_a_wide_storage() {
+      check_short_negative_of_wide_storage();
+    }
+
     /// Checks `carrying_add_bits` and `borrowing_sub_bits` of each width of `N` limbs at the signed
     /// operands of the arithmetic of a width: without a carry or a borrow against
     /// `overflowing_add_bits` and `overflowing_sub_bits`, and with one against `num-bigint`, the

@@ -3718,24 +3718,42 @@ macro_rules! limb_layer {
       (difference, overflow != stepped)
     }
 
+    /// `-(high * 2^(B * N) + low)` modulo `2^(2 * B * N)`, the two's complement of the pair, the
+    /// low `N` limbs first: each limb complemented, and one added through both halves.
+    const fn negate_pair<const N: usize>(
+      low: &[Limb; N],
+      high: &[Limb; N],
+    ) -> ([Limb; N], [Limb; N]) {
+      let (mut negated_low, mut negated_high) = ([0; N], [0; N]);
+      let mut carry = true;
+      let mut i = 0;
+      while i < N {
+        (negated_low[i], carry) = (!low[i]).overflowing_add(carry as Limb);
+        i += 1;
+      }
+      i = 0;
+      while i < N {
+        (negated_high[i], carry) = (!high[i]).overflowing_add(carry as Limb);
+        i += 1;
+      }
+      (negated_low, negated_high)
+    }
+
     /// `lhs * rhs` in the two's complement of `2 * N` limbs, in two arrays, the low `N` limbs
-    /// first. It is within the range of `2 * B * N` bits, so it does not overflow.
+    /// first. It is within the range of `2 * B * N` bits, so it does not overflow. The lower layer
+    /// multiplies the magnitudes, which hold `|MIN|` too, over their significant limbs, so that a
+    /// short negative value costs what a short positive one does; the pair is negated when exactly
+    /// one operand is negative.
     pub(crate) const fn widening_mul<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
     ) -> ([Limb; N], [Limb; N]) {
-      let (low, mut high) = $unsigned::widening_mul(lhs, rhs);
-      // An array read without a sign is its value plus `2^(B * N)` if it is negative, so the
-      // product of the arrays is that of the values plus `2^(B * N)` times the array of an operand
-      // for each negative other operand, modulo `2^(2 * B * N)`: each correction subtracts the
-      // other operand, as it is, from the high half.
-      if is_negative(lhs) {
-        high = $unsigned::overflowing_sub(&high, rhs).0;
+      let (low, high) = $unsigned::widening_mul(&unsigned_abs(lhs), &unsigned_abs(rhs));
+      if is_negative(lhs) != is_negative(rhs) {
+        negate_pair(&low, &high)
+      } else {
+        (low, high)
       }
-      if is_negative(rhs) {
-        high = $unsigned::overflowing_sub(&high, lhs).0;
-      }
-      (low, high)
     }
 
     /// The `2 * N` limbs `low` and `high` of a value in two's complement, the low ones first, with
