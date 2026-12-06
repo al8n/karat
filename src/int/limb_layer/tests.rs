@@ -547,17 +547,19 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// The working space of `widening_mul` holds every need of its width, with no product computed:
-    /// for each storage of up to 1024 limbs (64 under Miri), the largest `multiply_need` over
-    /// `1 <= lb <= la <= n`, kept as a running maximum, is at most `product_bound`, and that at
-    /// most the arrays that `widening_mul` declares; beyond, at a stride up to 8192 limbs,
-    /// `multiply_need` at nine shorter lengths stays within `product_bound`.
-    /// `widening_mul_matches_big_integers` names the product with no limbs, so that the build of
-    /// the tests compiles the shell at `N = 0`, where its constants hold.
+    /// The working space of `widening_mul` and `overflowing_pow` holds every need of its width,
+    /// with no product computed: for each storage of up to 1024 limbs (64 under Miri), the largest
+    /// `multiply_need` over `1 <= lb <= la <= n`, kept as a running maximum, and `square_need` are
+    /// at most `product_bound`, and that at most the arrays that `widening_mul` declares;
+    /// `overflowing_pow_bound` is at most the arrays of `overflowing_pow`; beyond, at a stride up
+    /// to 8192 limbs, `multiply_need` at nine shorter lengths and `square_need` stay within
+    /// `product_bound`. `widening_mul_matches_big_integers` names the product with no limbs, so
+    /// that the build of the tests compiles the shell at `N = 0`, where its constants hold.
     #[test]
     fn products_within_their_bound() {
       assert_eq!(product_bound(0, THRESHOLDS), 0);
       assert_eq!(product_bound(1, THRESHOLDS), 0);
+      assert_eq!(overflowing_pow_bound(0, THRESHOLDS), 0);
       let widest = if cfg!(miri) { 64 } else { 1024 };
       let mut largest: usize = 0;
       for n in 0..=widest {
@@ -566,7 +568,14 @@ macro_rules! limb_layer_tests {
         }
         let bound = product_bound(n, THRESHOLDS);
         assert!(largest <= bound, "{n} limbs");
+        if n >= 1 {
+          assert!(square_need(n, THRESHOLDS) <= bound, "{n} limbs");
+        }
         assert!(bound <= widening_mul_arrays(n) * n, "{n} limbs");
+        assert!(
+          overflowing_pow_bound(n, THRESHOLDS) <= overflowing_pow_arrays(n) * n,
+          "{n} limbs"
+        );
       }
       for n in (1024..=8192).step_by(37) {
         for lb in [
@@ -586,10 +595,138 @@ macro_rules! limb_layer_tests {
           );
         }
         assert!(
+          square_need(n, THRESHOLDS) <= product_bound(n, THRESHOLDS),
+          "{n} limbs"
+        );
+        assert!(
           product_bound(n, THRESHOLDS) <= widening_mul_arrays(n) * n,
           "{n} limbs"
         );
       }
+    }
+
+    /// `square` against `multiply(x, x)` and `num-bigint` at every length from 1 to 40 (12 under
+    /// Miri) at each set of [`LOWERED`], in a slice of exactly `square_need(n, t)` limbs: run once
+    /// in all ones and once in zeros, it gives equal slices.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn squares_against_products() {
+      let mut rng = Rng(0x504a_2e32);
+      let max_len = if cfg!(miri) { 12 } else { 40 };
+      for t in LOWERED {
+        for n in 1..=max_len {
+          let mut alternating = vec![0; n];
+          for (i, limb) in alternating.iter_mut().enumerate() {
+            if i.is_multiple_of(2) {
+              *limb = Limb::MAX;
+            }
+          }
+          let draw: Vec<Limb> = (0..n).map(|_| rng.limb()).collect();
+          for ap in [vec![Limb::MAX; n], alternating, draw] {
+            let big = bigint::from_limbs(&ap, false);
+            let expected = &big * &big;
+            let mut mul_rp = vec![Limb::MAX; 2 * n];
+            let mut mul_ws = vec![Limb::MAX; multiply_need(n, n, t)];
+            multiply(&mut mul_rp, &ap, &ap, &mut mul_ws, t);
+            let need = square_need(n, t);
+            let mut ones = vec![Limb::MAX; need];
+            let mut zeros = vec![0; need];
+            for work in [&mut ones, &mut zeros] {
+              let mut sq_rp = vec![Limb::MAX; 2 * n];
+              square(&mut sq_rp, &ap, work, t);
+              assert_eq!(bigint::from_limbs(&sq_rp, false), expected, "{ap:x?}^2");
+              assert_eq!(sq_rp, mul_rp, "{ap:x?}^2");
+            }
+            assert_eq!(ones, zeros, "square length {n}");
+          }
+        }
+      }
+    }
+
+    /// Checks `overflowing_pow_in` in a storage of `N` limbs in exactly `overflowing_pow_need`,
+    /// at `THRESHOLDS`, against `num-bigint`, including bases `2^(B * k)` that wrap to zero.
+    #[inline(never)]
+    fn check_powers_in_exactly_their_working_space<const N: usize>() {
+      let mut rng = Rng(0x90a1_b2c3 ^ N as u64);
+      let max = bigint::max(B * N as u32, false);
+      let mut lengths = vec![1, 2, N / 4, N / 2, N];
+      lengths.retain(|&len| len >= 1 && len <= N);
+      lengths.sort_unstable();
+      lengths.dedup();
+      for len in lengths {
+        let mut two_top = [0; N];
+        two_top[len - 1] = 2;
+        let mut high_top = [0; N];
+        high_top[len - 1] = HIGH;
+        let mut draw = rng.significant::<N>(len);
+        if len == 1 && draw[0] <= 1 {
+          draw[0] = 3;
+        }
+        for base in [two_top, high_top, ones_below::<N>(len), draw] {
+          let big_base = bigint::from_limbs(&base, false);
+          for exp in [2, 3, 5, 6, 7, 13, 64, 1000] {
+            let need = overflowing_pow_need(len, exp, N, THRESHOLDS);
+            let mut ones = vec![Limb::MAX; need];
+            let (power, overflow) = overflowing_pow_in(&base, len, exp, &mut ones, THRESHOLDS);
+            assert_eq!(
+              (bigint::from_limbs(&power, false), overflow),
+              bigint::pow_bits(&big_base, exp, B * N as u32, &BigInt::ZERO, &max),
+              "len={len}, exp={exp}"
+            );
+          }
+        }
+      }
+      for k in 1..N {
+        let base = boundary::<N>(k);
+        let exp = (N / k + 1) as u32;
+        let need = overflowing_pow_need(k + 1, exp, N, THRESHOLDS);
+        let mut ones = vec![Limb::MAX; need];
+        assert_eq!(
+          overflowing_pow_in(&base, k + 1, exp, &mut ones, THRESHOLDS),
+          ([0; N], true),
+          "2^({B} * {k})^{exp}"
+        );
+      }
+    }
+
+    /// `overflowing_pow_in` in storages of 8 and 64 limbs (8 under Miri) in exactly
+    /// `overflowing_pow_need`, at `THRESHOLDS`, against `num-bigint`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn powers_in_exactly_their_working_space() {
+      check_powers_in_exactly_their_working_space::<8>();
+      if !cfg!(miri) {
+        check_powers_in_exactly_their_working_space::<64>();
+      }
+    }
+
+    /// `overflowing_pow` through the shell at one limb against the limb's own `overflowing_pow`,
+    /// and at zero, one and exponent one in a multi-limb storage.
+    #[test]
+    fn overflowing_pow_through_the_shell() {
+      let mut rng = Rng(0x01e7_5432);
+      let mut limbs = vec![0, 1, 2, 3, HIGH, Limb::MAX];
+      limbs.extend((0..8).map(|_| rng.limb()));
+      for &a in &limbs {
+        for exp in [0, 1, 2, 3, B - 1, B, B + 1, 1000, u32::MAX] {
+          let (power, overflow) = a.overflowing_pow(exp);
+          assert_eq!(
+            overflowing_pow(&[a], exp),
+            ([power], overflow),
+            "{a}^{exp}"
+          );
+        }
+      }
+      assert_eq!(overflowing_pow(&[0; 4], 0), ([1, 0, 0, 0], false));
+      assert_eq!(overflowing_pow(&[0; 4], 7), ([0; 4], false));
+      assert_eq!(overflowing_pow(&[1, 0, 0, 0], 100), ([1, 0, 0, 0], false));
+      assert_eq!(overflowing_pow(&[5, 0, 0, 0], 1), ([5, 0, 0, 0], false));
     }
 
     fn division_by_every_power<const N: usize>() {
@@ -785,9 +922,18 @@ macro_rules! limb_layer_tests {
     /// Thresholds lowered so that every level of every recursion runs on operands of a few limbs,
     /// each keeping the kernels' least lengths: Karatsuba 2.
     const LOWERED: [Thresholds; 3] = [
-      Thresholds { karatsuba: 2 },
-      Thresholds { karatsuba: 3 },
-      Thresholds { karatsuba: 4 },
+      Thresholds {
+        karatsuba: 2,
+        square_karatsuba: 2,
+      },
+      Thresholds {
+        karatsuba: 3,
+        square_karatsuba: 3,
+      },
+      Thresholds {
+        karatsuba: 4,
+        square_karatsuba: 4,
+      },
     ];
 
     /// Checks `div_rem(a, b)` against `num-bigint`.

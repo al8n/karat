@@ -74,15 +74,22 @@ macro_rules! limb_layer {
     #[derive(Clone, Copy)]
     struct Thresholds {
       karatsuba: usize,
+      square_karatsuba: usize,
     }
 
     /// The thresholds of this limb type: a limb of 128 bits costs four products of 64-bit limbs,
     /// so it takes half the limbs, the same bits, and a narrower limb the same limbs as one of 64
     /// bits.
     const THRESHOLDS: Thresholds = if Limb::BITS == 128 {
-      Thresholds { karatsuba: 16 }
+      Thresholds {
+        karatsuba: 16,
+        square_karatsuba: 22,
+      }
     } else {
-      Thresholds { karatsuba: 32 }
+      Thresholds {
+        karatsuba: 32,
+        square_karatsuba: 43,
+      }
     };
 
     /// One.
@@ -591,12 +598,104 @@ macro_rules! limb_layer {
       }
     }
 
-    /// At least the scratch that `multiply` uses for operands of at most `n` limbs each, at the
-    /// thresholds of `THRESHOLDS`: none below the Karatsuba threshold, and three times `n` from it.
-    /// A closed form, which the compiler evaluates for every width that a build names; the tests
-    /// check it against every pair of lengths. It saturates where it would leave `usize`.
+    /// Shifts `acc` left in place by `bits` bits, returning the bits shifted out of the top.
+    /// Requires `0 < bits < B`.
+    const fn shl_assign(acc: &mut [Limb], bits: u32) -> Limb {
+      debug_assert!(bits > 0 && bits < Limb::BITS, "invalid shift amount");
+      let mut carry: Limb = 0;
+      let mut i = 0;
+      while i < acc.len() {
+        let limb = acc[i];
+        acc[i] = (limb << bits) | carry;
+        carry = limb >> (Limb::BITS - bits);
+        i += 1;
+      }
+      carry
+    }
+
+    /// `rp = ap * ap` by schoolbook squaring over slices (GMP's `mpn_sqr_basecase`), writing
+    /// every limb of `rp`. Requires `ap.len() >= 1` and `rp.len() == 2 * ap.len()`.
+    const fn square_basecase(rp: &mut [Limb], ap: &[Limb]) {
+      let n = ap.len();
+      debug_assert!(n >= 1 && rp.len() == 2 * n, "invalid square basecase length");
+      if n == 1 {
+        (rp[0], rp[1]) = $carrying_mul_add(ap[0], ap[0], 0, 0);
+        return;
+      }
+      let carry = mul_limb(part_mut(rp, 1, n - 1), part(ap, 1, n - 1), ap[0]);
+      rp[n] = carry;
+      let mut i = 1;
+      while i < n - 1 {
+        let carry = mul_limb_add(
+          part_mut(rp, 2 * i + 1, n - 1 - i),
+          part(ap, i + 1, n - 1 - i),
+          ap[i],
+        );
+        rp[n + i] = carry;
+        i += 1;
+      }
+      rp[0] = 0;
+      let top = shl_assign(part_mut(rp, 1, 2 * n - 2), 1);
+      rp[2 * n - 1] = top;
+      let mut carry: Limb = 0;
+      i = 0;
+      while i < n {
+        // `(2^B - 1)^2 + (2^B - 1) + 1 = 2^(2B) - 2^B < 2^(2B)`, so `carry` fits in a limb.
+        let (low, high) = $carrying_mul_add(ap[i], ap[i], carry, rp[2 * i]);
+        rp[2 * i] = low;
+        let (sum, overflow) = rp[2 * i + 1].overflowing_add(high);
+        rp[2 * i + 1] = sum;
+        carry = overflow as Limb;
+        i += 1;
+      }
+      debug_assert!(carry == 0, "squaring basecase overflowed");
+    }
+
+    /// `rp = ap * ap` by Karatsuba's squaring (GMP's `mpn_toom2_sqr`). Requires
+    /// `ap.len() >= 2`, `rp.len() == 2 * ap.len()`, and `scratch` holding at least
+    /// `square_need(ap.len(), t)` limbs.
+    const fn square_karatsuba(rp: &mut [Limb], ap: &[Limb], scratch: &mut [Limb], t: Thresholds) {
+      let an = ap.len();
+      let n = an - an / 2;
+      let s = an / 2;
+      let (a0, a1) = ap.split_at(n);
+      diff_abs(rp.split_at_mut(n).0, a0, a1);
+      let (vm1, rest) = scratch.split_at_mut(2 * n);
+      square(vm1, rp.split_at(n).0, rest, t);
+      square(part_mut(rp, 2 * n, 2 * s), a1, rest, t);
+      square(rp.split_at_mut(2 * n).0, a0, rest, t);
+      interpolate_karatsuba(rp, vm1, n, 2 * s, false);
+    }
+
+    /// `rp = ap * ap`. Requires `ap.len() >= 1`, `rp.len() == 2 * ap.len()`, and `scratch` holding
+    /// at least `square_need(ap.len(), t)` limbs.
+    const fn square(rp: &mut [Limb], ap: &[Limb], scratch: &mut [Limb], t: Thresholds) {
+      let n = ap.len();
+      debug_assert!(n >= 1 && rp.len() == 2 * n, "invalid square lengths");
+      if n < t.square_karatsuba {
+        square_basecase(rp, ap);
+      } else {
+        square_karatsuba(rp, ap, scratch, t);
+      }
+    }
+
+    /// At least the scratch limbs that `square` touches for an operand of `n` limbs.
+    const fn square_need(n: usize, t: Thresholds) -> usize {
+      if n < t.square_karatsuba {
+        0
+      } else {
+        let h = n - n / 2;
+        2 * h + larger(square_need(h, t), square_need(n / 2, t))
+      }
+    }
+
+    /// At least the scratch that `multiply` and `square` use for operands of at most `n` limbs
+    /// each, at the thresholds of `THRESHOLDS`: none below the Karatsuba threshold, and three
+    /// times `n` from it. A closed form, which the compiler evaluates for every width that a build
+    /// names; the tests check it against every pair of lengths. It saturates where it would leave
+    /// `usize`.
     const fn product_bound(n: usize, t: Thresholds) -> usize {
-      if n < t.karatsuba {
+      if n < smaller(t.karatsuba, t.square_karatsuba) {
         0
       } else {
         n.saturating_mul(3)
@@ -2634,33 +2733,196 @@ macro_rules! limb_layer {
       zero_extend(&exact_quotient(lhs, rhs), bits)
     }
 
-    /// `base^exp` modulo `2^(B * N)`, and whether it is `2^(B * N)` or more. Requires `N >= 1`.
-    pub(crate) const fn overflowing_pow<const N: usize>(
-      base: &[Limb; N],
-      mut exp: u32,
-    ) -> ([Limb; N], bool) {
-      if exp == 0 {
-        return (one(), false);
+    /// Copies the limbs of `product` below `N`, up to its top nonzero one, into `value`, and
+    /// returns how many it copied and whether a limb of `product` from `N` up is nonzero. Requires
+    /// `value` to hold the copied limbs.
+    const fn keep_low<const N: usize>(product: &[Limb], value: &mut [Limb]) -> (usize, bool) {
+      let mut overflow = false;
+      let mut i = N;
+      while i < product.len() {
+        overflow |= product[i] != 0;
+        i += 1;
       }
-      // Square-and-multiply from the lowest bit of `exp`. Every square is a factor of the power,
-      // as the last bit needs none after it, so for a base of at least 2 an overflowing square
-      // overflows the power, and the flag is exact; smaller bases never overflow.
-      let mut base = *base;
-      let mut power = one::<N>();
+      let mut top = smaller(product.len(), N);
+      while top > 0 && product[top - 1] == 0 {
+        top -= 1;
+      }
+      i = 0;
+      while i < top {
+        value[i] = product[i];
+        i += 1;
+      }
+      (top, overflow)
+    }
+
+    /// The limbs needed to hold any intermediate power of a base of `length` significant limbs to
+    /// `exp` within a storage of `n` limbs, widened before multiplying so a 16-bit `usize` never
+    /// truncates `exp`.
+    const fn pow_limbs(length: usize, exp: u32, n: usize) -> usize {
+      let limbs = (length as u64).saturating_mul(exp as u64);
+      if limbs >= n as u64 { n } else { limbs as usize }
+    }
+
+    /// At least the limbs of working space that `overflowing_pow_in` uses for a base of `length`
+    /// significant limbs to the power `exp` in a storage of `n` limbs: the base and the power, of
+    /// `l` limbs each, a product of `2 * l`, and the scratch of the products and squares of the
+    /// run. The lengths of the run depend on its values, so the scratch is `product_bound` of `l`:
+    /// this need holds at `THRESHOLDS`, and at thresholds under which every product of up to `n`
+    /// limbs takes the basecase, where it is `4 * l`.
+    const fn overflowing_pow_need(length: usize, exp: u32, n: usize, t: Thresholds) -> usize {
+      let l = pow_limbs(length, exp, n);
+      l.saturating_mul(4).saturating_add(product_bound(l, t))
+    }
+
+    /// At least the limbs that `overflowing_pow_in` uses for any base and exponent in a storage of
+    /// `n` limbs: its need at `l = n`, four arrays below the threshold of the products' scratch,
+    /// and seven from it.
+    const fn overflowing_pow_bound(n: usize, t: Thresholds) -> usize {
+      n.saturating_mul(4).saturating_add(product_bound(n, t))
+    }
+
+    /// The arrays of the storage that `overflowing_pow` declares as its working space for a
+    /// storage of `n` limbs: the base, the power and a product of two arrays, and from the
+    /// threshold of the products' scratch three more.
+    const fn overflowing_pow_arrays(n: usize) -> usize {
+      if n < smaller(THRESHOLDS.karatsuba, THRESHOLDS.square_karatsuba) {
+        4
+      } else {
+        7
+      }
+    }
+
+    /// `base^exp` modulo `2^(B * N)`, and whether it is `2^(B * N)` or more, computed in `work`,
+    /// which holds at least `overflowing_pow_need(length, exp, N, t)` limbs. Requires `exp >= 2`
+    /// and a base of `length` significant limbs, above one. Square-and-multiply from the lowest bit
+    /// of `exp`, as before: every square is a factor of the power, so an overflowing square
+    /// overflows the power, and the flag is exact.
+    const fn overflowing_pow_in<const N: usize>(
+      base: &[Limb; N],
+      length: usize,
+      mut exp: u32,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> ([Limb; N], bool) {
+      debug_assert!(
+        work.len() >= overflowing_pow_need(length, exp, N, t),
+        "the working space is short"
+      );
+      let l = pow_limbs(length, exp, N);
+      let (bases, rest) = work.split_at_mut(l);
+      let (powers, rest) = rest.split_at_mut(l);
+      let (product, scratch) = rest.split_at_mut(2 * l);
+      let mut i = 0;
+      while i < length {
+        bases[i] = base[i];
+        i += 1;
+      }
+      powers[0] = 1;
+      let (mut lb, mut lp) = (length, 1);
       let mut overflow = false;
       loop {
         if exp & 1 == 1 {
-          let (product, carried) = overflowing_mul(&power, &base);
-          power = product;
+          debug_assert!(
+            scratch.len() >= multiply_need(lp, lb, t),
+            "the working space is short"
+          );
+          let (into, _) = product.split_at_mut(lp + lb);
+          multiply(
+            into,
+            powers.split_at(lp).0,
+            bases.split_at(lb).0,
+            scratch,
+            t,
+          );
+          let (kept, carried) = keep_low::<N>(product.split_at(lp + lb).0, powers);
+          lp = kept;
           overflow |= carried;
+          // A nonzero power reaches zero only past `2^(B * N)`, and every later product keeps it
+          // there.
+          if lp == 0 {
+            debug_assert!(overflow, "the power wrapped to zero");
+            return ([0; N], true);
+          }
           if exp == 1 {
+            let mut power = [0; N];
+            i = 0;
+            while i < lp {
+              power[i] = powers[i];
+              i += 1;
+            }
             return (power, overflow);
           }
         }
         exp >>= 1;
-        let (square, carried) = overflowing_mul(&base, &base);
-        base = square;
+        debug_assert!(
+          scratch.len() >= square_need(lb, t),
+          "the working space is short"
+        );
+        let (into, _) = product.split_at_mut(2 * lb);
+        square(into, bases.split_at(lb).0, scratch, t);
+        let (kept, carried) = keep_low::<N>(product.split_at(2 * lb).0, bases);
+        lb = kept;
         overflow |= carried;
+        // A base that wraps to zero makes the power zero: the exponent's top bit multiplies it in.
+        if lb == 0 {
+          debug_assert!(overflow, "the base wrapped to zero");
+          return ([0; N], true);
+        }
+      }
+    }
+
+    /// `overflowing_pow_in` with `K` arrays of the storage as its working space, or, in a storage
+    /// whose arrays hold more than the local buffer, with that buffer for a base and an exponent
+    /// whose need it holds. `overflowing_pow` checks that `K` arrays hold every need of the width.
+    const fn overflowing_pow_on<const N: usize, const K: usize>(
+      base: &[Limb; N],
+      length: usize,
+      exp: u32,
+    ) -> ([Limb; N], bool) {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
+        let need = overflowing_pow_need(length, exp, N, THRESHOLDS);
+        if need <= LOCAL_LIMBS {
+          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+          let (work, _) = local.split_at_mut(need);
+          return overflowing_pow_in(base, length, exp, work, THRESHOLDS);
+        }
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      overflowing_pow_in(base, length, exp, work.as_flattened_mut(), THRESHOLDS)
+    }
+
+    /// `base^exp` modulo `2^(B * N)`, and whether it is `2^(B * N)` or more. Requires `N >= 1`.
+    ///
+    /// One limb is the limb's own power, and a power of zero or one, or to the exponent one, is
+    /// the base itself. Every other power squares and multiplies in working space that this
+    /// function declares: four arrays of the storage, or seven from the threshold of the products'
+    /// scratch, or a local buffer for a short base and exponent of a wide storage.
+    pub(crate) const fn overflowing_pow<const N: usize>(
+      base: &[Limb; N],
+      exp: u32,
+    ) -> ([Limb; N], bool) {
+      if exp == 0 {
+        return (one(), false);
+      }
+      if N == 1 {
+        let (power, overflow) = base[0].overflowing_pow(exp);
+        let mut value = [0; N];
+        value[0] = power;
+        return (value, overflow);
+      }
+      let length = significant_limbs(base);
+      if exp == 1 || length == 0 || (length == 1 && base[0] == 1) {
+        return (*base, false);
+      }
+      // The one check of the working space, as in `widening_mul`. The `7` and the `4` of the calls
+      // are `overflowing_pow_arrays(N)`.
+      const {
+        assert!(overflowing_pow_bound(N, THRESHOLDS) <= overflowing_pow_arrays(N).saturating_mul(N))
+      };
+      if const { overflowing_pow_arrays(N) == 7 } {
+        overflowing_pow_on::<N, 7>(base, length, exp)
+      } else {
+        overflowing_pow_on::<N, 4>(base, length, exp)
       }
     }
 
