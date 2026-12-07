@@ -1689,33 +1689,38 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn div_rem_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        unsigned::$lower::div_rem_bits(self, rhs, bits)
+      fn div_rem_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, Self, bool)> {
+        unsigned::$lower::div_rem_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_rem_euclid_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        unsigned::$lower::div_rem_euclid_bits(self, rhs, bits)
+      fn div_rem_euclid_bits(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        token: Token,
+      ) -> Option<(Self, Self, bool)> {
+        unsigned::$lower::div_rem_euclid_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_floor_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        unsigned::$lower::div_floor_bits(self, rhs, bits)
+      fn div_floor_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
+        unsigned::$lower::div_floor_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_ceil_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        unsigned::$lower::div_ceil_bits(self, rhs, bits)
+      fn div_ceil_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
+        unsigned::$lower::div_ceil_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        unsigned::$lower::next_multiple_of_bits(self, rhs, bits)
+      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
+        unsigned::$lower::next_multiple_of_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        unsigned::$lower::checked_div_exact_bits(self, rhs, bits)
+      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+        unsigned::$lower::checked_div_exact_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
@@ -1759,8 +1764,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn is_multiple_of(&self, rhs: &Self, _: Token) -> bool {
-        unsigned::$lower::is_multiple_of(self, rhs)
+      fn is_multiple_of(&self, rhs: &Self, token: Token) -> bool {
+        unsigned::$lower::is_multiple_of_at(self, rhs, token.place())
       }
 
       #[inline]
@@ -2196,33 +2201,38 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn div_rem_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        signed::$upper::div_rem_bits(self, rhs, bits)
+      fn div_rem_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, Self, bool)> {
+        signed::$upper::div_rem_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_rem_euclid_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        signed::$upper::div_rem_euclid_bits(self, rhs, bits)
+      fn div_rem_euclid_bits(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        token: Token,
+      ) -> Option<(Self, Self, bool)> {
+        signed::$upper::div_rem_euclid_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_floor_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        signed::$upper::div_floor_bits(self, rhs, bits)
+      fn div_floor_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
+        signed::$upper::div_floor_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_ceil_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        signed::$upper::div_ceil_bits(self, rhs, bits)
+      fn div_ceil_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
+        signed::$upper::div_ceil_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        signed::$upper::next_multiple_of_bits(self, rhs, bits)
+      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
+        signed::$upper::next_multiple_of_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        signed::$upper::checked_div_exact_bits(self, rhs, bits)
+      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+        signed::$upper::checked_div_exact_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]

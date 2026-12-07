@@ -1683,10 +1683,13 @@ binary_operator!(
 /// the target of an assignment unchanged.
 macro_rules! division_operator {
   // The element `$part` of the quotient and the remainder of the inline storages that `$lhs` and
-  // `$rhs` lend, at `$bits` bits: `$by_zero` panics on a zero divisor and `$overflow` on overflow,
-  // in that order, as the strict methods panic.
-  (@part $lhs:expr, $rhs:expr, $bits:expr, $part:tt, $by_zero:ident, $overflow:ident) => {
-    match $lhs.inline(Token::new()).div_rem_bits($rhs.inline(Token::new()), $bits, Token::new()) {
+  // `$rhs` lend, at `$bits` bits and with placement from `$heap`: `$by_zero` panics on a zero
+  // divisor and `$overflow` on overflow, in that order, as the strict methods panic.
+  (@part $lhs:expr, $rhs:expr, $bits:expr, $heap:expr, $part:tt, $by_zero:ident, $overflow:ident) => {
+    match $lhs
+      .inline(Token::new())
+      .div_rem_bits($rhs.inline(Token::new()), $bits, Token::with_heap($heap))
+    {
       Some((quotient, remainder, false)) => (quotient, remainder).$part,
       Some((_, _, true)) => overflow::$overflow(),
       None => domain::$by_zero(),
@@ -1705,7 +1708,7 @@ macro_rules! division_operator {
       #[track_caller]
       fn $method(mut self, rhs: Self) -> Self {
         let value = division_operator!(
-          @part self.repr, rhs.repr, Self::BITS, $part, $by_zero, $overflow
+          @part self.repr, rhs.repr, Self::BITS, R::HEAP, $part, $by_zero, $overflow
         );
         self.repr.set_inline(value, Token::new());
         self
@@ -1719,7 +1722,7 @@ macro_rules! division_operator {
       #[track_caller]
       fn $method(mut self, rhs: &Self) -> Self {
         let value = division_operator!(
-          @part self.repr, rhs.repr, Self::BITS, $part, $by_zero, $overflow
+          @part self.repr, rhs.repr, Self::BITS, R::HEAP, $part, $by_zero, $overflow
         );
         self.repr.set_inline(value, Token::new());
         self
@@ -1733,8 +1736,9 @@ macro_rules! division_operator {
       #[track_caller]
       fn $method(self, mut rhs: $type<B, R>) -> $type<B, R> {
         let bits = $type::<B, R>::BITS;
-        let value =
-          division_operator!(@part self.repr, rhs.repr, bits, $part, $by_zero, $overflow);
+        let value = division_operator!(
+          @part self.repr, rhs.repr, bits, R::HEAP, $part, $by_zero, $overflow
+        );
         rhs.repr.set_inline(value, Token::new());
         rhs
       }
@@ -1763,7 +1767,7 @@ macro_rules! division_operator {
       #[track_caller]
       fn $assign_method(&mut self, rhs: &Self) {
         let value = division_operator!(
-          @part self.repr, rhs.repr, Self::BITS, $part, $by_zero, $overflow
+          @part self.repr, rhs.repr, Self::BITS, R::HEAP, $part, $by_zero, $overflow
         );
         self.repr.set_inline(value, Token::new());
       }

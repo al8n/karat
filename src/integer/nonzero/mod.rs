@@ -1267,9 +1267,11 @@ fn div_rem_nonzero<R: UintRepr>(
   let division = R::with_nonzero(
     divisor,
     |divisor| {
-      dividend
-        .inline(Token::new())
-        .div_rem_bits(divisor.inline(Token::new()), bits, Token::new())
+      dividend.inline(Token::new()).div_rem_bits(
+        divisor.inline(Token::new()),
+        bits,
+        Token::with_heap(R::HEAP),
+      )
     },
     Token::new(),
   );

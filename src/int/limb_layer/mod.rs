@@ -2778,6 +2778,31 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Quotient and remainder of `lhs / rhs`, placing working space according to `place`. A zero
+    /// divisor panics before allocating working space, as native division does.
+    pub(crate) fn div_rem_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      place: Work,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (ln, dn) = (significant_limbs(lhs), significant_limbs(rhs));
+      if !div_rem_takes_work(lhs, rhs, ln, dn) {
+        return div_rem_short(lhs, rhs, ln, dn);
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(div_rem_arrays(N), N) } {
+        const {
+          assert!(div_rem_bound(N, THRESHOLDS) <= div_rem_arrays(N).saturating_mul(N))
+        };
+        let need = div_rem_need(ln, dn, THRESHOLDS);
+        return with_work(need, |work| div_rem_in(lhs, rhs, ln, dn, work, THRESHOLDS));
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      div_rem(lhs, rhs)
+    }
+
     /// Returns `true` if `mode` rounds a quotient one step away from zero, given the magnitudes of
     /// the quotient and the remainder of a division rounded toward zero and of the divisor, and
     /// whether the dividend is negative. Requires `remainder < divisor`.
@@ -3870,6 +3895,20 @@ macro_rules! limb_layer {
       Some((quotient, remainder, false))
     }
 
+    /// `div_rem_bits` placing working space according to `place`.
+    pub(crate) fn div_rem_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      _bits: u32,
+      place: Work,
+    ) -> Option<([Limb; N], [Limb; N], bool)> {
+      if is_zero(rhs) {
+        return None;
+      }
+      let (quotient, remainder) = div_rem_at(lhs, rhs, place);
+      Some((quotient, remainder, false))
+    }
+
     /// The Euclidean quotient and remainder of `lhs / rhs`, those of the division rounded toward
     /// zero for unsigned values, as [`div_rem_bits`] gives them.
     #[inline]
@@ -3879,6 +3918,17 @@ macro_rules! limb_layer {
       bits: u32,
     ) -> Option<([Limb; N], [Limb; N], bool)> {
       div_rem_bits(lhs, rhs, bits)
+    }
+
+    /// `div_rem_euclid_bits` placing working space according to `place`.
+    #[inline]
+    pub(crate) fn div_rem_euclid_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<([Limb; N], [Limb; N], bool)> {
+      div_rem_bits_at(lhs, rhs, bits, place)
     }
 
     /// `lhs / rhs` rounded down, and `false`, or `None` if `rhs` is zero.
@@ -3893,13 +3943,26 @@ macro_rules! limb_layer {
       }
     }
 
-    /// `lhs / rhs` rounded up, and `false`, or `None` if `rhs` is zero.
-    pub(crate) const fn div_ceil_bits<const N: usize>(
+    /// `div_floor_bits` placing working space according to `place`.
+    pub(crate) fn div_floor_bits_at<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       bits: u32,
+      place: Work,
     ) -> Option<([Limb; N], bool)> {
-      match div_rem_bits(lhs, rhs, bits) {
+      match div_rem_bits_at(lhs, rhs, bits, place) {
+        Some((quotient, _, overflow)) => Some((quotient, overflow)),
+        None => None,
+      }
+    }
+
+    /// Rounds an unsigned `(quotient, remainder, overflow)` up by one when `remainder` is
+    /// nonzero.
+    #[inline]
+    const fn finish_div_ceil<const N: usize>(
+      division: Option<([Limb; N], [Limb; N], bool)>,
+    ) -> Option<([Limb; N], bool)> {
+      match division {
         // A nonzero remainder needs `rhs >= 2`, so the quotient is at most half of `lhs` and one
         // more does not overflow.
         Some((quotient, remainder, _)) if !is_zero(&remainder) => {
@@ -3908,6 +3971,40 @@ macro_rules! limb_layer {
         Some((quotient, _, overflow)) => Some((quotient, overflow)),
         None => None,
       }
+    }
+
+    /// `lhs / rhs` rounded up, and `false`, or `None` if `rhs` is zero.
+    pub(crate) const fn div_ceil_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<([Limb; N], bool)> {
+      finish_div_ceil(div_rem_bits(lhs, rhs, bits))
+    }
+
+    /// `div_ceil_bits` placing working space according to `place`.
+    pub(crate) fn div_ceil_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<([Limb; N], bool)> {
+      finish_div_ceil(div_rem_bits_at(lhs, rhs, bits, place))
+    }
+
+    /// Adds `rhs - remainder` to `lhs` within `bits` bits when `remainder` is nonzero.
+    #[inline]
+    const fn finish_next_multiple_of<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      remainder: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      if is_zero(remainder) {
+        return (*lhs, false);
+      }
+      // `rhs - remainder` is below `rhs`, so it does not borrow and has `bits` bits.
+      overflowing_add_bits(lhs, &overflowing_sub(rhs, remainder).0, bits)
     }
 
     /// The smallest multiple of `rhs` at least `lhs`, wrapped to `bits` bits, and whether it is
@@ -3922,15 +4019,21 @@ macro_rules! limb_layer {
         return None;
       }
       let remainder = div_rem(lhs, rhs).1;
-      if is_zero(&remainder) {
-        return Some((*lhs, false));
+      Some(finish_next_multiple_of(lhs, rhs, &remainder, bits))
+    }
+
+    /// `next_multiple_of_bits` placing working space according to `place`.
+    pub(crate) fn next_multiple_of_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<([Limb; N], bool)> {
+      if is_zero(rhs) {
+        return None;
       }
-      // `rhs - remainder` is below `rhs`, so it does not borrow and has `bits` bits.
-      Some(overflowing_add_bits(
-        lhs,
-        &overflowing_sub(rhs, &remainder).0,
-        bits,
-      ))
+      let remainder = div_rem_at(lhs, rhs, place).1;
+      Some(finish_next_multiple_of(lhs, rhs, &remainder, bits))
     }
 
     /// Returns `true` if `lhs` is a multiple of `rhs`: if `lhs / rhs` leaves no remainder, or if
@@ -3943,6 +4046,19 @@ macro_rules! limb_layer {
       }
     }
 
+    /// `is_multiple_of` placing working space according to `place`.
+    pub(crate) fn is_multiple_of_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      place: Work,
+    ) -> bool {
+      if is_zero(rhs) {
+        is_zero(lhs)
+      } else {
+        is_zero(&div_rem_at(lhs, rhs, place).1)
+      }
+    }
+
     /// `lhs / rhs` if `rhs` divides `lhs`, or `None` if `rhs` is zero or the division leaves a
     /// remainder.
     pub(crate) const fn checked_div_exact_bits<const N: usize>(
@@ -3951,6 +4067,19 @@ macro_rules! limb_layer {
       bits: u32,
     ) -> Option<[Limb; N]> {
       match div_rem_bits(lhs, rhs, bits) {
+        Some((quotient, remainder, false)) if is_zero(&remainder) => Some(quotient),
+        _ => None,
+      }
+    }
+
+    /// `checked_div_exact_bits` placing working space according to `place`.
+    pub(crate) fn checked_div_exact_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      match div_rem_bits_at(lhs, rhs, bits, place) {
         Some((quotient, remainder, false)) if is_zero(&remainder) => Some(quotient),
         _ => None,
       }
@@ -5295,6 +5424,21 @@ macro_rules! limb_layer {
       )
     }
 
+    /// Quotient and remainder of `lhs / rhs` rounded toward zero, placing working space according
+    /// to `place`. Requires `rhs != 0`, and `rhs != -1` if `lhs == MIN`.
+    pub(crate) fn div_rem_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      place: Work,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (quotient, remainder) =
+        $unsigned::div_rem_at(&unsigned_abs(lhs), &unsigned_abs(rhs), place);
+      (
+        from_magnitude(&quotient, is_negative(lhs) != is_negative(rhs)),
+        from_magnitude(&remainder, is_negative(lhs)),
+      )
+    }
+
     /// `value / divisor` rounded to an integer with `mode`, the remainder of the division rounded
     /// toward zero, which has the sign of `value`, and whether `mode` rounded the quotient away
     /// from zero. Requires `divisor > 0`.
@@ -5777,14 +5921,32 @@ macro_rules! limb_layer {
       Some((quotient, remainder, false))
     }
 
-    /// The Euclidean quotient and remainder of `lhs / rhs`, the remainder never negative, and
-    /// whether the quotient is outside the range of `bits` bits, as [`div_rem_bits`] gives them.
-    pub(crate) const fn div_rem_euclid_bits<const N: usize>(
+    /// `div_rem_bits` placing working space according to `place`. Requires `bits <= B * N` and
+    /// both values within that range.
+    pub(crate) fn div_rem_bits_at<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       bits: u32,
+      place: Work,
     ) -> Option<([Limb; N], [Limb; N], bool)> {
-      match div_rem_bits(lhs, rhs, bits) {
+      if $unsigned::is_zero(rhs) {
+        return None;
+      }
+      if is_minus_one(rhs) {
+        let (quotient, overflow) = overflowing_neg_bits(lhs, bits);
+        return Some((quotient, [0; N], overflow));
+      }
+      let (quotient, remainder) = div_rem_at(lhs, rhs, place);
+      Some((quotient, remainder, false))
+    }
+
+    /// Converts a truncating division `(quotient, remainder, overflow)` to the Euclidean one.
+    #[inline]
+    const fn finish_div_rem_euclid<const N: usize>(
+      rhs: &[Limb; N],
+      division: Option<([Limb; N], [Limb; N], bool)>,
+    ) -> Option<([Limb; N], [Limb; N], bool)> {
+      match division {
         // A negative remainder needs `|rhs| >= 2`, so the quotient one step further from zero and
         // the remainder moved by `|rhs|`, between zero and `|rhs|`, are in range, and the wrapping
         // arithmetic is exact.
@@ -5805,6 +5967,45 @@ macro_rules! limb_layer {
       }
     }
 
+    /// The Euclidean quotient and remainder of `lhs / rhs`, the remainder never negative, and
+    /// whether the quotient is outside the range of `bits` bits, as [`div_rem_bits`] gives them.
+    pub(crate) const fn div_rem_euclid_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<([Limb; N], [Limb; N], bool)> {
+      finish_div_rem_euclid(rhs, div_rem_bits(lhs, rhs, bits))
+    }
+
+    /// `div_rem_euclid_bits` placing working space according to `place`.
+    pub(crate) fn div_rem_euclid_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<([Limb; N], [Limb; N], bool)> {
+      finish_div_rem_euclid(rhs, div_rem_bits_at(lhs, rhs, bits, place))
+    }
+
+    /// Adjusts a truncating division result to the floor quotient.
+    #[inline]
+    const fn finish_div_floor<const N: usize>(
+      rhs: &[Limb; N],
+      division: Option<([Limb; N], [Limb; N], bool)>,
+    ) -> Option<([Limb; N], bool)> {
+      match division {
+        // The quotient rounded toward zero is one above the floor when the remainder, of the sign
+        // of `lhs`, differs in sign from `rhs`; then `|rhs| >= 2`, and one less is in range.
+        Some((quotient, remainder, _))
+          if !$unsigned::is_zero(&remainder) && is_negative(&remainder) != is_negative(rhs) =>
+        {
+          Some(($unsigned::overflowing_sub(&quotient, &$unsigned::one()).0, false))
+        }
+        Some((quotient, _, overflow)) => Some((quotient, overflow)),
+        None => None,
+      }
+    }
+
     /// `lhs / rhs` rounded down, and whether it is outside the range of `bits` bits, as it is only
     /// for `MIN / -1`; or `None` if `rhs` is zero. Requires `bits <= B * N` and both values within
     /// that range.
@@ -5813,13 +6014,33 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> Option<([Limb; N], bool)> {
-      match div_rem_bits(lhs, rhs, bits) {
-        // The quotient rounded toward zero is one above the floor when the remainder, of the sign
-        // of `lhs`, differs in sign from `rhs`; then `|rhs| >= 2`, and one less is in range.
+      finish_div_floor(rhs, div_rem_bits(lhs, rhs, bits))
+    }
+
+    /// `div_floor_bits` placing working space according to `place`. Requires `bits <= B * N` and
+    /// both values within that range.
+    pub(crate) fn div_floor_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<([Limb; N], bool)> {
+      finish_div_floor(rhs, div_rem_bits_at(lhs, rhs, bits, place))
+    }
+
+    /// Adjusts a truncating division result to the ceiling quotient.
+    #[inline]
+    const fn finish_div_ceil<const N: usize>(
+      rhs: &[Limb; N],
+      division: Option<([Limb; N], [Limb; N], bool)>,
+    ) -> Option<([Limb; N], bool)> {
+      match division {
+        // The quotient rounded toward zero is one below the ceiling when the remainder has the
+        // sign of `rhs`; then `|rhs| >= 2`, and one more is in range.
         Some((quotient, remainder, _))
-          if !$unsigned::is_zero(&remainder) && is_negative(&remainder) != is_negative(rhs) =>
+          if !$unsigned::is_zero(&remainder) && is_negative(&remainder) == is_negative(rhs) =>
         {
-          Some(($unsigned::overflowing_sub(&quotient, &$unsigned::one()).0, false))
+          Some(($unsigned::overflowing_add(&quotient, &$unsigned::one()).0, false))
         }
         Some((quotient, _, overflow)) => Some((quotient, overflow)),
         None => None,
@@ -5834,17 +6055,42 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> Option<([Limb; N], bool)> {
-      match div_rem_bits(lhs, rhs, bits) {
-        // The quotient rounded toward zero is one below the ceiling when the remainder has the
-        // sign of `rhs`; then `|rhs| >= 2`, and one more is in range.
-        Some((quotient, remainder, _))
-          if !$unsigned::is_zero(&remainder) && is_negative(&remainder) == is_negative(rhs) =>
-        {
-          Some(($unsigned::overflowing_add(&quotient, &$unsigned::one()).0, false))
-        }
-        Some((quotient, _, overflow)) => Some((quotient, overflow)),
-        None => None,
+      finish_div_ceil(rhs, div_rem_bits(lhs, rhs, bits))
+    }
+
+    /// `div_ceil_bits` placing working space according to `place`. Requires `bits <= B * N` and
+    /// both values within that range.
+    pub(crate) fn div_ceil_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<([Limb; N], bool)> {
+      finish_div_ceil(rhs, div_rem_bits_at(lhs, rhs, bits, place))
+    }
+
+    /// Completes signed `next_multiple_of_bits` from the truncating `remainder` of `lhs / rhs`.
+    #[inline]
+    const fn finish_next_multiple_of<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      remainder: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      // The remainder of the division rounded toward negative infinity, which has the sign of
+      // `rhs`: a remainder of the other sign plus `rhs`, which then differ in sign.
+      let differs = !$unsigned::is_zero(remainder) && is_negative(remainder) != is_negative(rhs);
+      let rounded = if differs {
+        $unsigned::overflowing_add(remainder, rhs).0
+      } else {
+        *remainder
+      };
+      if $unsigned::is_zero(&rounded) {
+        return (*lhs, false);
       }
+      // `rounded` has the sign of `rhs` and a smaller magnitude, so `rhs - rounded` is exact and
+      // within the range of `bits` bits.
+      overflowing_add_bits(lhs, &$unsigned::overflowing_sub(rhs, &rounded).0, bits)
     }
 
     /// For a positive `rhs` the smallest multiple of `rhs` at least `lhs`, and for a negative `rhs`
@@ -5864,24 +6110,25 @@ macro_rules! limb_layer {
         return Some((*lhs, false));
       }
       let remainder = div_rem(lhs, rhs).1;
-      // The remainder of the division rounded toward negative infinity, which has the sign of
-      // `rhs`: a remainder of the other sign plus `rhs`, which then differ in sign.
-      let differs = !$unsigned::is_zero(&remainder) && is_negative(&remainder) != is_negative(rhs);
-      let rounded = if differs {
-        $unsigned::overflowing_add(&remainder, rhs).0
-      } else {
-        remainder
-      };
-      if $unsigned::is_zero(&rounded) {
+      Some(finish_next_multiple_of(lhs, rhs, &remainder, bits))
+    }
+
+    /// `next_multiple_of_bits` placing working space according to `place`. Requires `bits <= B * N`
+    /// and both values within that range.
+    pub(crate) fn next_multiple_of_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<([Limb; N], bool)> {
+      if $unsigned::is_zero(rhs) {
+        return None;
+      }
+      if is_minus_one(rhs) {
         return Some((*lhs, false));
       }
-      // `rounded` has the sign of `rhs` and a smaller magnitude, so `rhs - rounded` is exact and
-      // within the range of `bits` bits.
-      Some(overflowing_add_bits(
-        lhs,
-        &$unsigned::overflowing_sub(rhs, &rounded).0,
-        bits,
-      ))
+      let remainder = div_rem_at(lhs, rhs, place).1;
+      Some(finish_next_multiple_of(lhs, rhs, &remainder, bits))
     }
 
     /// `lhs / rhs` if `rhs` divides `lhs` and the quotient is within the range of `bits` bits, or
@@ -5893,6 +6140,20 @@ macro_rules! limb_layer {
       bits: u32,
     ) -> Option<[Limb; N]> {
       match div_rem_bits(lhs, rhs, bits) {
+        Some((quotient, remainder, false)) if $unsigned::is_zero(&remainder) => Some(quotient),
+        _ => None,
+      }
+    }
+
+    /// `checked_div_exact_bits` placing working space according to `place`. Requires `bits <= B * N`
+    /// and both values within that range.
+    pub(crate) fn checked_div_exact_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      match div_rem_bits_at(lhs, rhs, bits, place) {
         Some((quotient, remainder, false)) if $unsigned::is_zero(&remainder) => Some(quotient),
         _ => None,
       }
