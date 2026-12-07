@@ -518,7 +518,7 @@ pub(super) fn limit<T: BoundedTarget>(max: bool) -> T {
 
 /// The word at `index` of `2^bits - 1`, whose bits below `bits` are set.
 #[inline]
-fn ones_below(bits: u32, index: usize) -> u64 {
+pub(super) fn ones_below(bits: u32, index: usize) -> u64 {
   // The index of the first bit of the word, which saturates far beyond every width.
   let low = (index as u64).saturating_mul(64);
   match u64::from(bits).saturating_sub(low) {
