@@ -42,12 +42,12 @@ use std::{
 };
 
 use numo::{
-  ArrayInteger, CheckedCastFrom, CheckedOps, ExtendedGcd, FixedInteger, FixedNonZero, FromLimbs,
-  Int, IntegerBits, IntegerByteOrder, IntegerFloat, IntegerMath, IntegerOne, ModularOps,
+  ArrayInteger, CheckedCastFrom, CheckedOps, ExtendedGcd, FixedBits, FixedInteger, FixedNonZero,
+  FromLimbs, Int, IntegerBits, IntegerByteOrder, IntegerFloat, IntegerMath, IntegerOne, ModularOps,
   NonZeroInt, NonZeroLimits, NonZeroUint, Saturating, SaturatingOps, SignedBits,
   SignedFixedInteger, SignedNonZero, Uint, UnsignedBits, UnsignedDigits, UnsignedFixedInteger,
   UnsignedMath, UnsignedNonZero, WidenFrom, Wrapping, WrappingOps,
-  typenum::{U0, U7, U100, U128, U256},
+  typenum::{U0, U7, U12, U100, U128, U256},
 };
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
@@ -1317,6 +1317,175 @@ mod boxed {
       t %= &sm1;
     });
   }
+
+  /// `FixedBits` over `Box` matches `Uint`'s allocation counts: bridge conversions move the box
+  /// without allocating; reference operators and value-returning methods allocate once; owned
+  /// bitwise and shift operators (including shifts `>= Bits`) reuse the owned operand's allocation
+  /// in place (the left one when both are owned) and free any other owned operand; compound
+  /// assignments, `set_bit` and `clone_from` store in place without allocating; reads and
+  /// formatting into a sink allocate nothing; `to_be_bytes_vec` and `to_le_bytes_vec` allocate
+  /// their vector once (and nothing at zero bits); and failed parses/slice checks and out-of-range
+  /// panics allocate nothing.
+  #[test]
+  fn fixed_bits_obeys_the_box_allocation_contract() {
+    use std::{
+      fmt::{self, Write as _},
+      hash::{DefaultHasher, Hash, Hasher},
+    };
+
+    type BoxBits = FixedBits<U256, Box<[u64; 4]>>;
+    type PartialBoxBits = FixedBits<U12, Box<[u64; 1]>>;
+    type ZeroBoxBits = FixedBits<U0, Box<[u64; 0]>>;
+
+    struct Sink;
+    impl fmt::Write for Sink {
+      fn write_str(&mut self, _: &str) -> fmt::Result {
+        Ok(())
+      }
+    }
+
+    let (raw_a, raw_b) = pair();
+    let addr_a = address(&raw_a);
+    let fb_a = allocates!(0, 0; BoxBits::from_uint(raw_a));
+    assert_eq!(address(fb_a.as_uint()), addr_a);
+    let raw_a = allocates!(0, 0; fb_a.into_uint());
+    assert_eq!(address(&raw_a), addr_a);
+    let fb_a = allocates!(0, 0; BoxBits::from(raw_a));
+    assert_eq!(address(fb_a.as_uint()), addr_a);
+    let fb_b = allocates!(0, 0; BoxBits::from_uint(raw_b));
+
+    // Construction and checked / parsed failures.
+    allocates!(1, 0; BoxBits::default());
+    let hex_ok = "0x00000000000000000000000000000000000000000000000000000000deadbeef";
+    assert!(allocates!(1, 0; hex_ok.parse::<BoxBits>()).is_ok());
+    assert!(allocates!(0, 0; "deadbeef".parse::<BoxBits>()).is_err());
+    assert!(allocates!(0, 0; "0xdead".parse::<BoxBits>()).is_err());
+    assert!(allocates!(0, 0; "0x1000".parse::<PartialBoxBits>()).is_err());
+    assert!(allocates!(0, 0; "0x00gg".parse::<PartialBoxBits>()).is_err());
+    assert!(allocates!(1, 0; "0x0fff".parse::<PartialBoxBits>()).is_ok());
+    allocates!(1, 0; BoxBits::from_be_bytes([0xa5; 32]));
+    allocates!(1, 0; BoxBits::from_le_bytes([0x5a; 32]));
+    assert!(allocates!(1, 0; PartialBoxBits::checked_from_be_bytes([0x0f, 0xff])).is_some());
+    assert!(allocates!(0, 0; PartialBoxBits::checked_from_be_bytes([0x1f, 0xff])).is_none());
+    assert!(allocates!(1, 0; PartialBoxBits::checked_from_le_bytes([0xff, 0x0f])).is_some());
+    assert!(allocates!(0, 0; PartialBoxBits::checked_from_le_bytes([0xff, 0x1f])).is_none());
+    assert!(allocates!(1, 0; PartialBoxBits::checked_from_be_slice(&[0x0f, 0xff])).is_some());
+    assert!(allocates!(0, 0; PartialBoxBits::checked_from_be_slice(&[0x10, 0x00])).is_none());
+    assert!(allocates!(1, 0; PartialBoxBits::checked_from_le_slice(&[0xff, 0x0f])).is_some());
+    assert!(allocates!(0, 0; PartialBoxBits::checked_from_le_slice(&[0x00, 0x10])).is_none());
+
+    // Reads and streaming formatting allocate nothing.
+    let mut buf = [0u8; 32];
+    let mut hasher = DefaultHasher::new();
+    allocates!(0, 0; {
+      let _ = (
+        fb_a == fb_b,
+        fb_a.cmp(&fb_b),
+        fb_a.bit(4),
+        fb_a.count_ones(),
+        fb_a.count_zeros(),
+        fb_a.leading_zeros(),
+        fb_a.trailing_zeros(),
+        fb_a.leading_ones(),
+        fb_a.trailing_ones(),
+        fb_a.highest_one(),
+        fb_a.lowest_one(),
+        fb_a.byte(0),
+        fb_a.to_be_bytes(),
+        fb_a.to_le_bytes(),
+        fb_a.copy_be_bytes_to(&mut buf),
+        fb_a.copy_le_bytes_to(&mut buf),
+      );
+      fb_a.hash(&mut hasher);
+      let _ = hasher.finish();
+      write!(Sink, "{fb_a} {fb_a:?} {fb_a:#68x} {fb_a:_<68X}").expect("sink");
+    });
+
+    // Reference operators and value-returning methods allocate once.
+    let (ar, br) = (&fb_a, &fb_b);
+    let shift = 7u32;
+    let shift_r = &shift;
+    let over = 300u32;
+    let over_r = &over;
+    allocates!(1, 0; ar & br);
+    allocates!(1, 0; ar | br);
+    allocates!(1, 0; ar ^ br);
+    allocates!(1, 0; !ar);
+    allocates!(1, 0; ar << shift);
+    allocates!(1, 0; ar >> shift_r);
+    allocates!(1, 0; ar << over_r);
+    allocates!(1, 0; ar >> over);
+    allocates!(1, 0; fb_a.reverse_bits());
+    allocates!(1, 0; fb_a.rotate_left(13));
+    allocates!(1, 0; fb_a.rotate_right(13));
+    allocates!(1, 0; fb_a.swap_bytes());
+    allocates!(1, 0; fb_a.clone());
+
+    // Vec byte forms allocate once at non-zero widths, and nothing at zero bits.
+    allocates!(1, 0; fb_a.to_be_bytes_vec());
+    allocates!(1, 0; fb_a.to_le_bytes_vec());
+    let zero_bits = ZeroBoxBits::default();
+    allocates!(0, 0; zero_bits.to_be_bytes_vec());
+    allocates!(0, 0; zero_bits.to_le_bytes_vec());
+
+    // Owned-operand reuse on bitwise and shift operators (including `shift >= Bits`).
+    let left_addr = address(fb_a.as_uint());
+    let and_owned = allocates!(0, 1; fb_a & fb_b);
+    assert_eq!(address(and_owned.as_uint()), left_addr);
+
+    let other = BoxBits::from_uint(boxed(0xff));
+    let or_lr = allocates!(0, 0; and_owned | &other);
+    assert_eq!(address(or_lr.as_uint()), left_addr);
+
+    let right_addr = address(other.as_uint());
+    let xor_rl = allocates!(0, 0; &or_lr ^ other);
+    assert_eq!(address(xor_rl.as_uint()), right_addr);
+
+    let not_owned = allocates!(0, 0; !xor_rl);
+    assert_eq!(address(not_owned.as_uint()), right_addr);
+    let shl_owned = allocates!(0, 0; not_owned << 9u32);
+    assert_eq!(address(shl_owned.as_uint()), right_addr);
+    let shr_owned = allocates!(0, 0; shl_owned >> shift_r);
+    assert_eq!(address(shr_owned.as_uint()), right_addr);
+    let shl_over = allocates!(0, 0; shr_owned << 300u32);
+    assert_eq!(address(shl_over.as_uint()), right_addr);
+    assert_eq!(shl_over, BoxBits::default());
+    let shr_over = allocates!(0, 0; (!shl_over) >> over_r);
+    assert_eq!(address(shr_over.as_uint()), right_addr);
+
+    // Compound assignments, `set_bit` and `clone_from` store in place without allocating.
+    let mut target = BoxBits::from_uint(boxed(0x1234));
+    let target_addr = address(target.as_uint());
+    let rhs_ref = BoxBits::from_uint(boxed(0x00ff));
+    allocates!(0, 0; target &= &rhs_ref);
+    allocates!(0, 0; target |= &rhs_ref);
+    allocates!(0, 0; target ^= &rhs_ref);
+    allocates!(0, 0; target <<= 5u32);
+    allocates!(0, 0; target >>= shift_r);
+    allocates!(0, 0; target <<= 300u32);
+    allocates!(0, 0; target >>= over_r);
+    allocates!(0, 0; target.set_bit(42, true));
+    allocates!(0, 0; target.clone_from(&rhs_ref));
+    allocates!(0, 1; target &= BoxBits::from_uint(boxed(0x55)));
+    allocates!(0, 1; target |= BoxBits::from_uint(boxed(0xaa)));
+    allocates!(0, 1; target ^= BoxBits::from_uint(boxed(0x0f)));
+    assert_eq!(address(target.as_uint()), target_addr);
+
+    // Zero allocations before panicking.
+    assert_panics_without_allocating(|| {
+      let mut t = BoxBits::from_uint(boxed(1));
+      t.set_bit(256, true);
+    });
+    assert_panics_without_allocating(|| target.byte(32));
+    assert_panics_without_allocating(|| {
+      let mut short = [0u8; 31];
+      target.copy_be_bytes_to(&mut short);
+    });
+    assert_panics_without_allocating(|| {
+      let mut short = [0u8; 31];
+      target.copy_le_bytes_to(&mut short);
+    });
+  }
 }
 
 /// Emits the checks of a shared storage, the pointer `$pointer` of four limbs at 256 bits, in the
@@ -2007,6 +2176,84 @@ macro_rules! shared_storage {
         let sleast = Saturating(smallest());
         let sm1 = Saturating(shared_int(-1));
         assert_panics_without_allocating(|| &sleast % &sm1);
+      }
+
+      /// `FixedBits` over a shared pointer allocates each result once, shares on `clone` and
+      /// `clone_from`, releases sole-owned operand shares while leaving other owners untouched,
+      /// and allocates nothing on parse/checked failures or before panics.
+      #[test]
+      fn fixed_bits_obeys_the_shared_allocation_contract() {
+        type SharedBits = FixedBits<U256, $pointer<[u64; 4]>>;
+        type PartialSharedBits = FixedBits<U12, $pointer<[u64; 1]>>;
+
+        let (raw_a, raw_b) = pair();
+        let addr_a = address(&raw_a);
+        let a = allocates!(0, 0; SharedBits::from_uint(raw_a));
+        assert_eq!(address(a.as_uint()), addr_a);
+        let b = allocates!(0, 0; SharedBits::from_uint(raw_b));
+
+        allocates!(1, 0; &a & &b);
+        allocates!(1, 0; &a | &b);
+        allocates!(1, 0; &a ^ &b);
+        allocates!(1, 0; !&a);
+        allocates!(1, 0; &a << 7u32);
+        allocates!(1, 0; &a >> 7u32);
+        allocates!(1, 0; &a << 300u32);
+        allocates!(1, 0; &a >> 300u32);
+        allocates!(1, 0; a.reverse_bits());
+        allocates!(1, 0; a.rotate_left(9));
+        allocates!(1, 0; a.swap_bytes());
+        allocates!(1, 0; SharedBits::default());
+
+        // `clone`, `set_bit` copy-on-write, and `clone_from`.
+        let mut copy = allocates!(0, 0; a.clone());
+        assert_eq!(address(copy.as_uint()), address(a.as_uint()));
+        allocates!(1, 0; copy.set_bit(100, true));
+        assert_ne!(address(copy.as_uint()), address(a.as_uint()));
+        assert!(copy.bit(100) && !a.bit(100));
+        allocates!(1, 1; copy.set_bit(101, true));
+        allocates!(0, 1; copy.clone_from(&b));
+        assert_eq!(address(copy.as_uint()), address(b.as_uint()));
+
+        // Owned operands release sole shares (`(1, 2)` or `(1, 1)`) and preserve shared ones.
+        let (x1, y1) = (SharedBits::from_uint(shared(15)), SharedBits::from_uint(shared(7)));
+        allocates!(1, 2; x1 & y1);
+        let (x2, y2) = (SharedBits::from_uint(shared(15)), SharedBits::from_uint(shared(7)));
+        let keep = black_box(x2.clone());
+        allocates!(1, 1; x2 | y2);
+        assert_eq!(keep, SharedBits::from_uint(shared(15)));
+        let x3 = SharedBits::from_uint(shared(15));
+        allocates!(1, 1; x3 << 5u32);
+        let x4 = SharedBits::from_uint(shared(15));
+        allocates!(1, 1; x4 >> 300u32);
+        let x5 = SharedBits::from_uint(shared(15));
+        allocates!(1, 1; !x5);
+
+        // Parse/checked errors and panics allocate nothing.
+        assert!(allocates!(0, 0; "dead".parse::<SharedBits>()).is_err());
+        assert!(allocates!(0, 0; "0x1000".parse::<PartialSharedBits>()).is_err());
+        assert!(allocates!(1, 0; "0x0fff".parse::<PartialSharedBits>()).is_ok());
+        assert!(allocates!(0, 0; PartialSharedBits::checked_from_be_bytes([0x1f, 0xff])).is_none());
+
+        #[cfg(any(feature = "std", feature = "alloc"))]
+        {
+          allocates!(1, 0; a.to_be_bytes_vec());
+          allocates!(1, 0; a.to_le_bytes_vec());
+        }
+
+        assert_panics_without_allocating(|| {
+          let mut t = a.clone();
+          t.set_bit(256, true);
+        });
+        assert_panics_without_allocating(|| a.byte(32));
+        assert_panics_without_allocating(|| {
+          let mut short = [0u8; 31];
+          a.copy_be_bytes_to(&mut short);
+        });
+        assert_panics_without_allocating(|| {
+          let mut short = [0u8; 31];
+          a.copy_le_bytes_to(&mut short);
+        });
       }
     }
   };

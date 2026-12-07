@@ -253,3 +253,42 @@ fn huge_nonzero_aliases() {
   check_nonzero_signed!(i2048, NonZeroI2048, 2048, [u64; 32]);
   check_nonzero_signed!(i4096, NonZeroI4096, 4096, [u64; 64]);
 }
+
+/// The eighteen [`FixedBits`] aliases `b0` to `b4096`: each is `FixedBits<U<bits>>` in the default
+/// storage of its width, with the expected `BITS`, `BYTES`, `ZERO`, size and alignment.
+#[test]
+fn fixed_bits_aliases() {
+  macro_rules! check_bits_alias {
+    ($($alias:ident: $width:ty, $bits:literal, $bytes:literal, $storage:ty);+ $(;)?) => {$({
+      assert_eq!(TypeId::of::<$alias>(), TypeId::of::<FixedBits<$width>>());
+      assert_eq!(TypeId::of::<$alias>(), TypeId::of::<FixedBits<$width, $storage>>());
+      assert_eq!(<$alias>::BITS, $bits);
+      assert_eq!(<$alias>::BYTES, $bytes);
+      assert_eq!(size_of::<$alias>(), size_of::<$storage>());
+      assert_eq!(align_of::<$alias>(), align_of::<$storage>());
+      const ZERO: $alias = <$alias>::ZERO;
+      assert_eq!(ZERO, <$alias>::default());
+    })+};
+  }
+
+  check_bits_alias!(
+    b0: U0, 0, 0, [u64; 0];
+    b1: U1, 1, 1, u8;
+    b8: U8, 8, 1, u8;
+    b16: U16, 16, 2, u16;
+    b32: U32, 32, 4, u32;
+    b64: U64, 64, 8, u64;
+    b128: U128, 128, 16, u128;
+    b160: U160, 160, 20, [u64; 3];
+    b192: U192, 192, 24, [u64; 3];
+    b256: U256, 256, 32, [u64; 4];
+    b320: U320, 320, 40, [u64; 5];
+    b384: U384, 384, 48, [u64; 6];
+    b448: U448, 448, 56, [u64; 7];
+    b512: U512, 512, 64, [u64; 8];
+    b768: U768, 768, 96, [u64; 12];
+    b1024: U1024, 1024, 128, [u64; 16];
+    b2048: U2048, 2048, 256, [u64; 32];
+    b4096: U4096, 4096, 512, [u64; 64];
+  );
+}
