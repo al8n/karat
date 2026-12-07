@@ -1307,9 +1307,9 @@ where
 pub(super) fn unsigned_methods<T>(a: &T, b: &T) -> Vec<String>
 where
   T: FixedInteger
-    + UnsignedFixedInteger
+    + UnsignedFixedInteger<Signed: ArrayInteger<Array: Debug>>
     + UnsignedMath
-    + UnsignedBits<Signed: ArrayInteger<Array: Debug>>
+    + UnsignedBits
     + ArrayInteger<Array: Debug>,
 {
   vec![
