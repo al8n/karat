@@ -14,14 +14,14 @@ pub use digits::UnsignedDigits;
 pub use error::{FromFloatError, TryNewError};
 pub use float::IntegerFloat;
 pub use traits::{
-  ArrayInteger, CheckedOps, ConstFixedInteger, ConstIntegerOne, ConstNonZeroLimits, FixedInteger,
-  FixedNonZero, FromLimbs, IntegerAssign, IntegerBits, IntegerMath, IntegerNonZero, IntegerOne,
-  NativeInteger, NonZeroLimits, NonZeroOf, OverflowingOps, SaturatingOps, SignedBits,
+  ArrayInteger, CheckedOps, ConstFixedInteger, ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd,
+  FixedInteger, FixedNonZero, FromLimbs, IntegerAssign, IntegerBits, IntegerMath, IntegerNonZero,
+  IntegerOne, NativeInteger, NonZeroLimits, NonZeroOf, OverflowingOps, SaturatingOps, SignedBits,
   SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, UncheckedOps, UnsignedBits,
   UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WrappingOps,
 };
 
-use typenum::{IsGreater, NonZero, True, U1};
+use typenum::{IsGreater, IsNotEqual, NonZero, True, U1};
 
 use crate::{
   int,
@@ -1952,6 +1952,13 @@ macro_rules! array_integers {
       }
     }
 
+    impl<B, const N: usize> Uint<B, [$limb; N]>
+    where
+      B: FitsBits<[$limb; N]> + IsNotEqual<U1, Output = True>,
+    {
+      extended_gcd_table!(Uint, inherent_items![unsigned, $lower, &, Int<B, [$limb; N]>]);
+    }
+
     impl<B, const N: usize> Uint<B, [$limb; N]> {
       #[doc = concat!(
         "Returns a copy of the ",
@@ -2109,6 +2116,7 @@ macro_rules! array_integers {
       int_sign_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       int_wide_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       integer_math_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
+      extended_gcd_table!(Int, inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       int_math_table!(inherent_items![signed, $upper, &]);
       integer_bits_table!(inherent_items![signed, $upper, &]);
       int_bits_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
@@ -2723,6 +2731,13 @@ macro_rules! native_integers {
       }
     }
 
+    impl<B> Uint<B, $uint>
+    where
+      B: FitsBits<$uint> + IsNotEqual<U1, Output = True>,
+    {
+      extended_gcd_table!(Uint, inherent_items![$uint, Int<B, $int>]);
+    }
+
     impl<B> Uint<B, $uint> {
       /// Returns the value.
       #[must_use]
@@ -2836,6 +2851,7 @@ macro_rules! native_integers {
       int_sign_table!(inherent_items![$int, Uint<B, $uint>]);
       int_wide_table!(inherent_items![$int, Uint<B, $uint>]);
       integer_math_table!(inherent_items![$int, Uint<B, $uint>]);
+      extended_gcd_table!(Int, inherent_items![$int, Uint<B, $uint>]);
       int_math_table!(inherent_items![$int]);
       integer_bits_table!(inherent_items![$int]);
       int_bits_table!(inherent_items![$int, Uint<B, $uint>]);

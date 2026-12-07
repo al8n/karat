@@ -30,7 +30,7 @@ use core::{
   str::FromStr,
 };
 
-use typenum::{IsGreater, NonZero, True, U1};
+use typenum::{IsGreater, IsNotEqual, NonZero, True, U1};
 
 pub(super) use sealed::Sealed;
 
@@ -852,12 +852,33 @@ pub trait UncheckedOps: Sealed + Sized {
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait IntegerMath: Sealed + Sized {
-  /// The type of [`abs_diff`](Self::abs_diff), the unsigned integer of the same width: `Self` for
-  /// `Uint`, and for `Int` the `Uint` of the same width in a storage of the same size, which is
-  /// also [`SignedFixedInteger::Unsigned`].
+  /// The type of [`abs_diff`](Self::abs_diff), [`gcd`](Self::gcd), [`lcm`](Self::lcm) and
+  /// [`checked_lcm`](Self::checked_lcm), the unsigned integer of the same width: `Self` for `Uint`,
+  /// and for `Int` the `Uint` of the same width in a storage of the same size, which is also
+  /// [`SignedFixedInteger::Unsigned`].
   type Magnitude;
 
   integer_math_table!(trait_items![]);
+}
+
+/// The extended greatest common divisor and its Euclidean Bézout coefficients.
+///
+/// [`Int`] implements it at every width and for every storage, and [`Uint`] implements it at every
+/// width except one bit (`Bits != 1`) and for every storage, with the results of the inherent
+/// `const fn` of the same name on inline storages.
+///
+/// This trait is sealed and cannot be implemented outside this crate.
+pub trait ExtendedGcd: IntegerMath {
+  /// The signed integer of the same width: `Self` for `Int`, and for `Uint` the `Int` of the same
+  /// width in a storage of the same size.
+  type Coefficient;
+
+  /// Extended greatest common divisor: `(gcd, x, y)` with `gcd = self * x + other * y` over the
+  /// integers, where `x` and `y` are the Euclidean Bézout coefficients.
+  #[doc(alias = "gcd_extended")]
+  #[doc(alias = "xgcd")]
+  #[must_use]
+  fn extended_gcd(&self, other: &Self) -> (Self::Magnitude, Self::Coefficient, Self::Coefficient);
 }
 
 /// The functions of [`Uint`] alone that have no overflow prefix: `is_multiple_of`,
@@ -1777,6 +1798,18 @@ impl<B: FitsBits<R>, R: IntRepr> IntegerMath for Int<B, R> {
   type Magnitude = Uint<B, <R as IntRepr>::Unsigned>;
 
   integer_math_table!(generic_items![]);
+}
+
+impl<B: FitsBits<R> + IsNotEqual<U1, Output = True>, R: UintRepr> ExtendedGcd for Uint<B, R> {
+  type Coefficient = Int<B, <R as UintRepr>::Signed>;
+
+  extended_gcd_table!(Uint, generic_items![]);
+}
+
+impl<B: FitsBits<R>, R: IntRepr> ExtendedGcd for Int<B, R> {
+  type Coefficient = Self;
+
+  extended_gcd_table!(Int, generic_items![]);
 }
 
 impl<B: FitsBits<R>, R: UintRepr> UnsignedMath for Uint<B, R> {

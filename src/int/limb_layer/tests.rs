@@ -2586,6 +2586,35 @@ macro_rules! limb_layer_tests {
         expected_lcm,
         "lcm_at({a}, {b}) in {bits} bits"
       );
+      let expected_ext = big_extended_gcd(a, b);
+      let (eg, ex, ey) = extended_gcd(x, y);
+      assert_eq!(
+        (
+          big(&eg),
+          bigint::from_limbs(&ex, true),
+          bigint::from_limbs(&ey, true)
+        ),
+        expected_ext,
+        "extended_gcd({a}, {b})"
+      );
+      assert_eq!(
+        extended_gcd_at(x, y, crate::layout::Work::Heap),
+        (eg, ex, ey),
+        "extended_gcd_at({a}, {b})"
+      );
+      if bits != 1 {
+        let (s_min, s_max) = (bigint::min(bits, true), bigint::max(bits, true));
+        assert!(
+          s_min <= expected_ext.1 && expected_ext.1 <= s_max,
+          "x={0} in {bits} bits for ({a}, {b})",
+          expected_ext.1
+        );
+        assert!(
+          s_min <= expected_ext.2 && expected_ext.2 <= s_max,
+          "y={0} in {bits} bits for ({a}, {b})",
+          expected_ext.2
+        );
+      }
       let multiple = if *b == zero {
         *a == zero
       } else {
@@ -3529,9 +3558,41 @@ macro_rules! limb_layer_tests {
       x
     }
 
-    /// Lowered thresholds for multi-step `gcd_in` and `checked_lcm_bits_in` working-space checks:
-    /// Karatsuba, Mulders' low product, Burnikel-Ziegler division by halves and Hensel's division
-    /// by halves all run from 4 limbs while Toom-3 and Toom-4 stay at their valid minimums.
+    /// Euclidean extended greatest common divisor of two `BigInt`s, returning `(0, 0, 0)` when
+    /// both are zero and `(|a|, 0, signum(b))` when non-zero magnitudes are equal.
+    fn big_extended_gcd(a: &BigInt, b: &BigInt) -> (BigInt, BigInt, BigInt) {
+      let zero = BigInt::ZERO;
+      if *a == zero && *b == zero {
+        return (zero.clone(), zero.clone(), zero);
+      }
+      let (neg_a, neg_b) = (*a < zero, *b < zero);
+      let (mut r0, mut r1) = (
+        if neg_a { -a } else { a.clone() },
+        if neg_b { -b } else { b.clone() },
+      );
+      let (mut s0, mut s1) = (BigInt::from(1u8), BigInt::ZERO);
+      let (mut t0, mut t1) = (BigInt::ZERO, BigInt::from(1u8));
+      while r1 != zero {
+        let q = &r0 / &r1;
+        let r = &r0 - &q * &r1;
+        r0 = r1;
+        r1 = r;
+        let ns = &s0 - &q * &s1;
+        s0 = s1;
+        s1 = ns;
+        let nt = &t0 - &q * &t1;
+        t0 = t1;
+        t1 = nt;
+      }
+      let x = if neg_a { -s0 } else { s0 };
+      let y = if neg_b { -t0 } else { t0 };
+      (r0, x, y)
+    }
+
+    /// Lowered thresholds for multi-step `gcd_in`, `checked_lcm_bits_in` and `extended_gcd_in`
+    /// working-space checks: Karatsuba, Mulders' low product, Burnikel-Ziegler division by halves
+    /// and Hensel's division by halves all run from 4 limbs while Toom-3 and Toom-4 stay at their
+    /// valid minimums.
     const LOWERED_GCD: Thresholds = Thresholds {
       karatsuba: 4,
       square_karatsuba: 4,
@@ -3544,26 +3605,34 @@ macro_rules! limb_layer_tests {
       hensel_halves: 4,
     };
 
-    /// Checks `gcd_need` against `gcd_bound`, `checked_lcm_need` against `checked_lcm_bound`, and
-    /// each bound against its shell's arrays up to 1024 limbs (64 under Miri) and at a stride to
-    /// 8192 limbs.
+    /// Checks `gcd_need`, `checked_lcm_need` and `extended_gcd_need` against their closed-form
+    /// bounds and shell array counts up to 1024 limbs (64 under Miri) and at a stride to 8192
+    /// limbs.
     #[test]
     fn gcd_and_lcm_within_their_bound() {
       assert_eq!(gcd_bound(0, THRESHOLDS), 0);
       assert_eq!(checked_lcm_bound(0, THRESHOLDS), 0);
+      assert_eq!(extended_gcd_bound(0, THRESHOLDS), 0);
       assert_eq!(gcd::<0>(&[], &[]), []);
       assert_eq!(checked_lcm_bits::<0>(&[], &[], 0), Some([]));
+      assert_eq!(extended_gcd::<0>(&[], &[]), ([], [], []));
       let widest = if cfg!(miri) { 64 } else { 1024 };
       for n in 0..=widest {
         let g_bound = gcd_bound(n, THRESHOLDS);
         let l_bound = checked_lcm_bound(n, THRESHOLDS);
+        let e_bound = extended_gcd_bound(n, THRESHOLDS);
         assert!(g_bound <= gcd_arrays(n) * n, "{n} limbs");
         assert!(l_bound <= checked_lcm_arrays(n) * n, "{n} limbs");
+        assert!(e_bound <= extended_gcd_arrays(n) * n, "{n} limbs");
         if (B as usize) * n > 128 {
           for lb in [1, n / 2 + 1, n] {
             assert!(gcd_need(n, lb, THRESHOLDS) <= g_bound, "{n} and {lb}");
             assert!(
               checked_lcm_need(n, lb, n, THRESHOLDS) <= l_bound,
+              "{n} and {lb}"
+            );
+            assert!(
+              extended_gcd_need(n, lb, THRESHOLDS) <= e_bound,
               "{n} and {lb}"
             );
           }
@@ -3573,8 +3642,10 @@ macro_rules! limb_layer_tests {
         for n in (1024..=8192).step_by(37) {
           let g_bound = gcd_bound(n, THRESHOLDS);
           let l_bound = checked_lcm_bound(n, THRESHOLDS);
+          let e_bound = extended_gcd_bound(n, THRESHOLDS);
           assert!(g_bound <= gcd_arrays(n) * n, "{n} limbs");
           assert!(l_bound <= checked_lcm_arrays(n) * n, "{n} limbs");
+          assert!(e_bound <= extended_gcd_arrays(n) * n, "{n} limbs");
           assert!(gcd_need(n, n, THRESHOLDS) <= g_bound, "{n} limbs");
           assert!(
             checked_lcm_need(n, n, n, THRESHOLDS) <= l_bound,
@@ -3582,6 +3653,11 @@ macro_rules! limb_layer_tests {
           );
           assert!(
             checked_lcm_need(n / 2 + 1, n - n / 2, n, THRESHOLDS) <= l_bound,
+            "{n} limbs"
+          );
+          assert!(extended_gcd_need(n, n, THRESHOLDS) <= e_bound, "{n} limbs");
+          assert!(
+            extended_gcd_need(n, n / 2 + 1, THRESHOLDS) <= e_bound,
             "{n} limbs"
           );
         }
@@ -3682,34 +3758,77 @@ macro_rules! limb_layer_tests {
               "equal lcm len={len}"
             );
           }
+          let need_e = extended_gcd_need(len, len, t);
+          for mut work in [vec![Limb::MAX; need_e], vec![0; need_e]] {
+            assert_eq!(
+              extended_gcd_in(&x, &x, len, len, &mut work, t),
+              (x, [0; 20], one::<20>()),
+              "equal extended_gcd len={len}"
+            );
+          }
         }
         for la in (1..=20).step_by(step) {
           for lb in (1..=20).step_by(step) {
-            let lhs = rng.significant::<20>(la);
-            let rhs = rng.significant::<20>(lb);
+            let mut lhs = rng.significant::<20>(la);
+            let mut rhs = rng.significant::<20>(lb);
+            // Cycle parity combinations across `(la, lb)` so both cosequence tracking branches
+            // (even `lhs` with odd `rhs`, odd `lhs` with even `rhs`, and both odd) run.
+            match (la + lb) % 3 {
+              0 => {
+                lhs[0] &= !1;
+                rhs[0] |= 1;
+              }
+              1 => {
+                lhs[0] |= 1;
+                rhs[0] &= !1;
+              }
+              _ => {
+                lhs[0] |= 1;
+                rhs[0] |= 1;
+              }
+            }
+            let (la_cur, lb_cur) = (significant_limbs(&lhs), significant_limbs(&rhs));
             let (big_a, big_b) = (
               bigint::from_limbs(&lhs, false),
               bigint::from_limbs(&rhs, false),
             );
             let expected_g = big_gcd(&big_a, &big_b);
-            let need_g = gcd_need(la, lb, t);
+            let need_g = gcd_need(la_cur, lb_cur, t);
             for mut work in [vec![Limb::MAX; need_g], vec![0; need_g]] {
-              let got = gcd_in(&lhs, &rhs, la, lb, &mut work, t);
+              let got = gcd_in(&lhs, &rhs, la_cur, lb_cur, &mut work, t);
               assert_eq!(
                 bigint::from_limbs(&got, false),
                 expected_g,
                 "gcd {la} and {lb}"
               );
             }
-            let exact_l = (&big_a / &expected_g) * &big_b;
+            let exact_l = if la_cur == 0 || lb_cur == 0 {
+              BigInt::ZERO
+            } else {
+              (&big_a / &expected_g) * &big_b
+            };
             let expected_l = (exact_l <= max).then_some(exact_l);
-            let need_l = checked_lcm_need(la, lb, 20, t);
+            let need_l = checked_lcm_need(la_cur, lb_cur, 20, t);
             for mut work in [vec![Limb::MAX; need_l], vec![0; need_l]] {
-              let got = checked_lcm_bits_in(&lhs, &rhs, la, lb, full_bits, &mut work, t);
+              let got = checked_lcm_bits_in(&lhs, &rhs, la_cur, lb_cur, full_bits, &mut work, t);
               assert_eq!(
                 got.map(|v| bigint::from_limbs(&v, false)),
                 expected_l,
                 "lcm {la} and {lb}"
+              );
+            }
+            let expected_ext = big_extended_gcd(&big_a, &big_b);
+            let need_e = extended_gcd_need(la_cur, lb_cur, t);
+            for mut work in [vec![Limb::MAX; need_e], vec![0; need_e]] {
+              let (eg, ex, ey) = extended_gcd_in(&lhs, &rhs, la_cur, lb_cur, &mut work, t);
+              assert_eq!(
+                (
+                  bigint::from_limbs(&eg, false),
+                  bigint::from_limbs(&ex, true),
+                  bigint::from_limbs(&ey, true),
+                ),
+                expected_ext,
+                "extended_gcd {la} and {lb}"
               );
             }
           }
@@ -3717,9 +3836,9 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// Checks `gcd` and `checked_lcm_bits` at 64 limbs in a dedicated frame: adjacent Fibonacci
-    /// numbers, operands separated by more than 64 bits (forcing division steps), powers of two,
-    /// and equal operands.
+    /// Checks `gcd`, `checked_lcm_bits` and `extended_gcd` at 64 limbs in a dedicated frame:
+    /// adjacent Fibonacci numbers, operands separated by more than 64 bits (forcing division
+    /// steps), powers of two, and equal operands.
     #[inline(never)]
     fn check_gcd_and_lcm_at_64() {
       let full_bits = B * 64;
@@ -3734,23 +3853,46 @@ macro_rules! limb_layer_tests {
       let b_fib: [Limb; 64] = bigint::to_limbs_of(&f0, false).expect("fits");
       assert_eq!(gcd(&a_fib, &b_fib), one::<64>());
       assert_eq!(checked_lcm_bits(&a_fib, &b_fib, full_bits), None);
+      let (fg, fx, fy) = extended_gcd(&a_fib, &b_fib);
+      assert_eq!(
+        (
+          bigint::from_limbs(&fg, false),
+          bigint::from_limbs(&fx, true),
+          bigint::from_limbs(&fy, true),
+        ),
+        big_extended_gcd(&f1, &f0)
+      );
 
       // More than 64 bits apart: `2^(full_bits - 1) + 7` and `3`.
       let mut wide = boundary::<64>(63);
       wide[0] = 7;
       let mut three = [0; 64];
       three[0] = 3;
-      let expected = big_gcd(
-        &bigint::from_limbs(&wide, false),
-        &bigint::from_limbs(&three, false),
-      );
+      let big_wide = bigint::from_limbs(&wide, false);
+      let big_three = bigint::from_limbs(&three, false);
+      let expected = big_gcd(&big_wide, &big_three);
       assert_eq!(bigint::from_limbs(&gcd(&wide, &three), false), expected);
       assert_eq!(bigint::from_limbs(&gcd(&three, &wide), false), expected);
       assert_eq!(gcd(&wide, &wide), wide);
+      for (lhs, rhs, bl, br) in [
+        (&wide, &three, &big_wide, &big_three),
+        (&three, &wide, &big_three, &big_wide),
+        (&wide, &wide, &big_wide, &big_wide),
+      ] {
+        let (eg, ex, ey) = extended_gcd(lhs, rhs);
+        assert_eq!(
+          (
+            bigint::from_limbs(&eg, false),
+            bigint::from_limbs(&ex, true),
+            bigint::from_limbs(&ey, true),
+          ),
+          big_extended_gcd(bl, br)
+        );
+      }
     }
 
-    /// Checks `gcd` and `checked_lcm_bits` across narrow and wide limb counts, including 17 limbs
-    /// (136 bits for `u8`, crossing 128 bits) and 64 limbs.
+    /// Checks `gcd`, `checked_lcm_bits` and `extended_gcd` across narrow and wide limb counts,
+    /// including 17 limbs (136 bits for `u8`, crossing 128 bits) and 64 limbs.
     #[test]
     #[cfg_attr(
       all(miri, target_pointer_width = "32"),
@@ -3766,6 +3908,10 @@ macro_rules! limb_layer_tests {
         assert_eq!(gcd(&[0; N], &max_arr), max_arr);
         assert_eq!(gcd(&max_arr, &one_arr), one_arr);
         assert_eq!(gcd(&max_arr, &max_arr), max_arr);
+        assert_eq!(extended_gcd(&[0; N], &[0; N]), ([0; N], [0; N], [0; N]));
+        assert_eq!(extended_gcd(&max_arr, &[0; N]), (max_arr, one_arr, [0; N]));
+        assert_eq!(extended_gcd(&[0; N], &max_arr), (max_arr, [0; N], one_arr));
+        assert_eq!(extended_gcd(&max_arr, &max_arr), (max_arr, [0; N], one_arr));
         assert_eq!(checked_lcm_bits(&max_arr, &[0; N], full), Some([0; N]));
         assert_eq!(checked_lcm_bits(&[0; N], &max_arr, full), Some([0; N]));
         assert_eq!(checked_lcm_bits(&max_arr, &max_arr, full), Some(max_arr));
@@ -3775,6 +3921,25 @@ macro_rules! limb_layer_tests {
           let p2 = boundary::<N>(N - 1);
           assert_eq!(gcd(&p1, &p2), p1);
           assert_eq!(checked_lcm_bits(&p1, &p2, full), Some(p2));
+          // Even/odd cosequence tracking combinations at `N` limbs.
+          let mut even_val = max_arr;
+          even_val[0] &= !1;
+          let big_even = bigint::from_limbs(&even_val, false);
+          let big_odd = bigint::from_limbs(&max_arr, false);
+          for (l, r, bl, br) in [
+            (&even_val, &max_arr, &big_even, &big_odd),
+            (&max_arr, &even_val, &big_odd, &big_even),
+          ] {
+            let (eg, ex, ey) = extended_gcd(l, r);
+            assert_eq!(
+              (
+                bigint::from_limbs(&eg, false),
+                bigint::from_limbs(&ex, true),
+                bigint::from_limbs(&ey, true),
+              ),
+              big_extended_gcd(bl, br)
+            );
+          }
         }
       }
       check_edges::<1>();
@@ -4874,6 +5039,45 @@ macro_rules! limb_layer_tests {
         expected_lcm,
         "lcm_at({a}, {b}) in {bits} bits"
       );
+      let expected_ext = {
+        if *a == zero && *b == zero {
+          (zero.clone(), zero.clone(), zero.clone())
+        } else {
+          let (mut r0, mut r1) = (abs_a.clone(), abs_b.clone());
+          let (mut s0, mut s1) = (BigInt::from(1u8), BigInt::ZERO);
+          let (mut t0, mut t1) = (BigInt::ZERO, BigInt::from(1u8));
+          while r1 != zero {
+            let q = &r0 / &r1;
+            let r = &r0 - &q * &r1;
+            r0 = r1;
+            r1 = r;
+            let ns = &s0 - &q * &s1;
+            s0 = s1;
+            s1 = ns;
+            let nt = &t0 - &q * &t1;
+            t0 = t1;
+            t1 = nt;
+          }
+          (
+            r0,
+            if *a < zero { -s0 } else { s0 },
+            if *b < zero { -t0 } else { t0 },
+          )
+        }
+      };
+      let (eg, ex, ey) = extended_gcd(x, y);
+      assert_eq!(
+        (bigint::from_limbs(&eg, false), big(&ex), big(&ey)),
+        expected_ext,
+        "extended_gcd({a}, {b})"
+      );
+      assert_eq!(
+        extended_gcd_at(x, y, crate::layout::Work::Heap),
+        (eg, ex, ey),
+        "extended_gcd_at({a}, {b})"
+      );
+      assert!(fits_bits(&ex, bits), "x fits {bits} bits for ({a}, {b})");
+      assert!(fits_bits(&ey, bits), "y fits {bits} bits for ({a}, {b})");
       if *b == zero {
         assert_eq!(div_rem_bits(x, y, bits), None);
         assert_eq!(div_rem_euclid_bits(x, y, bits), None);
@@ -6161,6 +6365,11 @@ macro_rules! other_limb_tests {
         assert_eq!(
           checked_lcm_bits(&a, &b, 64 * N as u32).map(|lcm| to_u64_limbs(&lcm)),
           b64::checked_lcm_bits(&wide_a, &wide_b, 64 * N as u32)
+        );
+        let (eg, ex, ey) = extended_gcd(&a, &b);
+        assert_eq!(
+          (to_u64_limbs(&eg), to_u64_limbs(&ex), to_u64_limbs(&ey)),
+          b64::extended_gcd(&wide_a, &wide_b)
         );
         for mode in bigint::MODES {
           let (rounded, remainder, away) = round_div(&a, &b, mode);

@@ -558,6 +558,16 @@ mod sealed {
     /// bits of the storage and the values to have `bits` bits.
     fn checked_lcm_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self>;
 
+    /// Extended greatest common divisor of `self` and `rhs`: `(gcd, x, y)` with
+    /// `gcd = self * x + rhs * y`, where `gcd` is in the inline storage and `x` and `y` are in the
+    /// signed storage of the same size. Requires the storage to hold at least two bits, or both
+    /// values to be zero.
+    fn extended_gcd(
+      &self,
+      rhs: &Self,
+      token: Token,
+    ) -> (Self::Inline, Self::Complement, Self::Complement);
+
     /// Returns `true` if the value is a multiple of `rhs`: if `self / rhs` leaves no remainder, or
     /// if both are zero.
     fn is_multiple_of(&self, rhs: &Self, token: Token) -> bool;
@@ -1006,6 +1016,15 @@ mod sealed {
     /// `2^bits`, or `None` if it is `2^bits` or more: `Some(0)` when either operand is zero.
     /// Requires `bits` to be at most the bits of the storage and the values to have `bits` bits.
     fn checked_lcm_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self::Magnitude>;
+
+    /// Extended greatest common divisor of `self` and `rhs`: `(gcd, x, y)` with
+    /// `gcd = self * x + rhs * y`, where `gcd` is in the unsigned storage of the same size and `x`
+    /// and `y` are in the inline storage.
+    fn extended_gcd(
+      &self,
+      rhs: &Self,
+      token: Token,
+    ) -> (Self::Magnitude, Self::Inline, Self::Inline);
 
     /// `self & rhs`, which keeps the copies of the sign as the signs combine.
     fn and(&self, rhs: &Self, token: Token) -> Self;
@@ -1792,6 +1811,11 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn extended_gcd(&self, rhs: &Self, token: Token) -> (Self, Self, Self) {
+        unsigned::$lower::extended_gcd_at(self, rhs, token.place())
+      }
+
+      #[inline]
       fn is_multiple_of(&self, rhs: &Self, token: Token) -> bool {
         unsigned::$lower::is_multiple_of_at(self, rhs, token.place())
       }
@@ -2311,6 +2335,11 @@ macro_rules! array_storage {
       #[inline]
       fn checked_lcm_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
         signed::$upper::checked_lcm_bits_at(self, rhs, bits, token.place())
+      }
+
+      #[inline]
+      fn extended_gcd(&self, rhs: &Self, token: Token) -> (Self, Self, Self) {
+        signed::$upper::extended_gcd_at(self, rhs, token.place())
       }
 
       // The limbs combine as unsigned ones do, and so do the copies of the signs.
@@ -2881,6 +2910,11 @@ macro_rules! native_storage {
       }
 
       #[inline]
+      fn extended_gcd(&self, rhs: &Self, _: Token) -> (Self, $int, $int) {
+        int::$uint::extended_gcd(*self, *rhs)
+      }
+
+      #[inline]
       fn is_multiple_of(&self, rhs: &Self, _: Token) -> bool {
         int::$uint::is_multiple_of(*self, *rhs)
       }
@@ -3390,6 +3424,11 @@ macro_rules! native_storage {
       #[inline]
       fn checked_lcm_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<$uint> {
         int::$int::checked_lcm_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
+      fn extended_gcd(&self, rhs: &Self, _: Token) -> ($uint, Self, Self) {
+        int::$int::extended_gcd(*self, *rhs)
       }
 
       #[inline]

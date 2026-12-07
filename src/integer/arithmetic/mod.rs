@@ -1196,8 +1196,9 @@ macro_rules! integer_math_table {
       /// # Panics
       ///
       /// Panics if the least common multiple exceeds `2^Bits - 1`, in every build, regardless of
-      /// `overflow-checks`, with the overflow message of native multiplication;
-      /// [`checked_lcm`](Self::checked_lcm) returns `None` instead.
+      /// `overflow-checks`, unlike [`pow`](Self::pow), because a wrapped least common multiple is a
+      /// multiple of neither operand; panics with the overflow message of native multiplication,
+      /// while [`checked_lcm`](Self::checked_lcm) returns `None` instead.
       #[track_caller]
       fn lcm(&self, other: &Self) -> cast_other!($args, Magnitude) {
         match self.checked_lcm(other) {
@@ -1205,6 +1206,58 @@ macro_rules! integer_math_table {
           None => $crate::integer::arithmetic::overflow::mul(),
         }
       }
+    }
+  };
+}
+
+/// Passes `extended_gcd` of `Uint` or `Int` to `$callback`, after the tokens of `$args`. The
+/// signed coefficients of `Uint` are the `Int` of the same width and storage size, which an
+/// inherent block passes last in `$args`, and the greatest common divisor of `Int` is the `Uint`
+/// of the same width and storage size, passed last in the same way, for `cast_other!`.
+macro_rules! extended_gcd_table {
+  (Uint, $callback:ident! $args:tt) => {
+    $callback! { $args
+      /// Extended greatest common divisor: `(gcd, x, y)` with `gcd = self * x + other * y` over
+      /// the integers, where `x` and `y` are the Euclidean Bézout coefficients as the [`Int`] of
+      /// the same width in a storage of the same size.
+      ///
+      /// Returns `(0, 0, 0)` when both operands are zero, `(self, 1, 0)` when `other` is zero,
+      /// `(other, 0, 1)` when `self` is zero, and `(self, 0, 1)` when `self` and `other` are equal
+      /// and non-zero; otherwise `2 * |x| * gcd <= other` and `2 * |y| * gcd <= self`, or the
+      /// coefficient is one in magnitude. Implemented from two bits and at zero bits (`Bits != 1`),
+      /// because at one bit `Int` holds only `-1` and `0` and cannot represent `+1`.
+      #[doc(alias = "gcd_extended")]
+      #[doc(alias = "xgcd")]
+      fn extended_gcd(&self, other: &Self)
+        -> (Self, cast_other!($args, Coefficient), cast_other!($args, Coefficient))
+        = prim storage extended_gcd(self, other) as bezout {
+          match bezout {
+            (gcd, x, y) => (Self::of(gcd), Int::wrap(x), Int::wrap(y)),
+          }
+        }
+    }
+  };
+  (Int, $callback:ident! $args:tt) => {
+    $callback! { $args
+      /// Extended greatest common divisor: `(gcd, x, y)` with `gcd = self * x + other * y` over
+      /// the integers, where `gcd` is the [`Uint`] of the same width in a storage of the same size
+      /// and `x` and `y` are the Euclidean Bézout coefficients in `Self`.
+      ///
+      /// Computed on the magnitudes, with each coefficient given the sign of its operand: returns
+      /// `(0, 0, 0)` when both operands are zero, `(|self|, signum(self), 0)` when `other` is
+      /// zero, `(|other|, 0, signum(other))` when `self` is zero, and
+      /// `(|self|, 0, signum(other))` when `|self| == |other|` and non-zero; otherwise
+      /// `2 * |x| * gcd <= |other|` and `2 * |y| * gcd <= |self|`, or the coefficient is one in
+      /// magnitude.
+      #[doc(alias = "gcd_extended")]
+      #[doc(alias = "xgcd")]
+      fn extended_gcd(&self, other: &Self)
+        -> (cast_other!($args, Magnitude), Self, Self)
+        = prim storage extended_gcd(self, other) as bezout {
+          match bezout {
+            (gcd, x, y) => (Uint::wrap(gcd), Self::of(x), Self::of(y)),
+          }
+        }
     }
   };
 }

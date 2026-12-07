@@ -173,13 +173,45 @@ macro_rules! core_tests {
         let samples = bigint::thin(samples());
         for &a in &samples {
           let mag_a = core_tests!(@magnitude $sign a) as u128;
+          let big_a = BigInt::from(a);
           for &b in &samples {
             let mag_b = core_tests!(@magnitude $sign b) as u128;
+            let big_b = BigInt::from(b);
             let (mut x, mut y) = (mag_a, mag_b);
             while y != 0 {
               (x, y) = (y, x % y);
             }
             assert_eq!(native::gcd(a, b) as u128, x, "gcd({a}, {b})");
+            let expected_ext = if mag_a == 0 && mag_b == 0 {
+              (BigInt::ZERO, BigInt::ZERO, BigInt::ZERO)
+            } else {
+              let (mut r0, mut r1) = (BigInt::from(mag_a), BigInt::from(mag_b));
+              let (mut s0, mut s1) = (BigInt::from(1u8), BigInt::ZERO);
+              let (mut t0, mut t1) = (BigInt::ZERO, BigInt::from(1u8));
+              while r1 != BigInt::ZERO {
+                let q = &r0 / &r1;
+                let r = &r0 - &q * &r1;
+                r0 = r1;
+                r1 = r;
+                let ns = &s0 - &q * &s1;
+                s0 = s1;
+                s1 = ns;
+                let nt = &t0 - &q * &t1;
+                t0 = t1;
+                t1 = nt;
+              }
+              (
+                r0,
+                if big_a < BigInt::ZERO { -s0 } else { s0 },
+                if big_b < BigInt::ZERO { -t0 } else { t0 },
+              )
+            };
+            let (eg, ex, ey) = native::extended_gcd(a, b);
+            assert_eq!(
+              (BigInt::from(eg), BigInt::from(ex), BigInt::from(ey)),
+              expected_ext,
+              "extended_gcd({a}, {b})"
+            );
             let exact_lcm = if mag_a == 0 || mag_b == 0 {
               Some(0u128)
             } else {
@@ -1325,6 +1357,45 @@ mod arithmetic_bits {
       let exact =
         division.and_then(|(quotient, remainder)| (remainder == 0).then_some(quotient as $uint));
       assert_eq!(int::$uint::checked_div_exact_bits(x, y, bits), exact);
+      let euclid = |lhs: i128, rhs: i128| {
+        if lhs == 0 && rhs == 0 {
+          return (0i128, 0i128, 0i128);
+        }
+        let (mut r0, mut r1) = (lhs.abs(), rhs.abs());
+        let (mut s0, mut s1) = (1i128, 0i128);
+        let (mut t0, mut t1) = (0i128, 1i128);
+        while r1 != 0 {
+          let q = r0 / r1;
+          (r0, r1) = (r1, r0 - q * r1);
+          (s0, s1) = (s1, s0 - q * s1);
+          (t0, t1) = (t1, t0 - q * t1);
+        }
+        (
+          r0,
+          if lhs < 0 { -s0 } else { s0 },
+          if rhs < 0 { -t0 } else { t0 },
+        )
+      };
+      let (ug, ux, uy) = euclid(a, b);
+      assert_eq!(int::$uint::gcd(x, y), ug as $uint);
+      let max_u = (1u128 << bits) - 1;
+      let exact_ulcm = if a == 0 || b == 0 {
+        0
+      } else {
+        (a as u128 / ug as u128) * (b as u128)
+      };
+      assert_eq!(
+        int::$uint::checked_lcm_bits(x, y, bits),
+        (exact_ulcm <= max_u).then_some(exact_ulcm as $uint)
+      );
+      assert_eq!(
+        int::$uint::extended_gcd(x, y),
+        (ug as $uint, ux as $int, uy as $int)
+      );
+      if bits != 1 {
+        assert!(int::$int::fits_bits(ux as $int, bits));
+        assert!(int::$int::fits_bits(uy as $int, bits));
+      }
 
       let (a, b) = (bigint::to_signed($a, bits), bigint::to_signed($b, bits));
       let (x, y) = (a as $int, b as $int);
@@ -1340,6 +1411,23 @@ mod arithmetic_bits {
         a.checked_ilog(b),
         "log({a}) to the base {b}"
       );
+      let (sg, sx, sy) = euclid(a, b);
+      assert_eq!(int::$int::gcd(x, y), sg as $uint);
+      let exact_slcm = if a == 0 || b == 0 {
+        0
+      } else {
+        (a.unsigned_abs() / sg as u128) * b.unsigned_abs()
+      };
+      assert_eq!(
+        int::$int::checked_lcm_bits(x, y, bits),
+        (exact_slcm <= max_u).then_some(exact_slcm as $uint)
+      );
+      assert_eq!(
+        int::$int::extended_gcd(x, y),
+        (sg as $uint, sx as $int, sy as $int)
+      );
+      assert!(int::$int::fits_bits(sx as $int, bits));
+      assert!(int::$int::fits_bits(sy as $int, bits));
       if b == 0 {
         assert_eq!(int::$int::div_rem_bits(x, y, bits), None);
         assert_eq!(int::$int::div_rem_euclid_bits(x, y, bits), None);
