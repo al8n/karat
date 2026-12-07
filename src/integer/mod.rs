@@ -170,7 +170,10 @@ mod traits;
 /// returns, [`extended_gcd`](crate::ExtendedGcd::extended_gcd) builds the three that it returns,
 /// and [`widening_mul`](Self::widening_mul) returns an inline integer in the default
 /// storage of its width (using heap working space only above [`WORK_STACK`](crate::WORK_STACK) with
-/// `std` or `alloc`). `Sum` and `Product` of values store their result
+/// `std` or `alloc`); [`ModularOps::pow_mod`] of three integers in a `Box` builds one allocation,
+/// its result, and — when `std` or `alloc` is enabled — one temporary block of working space where
+/// the storage's bound exceeds [`WORK_STACK`](crate::WORK_STACK). `Sum` and `Product` of values
+/// store their result
 /// in the allocation of the first item, and of no item a new allocation, and those of references
 /// allocate it. A compound assignment, as in `total += &a`,
 /// [`set_bit`](crate::IntegerBits::set_bit) and `clone_from` store in the allocation of their
@@ -185,9 +188,11 @@ mod traits;
 /// and text formatting — compute on the stack: the square root of a 65536-bit integer takes about
 /// 100 KiB of stack in an optimized build. Multiplication, division, remainder, exponentiation,
 /// greatest common divisor, least common multiple, extended greatest common divisor,
-/// [`inv_ring`](Self::inv_ring), and the Montgomery products move working space above
-/// [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is enabled (see
-/// [Working space](crate#working-space)).
+/// [`inv_ring`](Self::inv_ring), the Montgomery products, and the arithmetic modulo a modulus of
+/// [`ModularOps`] move working space above [`WORK_STACK`](crate::WORK_STACK) to the heap when
+/// `std` or `alloc` is enabled (see [Working space](crate#working-space)). On a target with 16-bit
+/// pointers, where a single stack object holds at most 32767 bytes, the stack shell of `pow_mod`
+/// from 4096 bits under a 64 KiB table budget exceeds that object size limit.
 ///
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
@@ -372,6 +377,22 @@ mod traits;
 ///
 /// # Modular arithmetic
 ///
+/// [`reduce_mod`](Self::reduce_mod), [`add_mod`](Self::add_mod), [`sub_mod`](Self::sub_mod),
+/// [`neg_mod`](Self::neg_mod), [`mul_mod`](Self::mul_mod), [`pow_mod`](Self::pow_mod) and
+/// [`inv_mod`](Self::inv_mod) compute exact arithmetic modulo any `modulus` (odd, pure power of
+/// two, or composite even): the operands need not be reduced below `modulus`, intermediate sums,
+/// products and powers never wrap at `2^Bits`, and every defined result lies in `0..modulus`. A
+/// zero modulus panics in every build with the message of the native remainder (including in
+/// `inv_mod`), reporting the caller, while [`checked_reduce_mod`](Self::checked_reduce_mod),
+/// [`checked_add_mod`](Self::checked_add_mod), [`checked_sub_mod`](Self::checked_sub_mod),
+/// [`checked_neg_mod`](Self::checked_neg_mod), [`checked_mul_mod`](Self::checked_mul_mod),
+/// [`checked_pow_mod`](Self::checked_pow_mod) and [`checked_inv_mod`](Self::checked_inv_mod)
+/// return `None`; `x.checked_mul_mod(&y, &m).unwrap_or(ZERO)` gives the EVM's `MULMOD`. At
+/// `modulus == 1` every result is `ZERO` (`0^0` included, and `inv_mod` returns `Some(ZERO)`),
+/// while above `modulus == 1`, `self^0` is `ONE` (`0^0` included) and `inv_mod` returns `None` when
+/// `self` and `modulus` share a factor above one. Each inline storage has the fourteen methods as
+/// `const fn`s, and [`ModularOps`] gives them to generic code and heap storages.
+///
 /// [`inv_ring`](Self::inv_ring) returns the multiplicative inverse of an odd value modulo `2^Bits`
 /// (and `Some(ZERO)` at zero bits, where `1` modulo `2^0` is zero), or `None` for an even value.
 /// [`mul_redc`](Self::mul_redc) and [`square_redc`](Self::square_redc) compute Montgomery's product
@@ -379,10 +400,11 @@ mod traits;
 /// `R = 2^Bits` whatever the storage: the same operands, `modulus` and `inv` give the same result
 /// in every native, array and heap storage. `inv` is the negated inverse `-modulus^-1` modulo
 /// `2^64` (or modulo `2^Bits` below 64 bits), computed once for a modulus as
-/// `modulus.inv_ring().unwrap().wrapping_neg().wrapping_cast::<u64>()`. If `inv` does not belong to
-/// `modulus`, as for every even or zero modulus, [`mul_redc`](Self::mul_redc) and
-/// [`square_redc`](Self::square_redc) panic in every build, reporting the caller, while
-/// [`checked_mul_redc`](Self::checked_mul_redc) and
+/// `modulus.inv_ring().unwrap().wrapping_neg().wrapping_cast::<u64>()`, while `R^2` modulo
+/// `modulus` (by which `mul_redc` enters Montgomery form) can be computed in the same width via
+/// `add_mod` and `mul_mod`. If `inv` does not belong to `modulus`, as for every even or zero
+/// modulus, [`mul_redc`](Self::mul_redc) and [`square_redc`](Self::square_redc) panic in every
+/// build, reporting the caller, while [`checked_mul_redc`](Self::checked_mul_redc) and
 /// [`checked_square_redc`](Self::checked_square_redc) return `None`. Every operand of `Bits` bits
 /// has a defined result congruent to the Montgomery product: below `modulus` whenever
 /// `self < modulus` (whatever `rhs` is), and below `self` when `self >= modulus`, so an unreduced
@@ -390,21 +412,31 @@ mod traits;
 /// Each inline storage has the five methods as `const fn`s, and
 /// [`UnsignedMath`](crate::UnsignedMath) gives them to generic code and heap storages.
 ///
-/// The time and the memory accesses of `inv_ring` and of the Montgomery products depend on the
-/// values, so they are not for a secret, such as a private key: `crypto-bigint` has constant-time
-/// integers and Montgomery forms.
+/// The time and the memory accesses of [`ModularOps`], `inv_ring` and the Montgomery products
+/// depend on the values (`pow_mod` indexes its window table by bits of the exponent), so none of
+/// them is for a secret, such as a private key: `crypto-bigint` has constant-time integers and
+/// Montgomery forms.
 ///
 /// ```
 /// use numo::{Uint, typenum::U200, u7};
 ///
-/// // 30 * 40 and 30^2 modulo 101 in Montgomery's form with `R = 2^7 = 128`: `R^2` modulo 101 is
-/// // 22, by which `mul_redc` enters the form, and `mul_redc` by `1` leaves it.
 /// let m = u7::new(101);
+/// assert_eq!(u7::new(3).pow_mod(&u7::new(100), &m), u7::ONE);
+/// assert_eq!(u7::new(3).inv_mod(&m), Some(u7::new(34)));
+/// assert_eq!(u7::new(100).add_mod(&u7::new(100), &m), u7::new(99));
+/// assert_eq!(u7::MAX.mul_mod(&u7::MAX, &u7::new(10)), u7::new(9));
+/// assert_eq!(u7::new(5).checked_mul_mod(&u7::new(6), &u7::ZERO), None);
+///
+/// // 30 * 40 and 30^2 modulo 101 in Montgomery's form with `R = 2^7 = 128`: `R mod 101` is
+/// // `64 + 64 mod 101 = 27`, and `R^2 mod 101` is `27 * 27 mod 101 = 22`.
+/// let r = u7::new(64).add_mod(&u7::new(64), &m);
+/// let r2 = r.mul_mod(&r, &m);
+/// assert_eq!(r2, u7::new(22));
 /// assert_eq!(m.inv_ring(), Some(u7::new(109)));
 /// let inv = m.inv_ring().unwrap().wrapping_neg().wrapping_cast::<u64>();
 /// assert_eq!(inv, 19);
-/// let a = u7::new(30).mul_redc(&u7::new(22), &m, inv);
-/// let b = u7::new(40).mul_redc(&u7::new(22), &m, inv);
+/// let a = u7::new(30).mul_redc(&r2, &m, inv);
+/// let b = u7::new(40).mul_redc(&r2, &m, inv);
 /// assert_eq!((a, b), (u7::new(2), u7::new(70)));
 /// assert_eq!(a.mul_redc(&b, &m, inv).mul_redc(&u7::ONE, &m, inv), u7::new(89));
 /// assert_eq!(a.square_redc(&m, inv).mul_redc(&u7::ONE, &m, inv), u7::new(92));

@@ -419,6 +419,14 @@ FEATURES
     `inv` is the negated inverse of the modulus modulo `2^64`, checked in every build, and every
     operand has a defined result, below the modulus when `self` is. The product takes CIOS below
     2048 bits of 64-bit limbs and the faster products with a reduction by rows from there.
+  - `ModularOps`, the arithmetic modulo a modulus, for `Uint` in every storage, as `const fn`s of
+    the inline ones: `reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod` and
+    `inv_mod`, with a `checked_*` form of each. Every operand may be at or above the modulus; a zero
+    modulus panics in every build, with the message of the native remainder, and the checked forms
+    return `None`; at the modulus one every result is zero, and `inv_mod` returns `Some(0)`.
+    `pow_mod` takes Montgomery's reduction with a sliding window for an odd modulus and the power
+    modulo each part for an even one, moving working space above `WORK_STACK` to the heap (with its
+    heap window table capped at sixteen times the table budget). Their time depends on the values.
   - `unchecked_add`, `unchecked_sub`, `unchecked_mul`, `unchecked_div_exact`, `unchecked_shl` and
     `unchecked_shr`, and `unchecked_neg` for `Int`, as `const unsafe fn`s of every storage: the
     caller guarantees that the `checked_*` method of the same operation would return `Some`, and the
@@ -543,8 +551,8 @@ FEATURES
     `IntegerMath`, with `extended_gcd` and the associated type `Coefficient`, the `Int` of the same
     width and storage size (`Int` implements it at every width, and `Uint` at every width except
     one bit); `UnsignedMath`, with `is_multiple_of`, `is_power_of_two`, the next power of two,
-    `inv_ring` and the Montgomery products;
-    and `SignedMath`, with `checked_isqrt`. The sealed traits `IntegerBits`, with the bit methods of
+    `inv_ring` and the Montgomery products; `SignedMath`, with `checked_isqrt`; and `ModularOps`,
+    with the arithmetic modulo a modulus. The sealed traits `IntegerBits`, with the bit methods of
     both kinds, `UnsignedBits`, with `bit_width`, `cast_signed` and the associated type `Signed`,
     the `Int` of the same width in a storage of the same size, and `SignedBits`, with
     `cast_unsigned`, which returns the `Magnitude` of `IntegerMath`. These need only the storage
