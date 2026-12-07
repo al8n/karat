@@ -400,11 +400,12 @@
 //! ("scratch" and "working space" refer to the same temporary buffers) on the heap when a closed
 //! byte bound exceeds [`WORK_STACK`], `std` or `alloc` is enabled, and either the call is on a
 //! heap storage (`Box`, `Rc`, `Arc`, or `triomphe::Arc`) or the `small-stack` feature is enabled
-//! for an operator or trait call on an inline array storage `[L; N]`. At most one temporary block
-//! is allocated per call and freed before returning (including on `None` or unwinding), while short
-//! operands whose need fits in a local stack buffer of at most 1024 bytes (capped at `WORK_STACK`)
-//! allocate nothing. An allocation failure ends as an allocation of the standard collections does:
-//! the program aborts where it links the standard library, and panics where it does not.
+//! for an operator, trait, or non-`const` `widening_mul` call on an inline array storage `[L; N]`.
+//! At most one temporary block is allocated per call and freed before returning (including on
+//! `None` or unwinding), while short operands whose need fits in a local stack buffer of at most
+//! 1024 bytes (capped at `WORK_STACK`) allocate nothing. An allocation failure ends as an
+//! allocation of the standard collections does: the program aborts where it links the standard
+//! library, and panics where it does not.
 //!
 //! Without `std` or `alloc` (including with `triomphe` alone), and for inherent `const fn`s, native
 //! integers, and decimals, working space stays on the stack; above the stack budget (`WORK_STACK`,
@@ -428,11 +429,12 @@
 //! (including if `rustc` begins checking `--cfg` arguments in other crates of a build).
 //!
 //! Enabling `small-stack` obeys Cargo feature unification across the build graph: if any crate
-//! turns `small-stack` on with `std` or `alloc`, trait and operator calls on **every** crate's
-//! inline array integers above `WORK_STACK` place working space on the heap. Libraries should leave
-//! `small-stack` off and let the binary choose it; code that must never allocate can call the
-//! inherent `const fn` methods or set `numo_work_stack = "max"`. Under either target default,
-//! integers of at most 256 bits and all decimals never allocate working space.
+//! turns `small-stack` on with `std` or `alloc`, trait, operator, and non-`const` `widening_mul`
+//! calls on **every** crate's inline array integers above `WORK_STACK` place working space on the
+//! heap. Libraries should leave `small-stack` off and let the binary choose it; code that must
+//! never allocate can call the inherent `const fn` methods or set `numo_work_stack = "max"`. Under
+//! either target default, integers of at most 256 bits and all decimals never allocate working
+//! space.
 //!
 //! Results are still returned by value and cross the stack, and [`Uint::isqrt`], roots,
 //! logarithms, and text formatting compute on the stack, so a heap storage does not bound total
@@ -442,7 +444,7 @@
 //! | Operation | Working space (at most) | Results | Heap spill (64 KiB) | Heap spill (1 KiB) |
 //! |---|---|---|---|---|
 //! | `*`, `overflowing_mul` | 4 arrays (plain fallback: 0) | 1 | never (up to 65536 bits) | above 2048 bits |
-//! | `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
+//! | `carrying_mul`, `carrying_mul_add`, non-`const` `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
 //! | `pow`, `overflowing_pow`, `checked_pow` | 7 arrays (plain fallback: 4) | 1 | never (up to 65536 bits) | from 2048 bits |
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //!

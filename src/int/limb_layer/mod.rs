@@ -100,19 +100,19 @@ macro_rules! limb_layer {
         division_halves: 32,
         hensel_halves: 90,
       }
-      } else {
-        Thresholds {
-          karatsuba: 32,
-          square_karatsuba: 43,
-          low_product: 41,
-          toom4: 277,
-          square_toom4: 388,
-          toom3: 96,
-          square_toom3: 139,
-          division_halves: 64,
-          hensel_halves: 180,
-        }
-      };
+    } else {
+      Thresholds {
+        karatsuba: 32,
+        square_karatsuba: 43,
+        low_product: 41,
+        toom4: 277,
+        square_toom4: 388,
+        toom3: 96,
+        square_toom3: 139,
+        division_halves: 64,
+        hensel_halves: 180,
+      }
+    };
 
     /// Thresholds that keep every product and square on the basecase path without scratch.
     const PLAIN: Thresholds = Thresholds {

@@ -1940,8 +1940,9 @@ mod working_space {
     allocates!(WORK, WORK; sa4096.widening_mul(&sb4096));
   }
 
-  /// Inline integers' operators and trait methods use heap working space under `small-stack`,
-  /// while inherent `const fn` methods always keep working space on the stack.
+  /// Inline integers' operators, trait methods, and inherent non-`const` `widening_mul` use heap
+  /// working space under `small-stack`, while inherent `const fn` methods always keep working
+  /// space on the stack.
   #[test]
   fn inline_twin_working_space() {
     let inline_a = black_box(Inline::from_limbs([5, 0, 0, 1]));
