@@ -1077,8 +1077,8 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `rhs` is not zero and divides `self`, and that `self` is not `MIN` with `rhs` -1. The operators
 /// `+`, `-`, `*`, `/` and `%`, their compound assignments, the negation `-`, `Sum` and `Product`
 /// work for every storage, and so do the traits that give generic code the methods, such as
-/// [`CheckedOps`](crate::CheckedOps), [`IntegerMath`](crate::IntegerMath) and
-/// [`ExtendedGcd`](crate::ExtendedGcd), and
+/// [`CheckedOps`](crate::CheckedOps), [`IntegerMath`](crate::IntegerMath),
+/// [`ExtendedGcd`](crate::ExtendedGcd) and [`ModularOps`], and
 /// [`widening_mul`](Self::widening_mul), the exact product in the `Int` of the sum of the widths.
 /// As for [`Uint`], a path to a method names the storage.
 ///
@@ -1124,6 +1124,52 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// let mut value = i7::ZERO;
 /// value.set_bit(6, true);
 /// assert_eq!(value, i7::MIN);
+/// ```
+///
+/// # Modular arithmetic
+///
+/// [`reduce_mod`](Self::reduce_mod), [`add_mod`](Self::add_mod), [`sub_mod`](Self::sub_mod),
+/// [`neg_mod`](Self::neg_mod), [`mul_mod`](Self::mul_mod), [`pow_mod`](Self::pow_mod) and
+/// [`inv_mod`](Self::inv_mod) compute exact arithmetic modulo any `modulus` of either sign (odd,
+/// pure power of two, or composite even): `modulus` counts by its magnitude `|modulus|`, the
+/// operands may be negative or at or above `|modulus|`, intermediate sums, products and powers
+/// never wrap at `2^Bits`, and every defined result lies in `0..|modulus|`. `MIN` is a modulus of
+/// magnitude `2^(Bits - 1)`, so its residues reach `MAX`: `(-1).reduce_mod(&MIN)` is `MAX`, and
+/// `(-1).inv_mod(&MIN)` is `Some(MAX)`. A zero modulus panics in every build with the message of
+/// the native remainder (including in `inv_mod`), reporting the caller, while
+/// [`checked_reduce_mod`](Self::checked_reduce_mod), [`checked_add_mod`](Self::checked_add_mod),
+/// [`checked_sub_mod`](Self::checked_sub_mod), [`checked_neg_mod`](Self::checked_neg_mod),
+/// [`checked_mul_mod`](Self::checked_mul_mod), [`checked_pow_mod`](Self::checked_pow_mod) and
+/// [`checked_inv_mod`](Self::checked_inv_mod) return `None`.
+///
+/// A negative `exp` in [`pow_mod`](Self::pow_mod) raises the modular inverse of `self` to `|exp|`:
+/// [`pow_mod`](Self::pow_mod) panics in every build when `self` has no inverse modulo `|modulus|`,
+/// reporting the caller, while [`checked_pow_mod`](Self::checked_pow_mod) returns `None`. At
+/// `|modulus| == 1` every result is `ZERO` (`0^0` and negative exponents included, and `inv_mod`
+/// returns `Some(ZERO)`), while above `|modulus| == 1`, `self^0` is `ONE` (`0^0` included) and
+/// `inv_mod` returns `None` when `self` and `|modulus|` share a factor above one. Each inline
+/// storage has the fourteen methods as `const fn`s, and [`ModularOps`] gives them to generic code
+/// and heap storages.
+///
+/// The time and the memory accesses of [`ModularOps`] depend on the values (`pow_mod` indexes its
+/// window table by bits of the exponent), so none of these methods is for a secret, such as a
+/// private key: `crypto-bigint` has constant-time modular arithmetic.
+///
+/// ```
+/// use numo::i7;
+///
+/// assert_eq!(i7::new(-3).reduce_mod(&i7::new(5)), i7::new(2));
+/// assert_eq!(i7::new(-3).reduce_mod(&i7::new(-5)), i7::new(2));
+/// assert_eq!(i7::new(5).mul_mod(&i7::new(-3), &i7::new(-7)), i7::new(6));
+/// assert_eq!(i7::MIN.add_mod(&i7::ONE, &i7::MIN), i7::ONE);
+/// assert_eq!(i7::new(-1).reduce_mod(&i7::MIN), i7::MAX);
+/// assert_eq!(i7::new(-1).inv_mod(&i7::MIN), Some(i7::MAX));
+///
+/// // A negative exponent raises the modular inverse to `|exp|`.
+/// assert_eq!(i7::new(3).pow_mod(&i7::new(-1), &i7::new(10)), i7::new(7));
+/// assert_eq!(i7::new(-7).pow_mod(&i7::new(-3), &i7::new(-10)), i7::new(3));
+/// assert_eq!(i7::new(2).checked_pow_mod(&i7::new(-1), &i7::new(4)), None);
+/// assert_eq!(i7::new(5).checked_mul_mod(&i7::new(6), &i7::ZERO), None);
 /// ```
 ///
 /// # Text
