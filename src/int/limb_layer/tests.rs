@@ -3621,9 +3621,9 @@ macro_rules! limb_layer_tests {
         let g_bound = gcd_bound(n, THRESHOLDS);
         let l_bound = checked_lcm_bound(n, THRESHOLDS);
         let e_bound = extended_gcd_bound(n, THRESHOLDS);
-        assert!(g_bound <= gcd_arrays(n) * n, "{n} limbs");
-        assert!(l_bound <= checked_lcm_arrays(n) * n, "{n} limbs");
-        assert!(e_bound <= extended_gcd_arrays(n) * n, "{n} limbs");
+        assert!(g_bound <= gcd_arrays(n).saturating_mul(n), "{n} limbs");
+        assert!(l_bound <= checked_lcm_arrays(n).saturating_mul(n), "{n} limbs");
+        assert!(e_bound <= extended_gcd_arrays(n).saturating_mul(n), "{n} limbs");
         if (B as usize) * n > 128 {
           for lb in [1, n / 2 + 1, n] {
             assert!(gcd_need(n, lb, THRESHOLDS) <= g_bound, "{n} and {lb}");
@@ -3639,13 +3639,17 @@ macro_rules! limb_layer_tests {
         }
       }
       if !cfg!(miri) {
-        for n in (1024..=8192).step_by(37) {
+        let mut wide_ns: Vec<usize> = (1024..=8192).step_by(37).collect();
+        wide_ns.extend([282, 283, 328, 329, 565, 566, 657, 658, 1024, 2048, 8192]);
+        wide_ns.sort_unstable();
+        wide_ns.dedup();
+        for n in wide_ns {
           let g_bound = gcd_bound(n, THRESHOLDS);
           let l_bound = checked_lcm_bound(n, THRESHOLDS);
           let e_bound = extended_gcd_bound(n, THRESHOLDS);
-          assert!(g_bound <= gcd_arrays(n) * n, "{n} limbs");
-          assert!(l_bound <= checked_lcm_arrays(n) * n, "{n} limbs");
-          assert!(e_bound <= extended_gcd_arrays(n) * n, "{n} limbs");
+          assert!(g_bound <= gcd_arrays(n).saturating_mul(n), "{n} limbs");
+          assert!(l_bound <= checked_lcm_arrays(n).saturating_mul(n), "{n} limbs");
+          assert!(e_bound <= extended_gcd_arrays(n).saturating_mul(n), "{n} limbs");
           assert!(gcd_need(n, n, THRESHOLDS) <= g_bound, "{n} limbs");
           assert!(
             checked_lcm_need(n, n, n, THRESHOLDS) <= l_bound,
@@ -3952,6 +3956,356 @@ macro_rules! limb_layer_tests {
       check_edges::<17>();
       if !cfg!(miri) {
         check_gcd_and_lcm_at_64();
+      }
+    }
+
+    /// Lowered half-GCD threshold sets forcing multi-level `hgcd` recursion, backed-off wide
+    /// quotient steps, both `p = an / 2` and `p = an / 3` cosequence steps, Strassen's
+    /// seven-product matrix product (`matrix_strassen: 2` and `3`), and the eight-product fallback
+    /// (`matrix_strassen: usize::MAX`) on modest limb counts.
+    const LOWERED_HGCD: [Thresholds; 3] = [
+      Thresholds {
+        karatsuba: 4,
+        square_karatsuba: 4,
+        low_product: 4,
+        toom4: 64,
+        square_toom4: 64,
+        toom3: 32,
+        square_toom3: 32,
+        division_halves: 4,
+        hensel_halves: 4,
+        whole_inverse: 4,
+        gcd_long: 8,
+        gcdext_long: 7,
+        hgcd: 4,
+        matrix_strassen: 2,
+      },
+      Thresholds {
+        karatsuba: 4,
+        square_karatsuba: 4,
+        low_product: 4,
+        toom4: 64,
+        square_toom4: 64,
+        toom3: 32,
+        square_toom3: 32,
+        division_halves: 4,
+        hensel_halves: 4,
+        whole_inverse: 4,
+        gcd_long: 9,
+        gcdext_long: 8,
+        hgcd: 5,
+        matrix_strassen: 3,
+      },
+      Thresholds {
+        karatsuba: 4,
+        square_karatsuba: 4,
+        low_product: 4,
+        toom4: 64,
+        square_toom4: 64,
+        toom3: 32,
+        square_toom3: 32,
+        division_halves: 5,
+        hensel_halves: 4,
+        whole_inverse: 4,
+        gcd_long: 12,
+        gcdext_long: 10,
+        hgcd: 6,
+        matrix_strassen: usize::MAX,
+      },
+    ];
+
+    /// Checks `gcd_in`, `checked_lcm_bits_in`, `extended_gcd_in` and `inv_mod_in` on `lhs` and
+    /// `rhs` of `N` limbs under half-GCD thresholds `t` in exact-need `Limb::MAX`-filled and
+    /// zero-filled working slices, asserting bit-for-bit equality with `PLAIN` (Lehmer) and with
+    /// `num-bigint` / `num-integer`.
+    fn assert_hgcd_pair_matches_lehmer<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      t: Thresholds,
+    ) {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      assert!(la >= 1 && lb >= 1);
+      let full_bits = B * N as u32;
+      let max = bigint::max(full_bits, false);
+      let (big_a, big_b) = (
+        bigint::from_limbs(lhs, false),
+        bigint::from_limbs(rhs, false),
+      );
+
+      let plain_g = {
+        let need_p = gcd_need(la, lb, PLAIN);
+        let mut ws = vec![0; need_p];
+        gcd_in(lhs, rhs, la, lb, &mut ws, PLAIN)
+      };
+      assert_eq!(bigint::from_limbs(&plain_g, false), big_gcd(&big_a, &big_b));
+      let need_g = gcd_need(la, lb, t);
+      for fill in [Limb::MAX, 0] {
+        let mut work = vec![fill; need_g];
+        let got_g = gcd_in(lhs, rhs, la, lb, &mut work, t);
+        assert_eq!(got_g, plain_g, "hgcd gcd mismatch on ({big_a}, {big_b})");
+      }
+
+      let exact_l = big_lcm(&big_a, &big_b);
+      let expected_l = (exact_l <= max).then_some(exact_l);
+      let need_l = checked_lcm_need(la, lb, N, t);
+      for fill in [Limb::MAX, 0] {
+        let mut work = vec![fill; need_l];
+        let got_l = checked_lcm_bits_in(lhs, rhs, la, lb, full_bits, &mut work, t);
+        assert_eq!(
+          got_l.map(|v| bigint::from_limbs(&v, false)),
+          expected_l,
+          "hgcd lcm mismatch on ({big_a}, {big_b})"
+        );
+      }
+
+      let plain_ext = {
+        let need_p = extended_gcd_need(la, lb, PLAIN);
+        let mut ws = vec![0; need_p];
+        extended_gcd_in(lhs, rhs, la, lb, &mut ws, PLAIN)
+      };
+      assert_eq!(
+        (
+          bigint::from_limbs(&plain_ext.0, false),
+          bigint::from_limbs(&plain_ext.1, true),
+          bigint::from_limbs(&plain_ext.2, true),
+        ),
+        big_extended_gcd(&big_a, &big_b)
+      );
+      let need_e = extended_gcd_need(la, lb, t);
+      for fill in [Limb::MAX, 0] {
+        let mut work = vec![fill; need_e];
+        let got_ext = extended_gcd_in(lhs, rhs, la, lb, &mut work, t);
+        assert_eq!(
+          got_ext, plain_ext,
+          "hgcd extended_gcd mismatch on ({big_a}, {big_b})"
+        );
+      }
+
+      if !is_one(rhs) {
+        let plain_inv = {
+          let need_p = inv_mod_need(la, lb, PLAIN);
+          let mut ws = vec![0; need_p];
+          inv_mod_in(lhs, rhs, &mut ws, PLAIN)
+        };
+        assert_eq!(
+          plain_inv.map(|v| bigint::from_limbs(&v, false)),
+          big_a.modinv(&big_b)
+        );
+        let need_i = inv_mod_need(la, lb, t);
+        for fill in [Limb::MAX, 0] {
+          let mut work = vec![fill; need_i];
+          let got_inv = inv_mod_in(lhs, rhs, &mut work, t);
+          assert_eq!(
+            got_inv, plain_inv,
+            "hgcd inv_mod mismatch on ({big_a}, {big_b})"
+          );
+        }
+      }
+    }
+
+    /// Exercises recursive `hgcd`, `hgcd_subdiv_step`, `hgcd_adjust` (including the top-limb carry
+    /// case), `matrix_mul` (Strassen and eight-product), `matrix_col0_gt_col1`, and exact tie
+    /// preservation across `gcd_in`, `checked_lcm_bits_in`, `extended_gcd_in` and `inv_mod_in` in
+    /// 32 limbs on exact-need `Limb::MAX`-filled and zero-filled slices against `PLAIN` (Lehmer).
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn hgcd_matches_lehmer_and_preserves_ties() {
+      const N: usize = 32;
+      let mut rng = Rng(0x7a3c_3232);
+      let full_bits = B * N as u32;
+      let max = bigint::max(full_bits, false);
+
+      // Direct check that Strassen's 7-product `matrix_mul` and the 8-product schedule produce
+      // identical 2x2 products on multi-limb cofactor matrices.
+      {
+        let cap = hgcd_matrix_cap(16);
+        let mut buf_s = vec![0; 4 * cap];
+        let mut buf_8 = vec![0; 4 * cap];
+        let mut buf_m = vec![0; 4 * cap];
+        let (mut r_s, _) = init_hgcd_matrix(&mut buf_s, 16);
+        let (mut r_8, _) = init_hgcd_matrix(&mut buf_8, 16);
+        let (mut m_rhs, _) = init_hgcd_matrix(&mut buf_m, 16);
+        for k in 0..4 {
+          let (a0, a1, a2, a3) = (
+            (rng.limb() >> 2).max(1),
+            rng.limb() >> 2,
+            rng.limb() >> 2,
+            (rng.limb() >> 2).max(1),
+          );
+          r_s.m00[k] = a0;
+          r_s.m01[k] = a1;
+          r_s.m10[k] = a2;
+          r_s.m11[k] = a3;
+          r_8.m00[k] = a0;
+          r_8.m01[k] = a1;
+          r_8.m10[k] = a2;
+          r_8.m11[k] = a3;
+          m_rhs.m00[k] = (rng.limb() >> 2).max(1);
+          m_rhs.m01[k] = rng.limb() >> 2;
+          m_rhs.m10[k] = rng.limb() >> 2;
+          m_rhs.m11[k] = (rng.limb() >> 2).max(1);
+        }
+        r_s.n = 4;
+        r_8.n = 4;
+        m_rhs.n = 4;
+        let ws_len_s = matrix_mul_need_upto(cap, cap, LOWERED_HGCD[0]);
+        let ws_len_8 = matrix_mul_need_upto(cap, cap, LOWERED_HGCD[2]);
+        let mut ws_s = vec![Limb::MAX; ws_len_s];
+        let mut ws_8 = vec![Limb::MAX; ws_len_8];
+        matrix_mul(&mut r_s, &m_rhs, &mut ws_s, LOWERED_HGCD[0]);
+        matrix_mul(&mut r_8, &m_rhs, &mut ws_8, LOWERED_HGCD[2]);
+        assert_eq!(r_s.n, r_8.n);
+        assert_eq!(r_s.m00, r_8.m00);
+        assert_eq!(r_s.m01, r_8.m01);
+        assert_eq!(r_s.m10, r_8.m10);
+        assert_eq!(r_s.m11, r_8.m11);
+      }
+
+      let sets: &[Thresholds] = if cfg!(miri) {
+        &LOWERED_HGCD[..1]
+      } else {
+        &LOWERED_HGCD
+      };
+
+      for &t in sets {
+        // 1. Equal operands across lengths below and above `gcdext_long` and `gcd_long`.
+        let eq_lens: &[usize] = if cfg!(miri) {
+          &[7, 8, 12, 24]
+        } else {
+          &[1, 6, 7, 8, 9, 10, 12, 16, 24, 32]
+        };
+        for &len in eq_lens {
+          let v = rng.significant::<N>(len);
+          assert_hgcd_pair_matches_lehmer(&v, &v, t);
+        }
+
+        // 2. Constructed HGCD ties `(cu * g, cv * g)` with `g` both below and above
+        // `t.gcdext_long` / `t.gcd_long` (so ties surviving a subsequent failed HGCD call run),
+        // exercising both slot-0-last and slot-1-last reductions and odd/even `g`.
+        let wide_shift = 2 * B + 3;
+        let wide_q = BigInt::from(1u8) << wide_shift;
+        let wide_q1 = &wide_q + BigInt::from(1u8);
+        let mults: Vec<(BigInt, BigInt)> = if cfg!(miri) {
+          vec![
+            (BigInt::from(3u8), BigInt::from(2u8)),
+            (BigInt::from(2u8), BigInt::from(3u8)),
+            (BigInt::from(8u8), BigInt::from(5u8)),
+            (BigInt::from(5u8), BigInt::from(8u8)),
+            (wide_q1.clone(), wide_q.clone()),
+            (wide_q, wide_q1),
+          ]
+        } else {
+          vec![
+            (BigInt::from(2u8), BigInt::from(1u8)),
+            (BigInt::from(1u8), BigInt::from(2u8)),
+            (BigInt::from(3u8), BigInt::from(2u8)),
+            (BigInt::from(2u8), BigInt::from(3u8)),
+            (BigInt::from(5u8), BigInt::from(3u8)),
+            (BigInt::from(3u8), BigInt::from(5u8)),
+            (BigInt::from(8u8), BigInt::from(5u8)),
+            (BigInt::from(5u8), BigInt::from(8u8)),
+            (BigInt::from(13u8), BigInt::from(8u8)),
+            (BigInt::from(8u8), BigInt::from(13u8)),
+            (BigInt::from(34u8), BigInt::from(21u8)),
+            (BigInt::from(21u8), BigInt::from(34u8)),
+            (wide_q1.clone(), wide_q.clone()),
+            (wide_q, wide_q1),
+          ]
+        };
+        let g_lens: &[usize] = if cfg!(miri) {
+          &[8, 13]
+        } else {
+          &[6, 8, 10, 13, 18]
+        };
+        for &gn in g_lens {
+          for parity in [0, 1] {
+            let mut g_limbs = rng.significant::<N>(gn);
+            if parity == 0 {
+              g_limbs[0] |= 1;
+            } else {
+              g_limbs[0] &= !1;
+              if significant_limbs(&g_limbs) == 0 {
+                g_limbs[0] = 2.min(Limb::MAX);
+              }
+            }
+            let big_g = bigint::from_limbs(&g_limbs, false);
+            for (cu, cv) in &mults {
+              let (ua, va) = (cu * &big_g, cv * &big_g);
+              if ua <= max && va <= max {
+                let lhs: [Limb; N] = bigint::to_limbs_of(&ua, false).expect("fits");
+                let rhs: [Limb; N] = bigint::to_limbs_of(&va, false).expect("fits");
+                assert_hgcd_pair_matches_lehmer(&lhs, &rhs, t);
+              }
+            }
+          }
+        }
+
+        // 3. Explicit `hgcd_adjust` top-limb carry counterexample
+        // (`a' = 2^((p + 4) * B) + 2^(p * B) - 2`).
+        for p_ce in [3u32, 4, 5] {
+          let alpha = (BigInt::from(1u8) << (4 * B)) - BigInt::from(1u8);
+          let a_ce = ((&alpha * 2u8) << (p_ce * B))
+            + ((BigInt::from(1u8) << (p_ce * B)) - BigInt::from(1u8));
+          let b_ce = (&alpha * 3u8) << (p_ce * B);
+          if a_ce <= max && b_ce <= max {
+            let lhs: [Limb; N] = bigint::to_limbs_of(&a_ce, false).expect("fits");
+            let rhs: [Limb; N] = bigint::to_limbs_of(&b_ce, false).expect("fits");
+            assert_hgcd_pair_matches_lehmer(&lhs, &rhs, t);
+            assert_hgcd_pair_matches_lehmer(&rhs, &lhs, t);
+          }
+        }
+
+        // 4. Widest Fibonacci pair fitting in 32 limbs (both orders).
+        {
+          let (mut f0, mut f1) = (BigInt::from(1u8), BigInt::from(2u8));
+          while &f0 + &f1 <= max {
+            let next = &f0 + &f1;
+            f0 = f1;
+            f1 = next;
+          }
+          let a_fib: [Limb; N] = bigint::to_limbs_of(&f1, false).expect("fits");
+          let b_fib: [Limb; N] = bigint::to_limbs_of(&f0, false).expect("fits");
+          assert_hgcd_pair_matches_lehmer(&a_fib, &b_fib, t);
+          assert_hgcd_pair_matches_lehmer(&b_fib, &a_fib, t);
+        }
+
+        // 5. Large multi-limb quotient steps (backed-off `hgcd_subdiv_step` and outer fallback
+        // division) plus seeded random pairs across parity combinations.
+        let draws = if cfg!(miri) { 4 } else { 40 };
+        for i in 0..draws {
+          let la = t.gcdext_long + (i % (N - t.gcdext_long + 1));
+          let lb = if i % 4 == 0 {
+            (la / 2).max(1)
+          } else {
+            1 + (i * 5) % la
+          };
+          let mut lhs = rng.significant::<N>(la);
+          let mut rhs = rng.significant::<N>(lb);
+          match i % 3 {
+            0 => {
+              lhs[0] &= !1;
+              rhs[0] |= 1;
+              if significant_limbs(&lhs) == 0 {
+                lhs[la - 1] = 1;
+              }
+            }
+            1 => {
+              lhs[0] |= 1;
+              rhs[0] &= !1;
+              if significant_limbs(&rhs) == 0 {
+                rhs[lb - 1] = 1;
+              }
+            }
+            _ => {
+              lhs[0] |= 1;
+              rhs[0] |= 1;
+            }
+          }
+          assert_hgcd_pair_matches_lehmer(&lhs, &rhs, t);
+        }
       }
     }
 
@@ -4838,11 +5192,11 @@ macro_rules! limb_layer_tests {
         let nm_bound = neg_mod_bound(n, THRESHOLDS);
         let im_bound = inv_mod_bound(n, THRESHOLDS);
         let pm_bound = pow_mod_bound(n, THRESHOLDS);
-        assert!(mm_bound <= mul_mod_arrays(n) * n, "mul_mod arrays {n}");
-        assert!(am_bound <= add_mod_arrays(n) * n, "add_mod arrays {n}");
-        assert!(nm_bound <= neg_mod_arrays(n) * n, "neg_mod arrays {n}");
-        assert!(im_bound <= inv_mod_arrays(n) * n, "inv_mod arrays {n}");
-        assert!(pm_bound <= pow_mod_arrays(n) * n, "pow_mod arrays {n}");
+        assert!(mm_bound <= mul_mod_arrays(n).saturating_mul(n), "mul_mod arrays {n}");
+        assert!(am_bound <= add_mod_arrays(n).saturating_mul(n), "add_mod arrays {n}");
+        assert!(nm_bound <= neg_mod_arrays(n).saturating_mul(n), "neg_mod arrays {n}");
+        assert!(im_bound <= inv_mod_arrays(n).saturating_mul(n), "inv_mod arrays {n}");
+        assert!(pm_bound <= pow_mod_arrays(n).saturating_mul(n), "pow_mod arrays {n}");
         if n >= 1 {
           let cap = table_arrays(n) * n;
           let max_exp_bits = B.saturating_mul(n as u32);
@@ -4889,19 +5243,27 @@ macro_rules! limb_layer_tests {
           }
         }
       }
-      if bigint::tier().is_full() {
-        for n in (1024..=8192).step_by(37) {
+      if !cfg!(miri) {
+        let mut wide_ns: Vec<usize> = if bigint::tier().is_full() {
+          (1024..=8192).step_by(37).collect()
+        } else {
+          vec![1024, 2048, 4096, 8192]
+        };
+        wide_ns.extend([282, 283, 328, 329, 565, 566, 657, 658]);
+        wide_ns.sort_unstable();
+        wide_ns.dedup();
+        for n in wide_ns {
           let mm_bound = mul_mod_bound(n, THRESHOLDS);
           let am_bound = add_mod_bound(n, THRESHOLDS);
           let nm_bound = neg_mod_bound(n, THRESHOLDS);
           let im_bound = inv_mod_bound(n, THRESHOLDS);
           let pm_bound = pow_mod_bound(n, THRESHOLDS);
-          assert!(mm_bound <= mul_mod_arrays(n) * n);
-          assert!(am_bound <= add_mod_arrays(n) * n);
-          assert!(nm_bound <= neg_mod_arrays(n) * n);
-          assert!(im_bound <= inv_mod_arrays(n) * n);
-          assert!(pm_bound <= pow_mod_arrays(n) * n);
-          let cap = table_arrays(n) * n;
+          assert!(mm_bound <= mul_mod_arrays(n).saturating_mul(n));
+          assert!(am_bound <= add_mod_arrays(n).saturating_mul(n));
+          assert!(nm_bound <= neg_mod_arrays(n).saturating_mul(n));
+          assert!(im_bound <= inv_mod_arrays(n).saturating_mul(n));
+          assert!(pm_bound <= pow_mod_arrays(n).saturating_mul(n));
+          let cap = table_arrays(n).saturating_mul(n);
           let max_exp_bits = B.saturating_mul(n as u32);
           for mn in [1, n / 2, n - THRESHOLDS.division_halves, n] {
             assert!(mul_mod_need(n, n, mn, THRESHOLDS) <= mm_bound);
@@ -6960,6 +7322,101 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// Lowered half-GCD thresholds for signed `inv_mod_in` and negative-exponent `pow_mod_in`.
+    const LOWERED_SIGNED_HGCD: super::$unsigned::Thresholds = super::$unsigned::Thresholds {
+      karatsuba: 4,
+      square_karatsuba: 4,
+      low_product: 4,
+      toom4: 64,
+      square_toom4: 64,
+      toom3: 32,
+      square_toom3: 32,
+      division_halves: 4,
+      hensel_halves: 4,
+      whole_inverse: 4,
+      gcd_long: 8,
+      gcdext_long: 7,
+      hgcd: 4,
+      matrix_strassen: 2,
+    };
+
+    /// Exercises signed `inv_mod_in` and negative-exponent `pow_mod_in` under lowered half-GCD
+    /// thresholds in 24 limbs on exact-need `Limb::MAX`-filled and zero-filled slices across
+    /// positive and negative bases and moduli (including constructed half-GCD ties).
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn signed_modular_hgcd_in_exact_working_space() {
+      const N: usize = 24;
+      let mut rng = Rng(0x7a3c_5164);
+      let t = LOWERED_SIGNED_HGCD;
+      let exp_m1 = [Limb::MAX; N];
+      let exp_m5 = limbs::<N>(-5);
+
+      let mut pairs: Vec<([Limb; N], [Limb; N])> = Vec::new();
+      let draws = if cfg!(miri) { 3 } else { 14 };
+      for i in 0..draws {
+        let mut base = rng.signed::<N>();
+        let mut modulus = rng.signed::<N>();
+        if is_zero(&base) {
+          base[0] = 3.min(Limb::MAX);
+        }
+        if is_zero(&modulus) || mag_slice(&modulus).len < t.gcdext_long {
+          modulus[t.gcdext_long + (i % 6)] = (HIGH >> 1).max(1);
+        }
+        if i % 2 == 0 {
+          modulus[0] |= 1;
+        }
+        pairs.push((base, modulus));
+      }
+
+      // Constructed signed tie pair `(3 * g, -2 * g)` and `(-8 * g, -5 * g)` with `|g|` of 8 limbs.
+      let mut g_pos: [Limb; N] = [0; N];
+      g_pos[0] = 5.min(Limb::MAX);
+      g_pos[7] = 3.min(Limb::MAX);
+      let big_g = bigint::from_limbs(&g_pos, true);
+      for (cb, cm) in [(3i8, -2i8), (-3, 2), (-8, -5), (5, -8)] {
+        if let (Some(b_l), Some(m_l)) = (
+          bigint::to_limbs_of::<Limb, N>(&(&big_g * cb), true),
+          bigint::to_limbs_of::<Limb, N>(&(&big_g * cm), true),
+        ) {
+          pairs.push((b_l, m_l));
+        }
+      }
+
+      for (a, m) in &pairs {
+        let (ma, mm) = (mag_slice(a), mag_slice(m));
+        if ma.len == 0 || mm.len == 0 || mm.is_one() {
+          continue;
+        }
+        let big_a = bigint::from_limbs(a, true);
+        let big_m = bigint::from_limbs(m, true);
+        let m_abs = if big_m < BigInt::ZERO { -&big_m } else { big_m };
+        let expected_inv = big_inverse(&big_a, &m_abs);
+        let need_inv = super::$unsigned::inv_mod_need(ma.len, mm.len, t);
+        for fill in [Limb::MAX, 0] {
+          let mut work = vec![fill; need_inv];
+          let got = inv_mod_in(a, m, &mut work, t);
+          assert_eq!(got.map(|v| bigint::from_limbs(&v, true)), expected_inv);
+        }
+        let t_bits = lowest_one(m).unwrap_or(0);
+        for e in [&exp_m1, &exp_m5] {
+          let me = mag_slice(e);
+          let big_e = bigint::from_limbs(e, true);
+          let expected_pow = big_power(&big_a, &big_e, &m_abs);
+          let cap = super::$unsigned::table_arrays(N).saturating_mul(N);
+          let need_pow = pow_mod_need(ma, me, mm, t_bits, cap, t);
+          for fill in [Limb::MAX, 0] {
+            let mut work = vec![fill; need_pow];
+            let got_pow = pow_mod_in(a, e, m, cap, &mut work, t);
+            assert_eq!(got_pow.map(|v| bigint::from_limbs(&v, true)), expected_pow);
+          }
+        }
+      }
+    }
+
     /// Two's complement of `magnitude` in one more limb, which `mag_slice` reads back as a
     /// negative value of that magnitude.
     fn negated(magnitude: &[Limb]) -> Vec<Limb> {
@@ -7001,15 +7458,20 @@ macro_rules! limb_layer_tests {
       assert_eq!(mul_mod_arrays(0), 0);
       let widest = if cfg!(miri) { 64 } else { 1024 };
       let mut widths: Vec<usize> = (1..=widest).collect();
-      if bigint::tier().is_full() {
-        widths.extend((1024..=8192).step_by(37));
+      if !cfg!(miri) {
+        if bigint::tier().is_full() {
+          widths.extend((1024..=8192).step_by(37));
+        }
+        widths.extend([283, 329, 566, 658, 1024, 2048, 8192]);
+        widths.sort_unstable();
+        widths.dedup();
       }
       for n in widths {
         let mm_bound = mul_mod_bound(n, t);
         let am_bound = super::$unsigned::add_mod_bound(n, t);
         let pm_bound = super::$unsigned::pow_mod_bound(n, t);
-        assert!(mm_bound <= mul_mod_arrays(n) * n, "mul_mod arrays {n}");
-        let cap = super::$unsigned::table_arrays(n) * n;
+        assert!(mm_bound <= mul_mod_arrays(n).saturating_mul(n), "mul_mod arrays {n}");
+        let cap = super::$unsigned::table_arrays(n).saturating_mul(n);
         let ones = vec![1 as Limb; n];
         let minus_ones = negated(&ones);
         let operand = |negative: bool| {

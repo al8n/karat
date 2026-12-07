@@ -376,6 +376,51 @@ fn check_u65536() {
   let pow = both!(ModularOps::pow_mod(&a, &exp, &m));
   assert_eq!(both!(ModularOps::checked_pow_mod(&a, &exp, &m)), Some(pow));
   assert_eq!(pow.to_big(), a_big.modpow(&e_big, &m_big));
+
+  // Non-invertible 65536-bit pair sharing a 600-limb factor (`>= 566`, exercising half-GCD
+  // cosequence reduction ending in `gcd > 1`).
+  let mut g_limbs = [0u64; 1024];
+  g_limbs[0] = 0x1357_9bdf_2468_ace1;
+  g_limbs[599] = 0x0123_4567_89ab_cdef;
+  let big_g = U::from_limbs(g_limbs).to_big();
+  let (na_big, nm_big) = (&big_g * 5u8, &big_g * 8u8);
+  let (na, nm) = (U::from_big(&na_big), U::from_big(&nm_big));
+  assert_eq!(both!(ModularOps::inv_mod(&na, &nm)), None);
+  assert_eq!(both!(ModularOps::checked_inv_mod(&na, &nm)), None);
+}
+
+/// Checks `Uint<U16384, [u8; 2048]>` `inv_mod` and `checked_inv_mod` (2048 byte limbs, above the
+/// 566-limb half-GCD threshold) in the `Full` tier.
+#[inline(never)]
+fn check_u16384_bytes() {
+  type U16384Bytes = Uint<U16384, [u8; 2048]>;
+  let mut state = 0x7a3c_1638_4101_u64;
+  let mut m_limbs = [0u8; 2048];
+  let mut a_limbs = [0u8; 2048];
+  for (ml, al) in m_limbs.iter_mut().zip(&mut a_limbs) {
+    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+    *ml = (state >> 56) as u8;
+    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+    *al = (state >> 56) as u8;
+  }
+  m_limbs[0] |= 1;
+  m_limbs[2047] |= 0x80;
+  a_limbs[2047] &= 0x7f;
+  a_limbs[2047] |= 0x40;
+  let (m, a) = (
+    U16384Bytes::from_limbs(m_limbs),
+    U16384Bytes::from_limbs(a_limbs),
+  );
+  let (m_big, a_big) = (
+    bigint::from_limbs(m.as_limbs(), false),
+    bigint::from_limbs(a.as_limbs(), false),
+  );
+  let inv = both!(ModularOps::inv_mod(&a, &m));
+  assert_eq!(both!(ModularOps::checked_inv_mod(&a, &m)), inv);
+  assert_eq!(
+    inv.map(|v| bigint::from_limbs(v.as_limbs(), false)),
+    a_big.modinv(&m_big)
+  );
 }
 
 /// Checks the fourteen modular methods across 7 to 4096 bits in the default storage, and at 65536
@@ -406,6 +451,7 @@ fn widths_match_big_integers() {
     check_u4096(wide);
   }
   if tier().is_full() {
+    check_u16384_bytes();
     check_u65536();
   }
 }
