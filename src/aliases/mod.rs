@@ -1,18 +1,20 @@
-//! Aliases of [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`] for common widths.
+//! Aliases of [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`] and [`FixedBits`] for common
+//! widths.
 //!
-//! An alias is named after its sign and width, as the primitive integers are: `uN` is `Uint<UN>`
-//! and `iN` is `Int<UN>`, an integer of `N` bits in its default storage. `u0` to `u1024` and `i0`
-//! to `i1024` have an alias, but for the native widths 8, 16, 32, 64 and 128 bits, whose aliases
-//! would shadow the primitive types of the same name: such an integer is written `Uint<U8>`, which
-//! is `Uint<U8, u8>`. `u0` and `i0` hold only 0, in `[u64; 0]`, the default storage of zero bits,
-//! so they are zero-sized. An integer of 1 to 127 bits is stored in the smallest native integer
-//! that holds it, as the default storage is: `u7` is `Uint<U7, u8>` and `i24` is `Int<U24, i32>`.
-//! An integer of 129 to 1024 bits is stored in `[u64; ceil(N / 64)]`, the limbs that the default
-//! storage takes: `u144` is `Uint<U144, [u64; 3]>` and `i256` is `Int<U256, [u64; 4]>`. The widths
-//! of the wide storages of [`Decimal`](crate::Decimal), 192 to 1024 bits, every 64 bits, are among
-//! them. Beyond 1024 bits only `u2048`, `u4096`, `i2048` and `i4096` have an alias, each of which
-//! fills `N / 64` limbs of 64 bits. Any other width is written out, such as `Uint<U8192>` for its
-//! default storage, and so is any other storage, such as `Uint<U7, u16>`, `Uint<U256, [u8; 32]>` or
+//! An integer alias is named after its sign and width, as the primitive integers are: `uN` is
+//! `Uint<UN>` and `iN` is `Int<UN>`, an integer of `N` bits in its default storage. `u0` to
+//! `u1024` and `i0` to `i1024` have an alias, but for the native widths 8, 16, 32, 64 and 128
+//! bits, whose aliases would shadow the primitive types of the same name: such an integer is
+//! written `Uint<U8>`, which is `Uint<U8, u8>`. `u0` and `i0` hold only 0, in `[u64; 0]`, the
+//! default storage of zero bits, so they are zero-sized. An integer of 1 to 127 bits is stored in
+//! the smallest native integer that holds it, as the default storage is: `u7` is `Uint<U7, u8>`
+//! and `i24` is `Int<U24, i32>`. An integer of 129 to 1024 bits is stored in
+//! `[u64; ceil(N / 64)]`, the limbs that the default storage takes: `u144` is
+//! `Uint<U144, [u64; 3]>` and `i256` is `Int<U256, [u64; 4]>`. The widths of the wide storages of
+//! [`Decimal`](crate::Decimal), 192 to 1024 bits, every 64 bits, are among them. Beyond 1024 bits
+//! only `u2048`, `u4096`, `i2048` and `i4096` have an alias, each of which fills `N / 64` limbs of
+//! 64 bits. Any other width is written out, such as `Uint<U8192>` for its default storage, and so
+//! is any other storage, such as `Uint<U7, u16>`, `Uint<U256, [u8; 32]>` or
 //! `Uint<U256, [u128; 2]>`. A width that `typenum` has no constant for is computed, as in
 //! `Uint<Sum<U1024, U476>>` for 1500 bits.
 //!
@@ -24,15 +26,28 @@
 //! 16, 32, 64 and 128, whose names `core::num` already uses for its own types: its `NonZeroU8` is
 //! `NonZero<u8>`, a different type from `NonZeroUint<U8, NonZero<u8>>`.
 //!
+//! [`FixedBits`] has eighteen lowercase aliases in its default storage: [`b0`], [`b1`], [`b8`],
+//! [`b16`], [`b32`], [`b64`], [`b128`], [`b160`], [`b192`], [`b256`], [`b320`], [`b384`],
+//! [`b448`], [`b512`], [`b768`], [`b1024`], [`b2048`] and [`b4096`]. Unlike the integers, the
+//! native widths 8 to 128 have aliases too, since no primitive type is named `b8`; any other width
+//! is written out, as in `FixedBits<U24>`. Note the case difference from `typenum`'s type-level
+//! bits: lowercase [`b0`] and [`b1`] are value types (`FixedBits` of zero bits and of one bit),
+//! whereas uppercase [`typenum::B0`] and [`typenum::B1`] (exported in [`numo::typenum`](typenum))
+//! are `typenum`'s type-level bit types.
+//!
 //! The crate root re-exports every alias, so `numo::u7` and `numo::aliases::u7` are the same type,
-//! and so are `numo::NonZeroU7` and `numo::aliases::NonZeroU7`.
+//! and so are `numo::NonZeroU7`, `numo::aliases::NonZeroU7`, `numo::b256` and
+//! `numo::aliases::b256`.
 
 // The aliases follow the names of the primitive integers.
 #![allow(non_camel_case_types)]
 
-use typenum::{U, U0, U2048, U4096};
+use typenum::{
+  U, U0, U1, U8, U16, U32, U64, U128, U160, U192, U256, U320, U384, U448, U512, U768, U1024, U2048,
+  U4096,
+};
 
-use crate::{Int, NonZeroInt, NonZeroUint, Uint};
+use crate::{FixedBits, Int, NonZeroInt, NonZeroUint, Uint};
 
 /// Passes the aliases of the native storages to `$callback`. Each row is a sign, a native integer
 /// and the aliases that it stores, written `name nonzero_name = bits`: the integer alias and the
@@ -1161,6 +1176,60 @@ pub type NonZeroI2048 = NonZeroInt<U2048, [u64; 32]>;
 
 /// A non-zero signed 4096-bit integer, stored in `[u64; 64]` in two's complement.
 pub type NonZeroI4096 = NonZeroInt<U4096, [u64; 64]>;
+
+/// A 0-bit bit array, stored in `[u64; 0]`: it holds only `0x` and is zero-sized.
+pub type b0 = FixedBits<U0, [u64; 0]>;
+
+/// A 1-bit bit array, stored in a `u8`.
+pub type b1 = FixedBits<U1, u8>;
+
+/// An 8-bit bit array, stored in a `u8`.
+pub type b8 = FixedBits<U8, u8>;
+
+/// A 16-bit bit array, stored in a `u16`.
+pub type b16 = FixedBits<U16, u16>;
+
+/// A 32-bit bit array, stored in a `u32`.
+pub type b32 = FixedBits<U32, u32>;
+
+/// A 64-bit bit array, stored in a `u64`.
+pub type b64 = FixedBits<U64, u64>;
+
+/// A 128-bit bit array, stored in a `u128`.
+pub type b128 = FixedBits<U128, u128>;
+
+/// A 160-bit (20-byte) bit array, stored in `[u64; 3]`.
+pub type b160 = FixedBits<U160, [u64; 3]>;
+
+/// A 192-bit (24-byte) bit array, stored in `[u64; 3]`.
+pub type b192 = FixedBits<U192, [u64; 3]>;
+
+/// A 256-bit (32-byte) bit array, stored in `[u64; 4]`.
+pub type b256 = FixedBits<U256, [u64; 4]>;
+
+/// A 320-bit (40-byte) bit array, stored in `[u64; 5]`.
+pub type b320 = FixedBits<U320, [u64; 5]>;
+
+/// A 384-bit (48-byte) bit array, stored in `[u64; 6]`.
+pub type b384 = FixedBits<U384, [u64; 6]>;
+
+/// A 448-bit (56-byte) bit array, stored in `[u64; 7]`.
+pub type b448 = FixedBits<U448, [u64; 7]>;
+
+/// A 512-bit (64-byte) bit array, stored in `[u64; 8]`.
+pub type b512 = FixedBits<U512, [u64; 8]>;
+
+/// A 768-bit (96-byte) bit array, stored in `[u64; 12]`.
+pub type b768 = FixedBits<U768, [u64; 12]>;
+
+/// A 1024-bit (128-byte) bit array, stored in `[u64; 16]`.
+pub type b1024 = FixedBits<U1024, [u64; 16]>;
+
+/// A 2048-bit (256-byte) bit array, stored in `[u64; 32]`.
+pub type b2048 = FixedBits<U2048, [u64; 32]>;
+
+/// A 4096-bit (512-byte) bit array, stored in `[u64; 64]`.
+pub type b4096 = FixedBits<U4096, [u64; 64]>;
 
 #[cfg(test)]
 mod tests;

@@ -47,7 +47,7 @@ use serde_core::{
 };
 
 use super::{
-  Int, NonZeroInt, NonZeroUint, ParseBitsError, Saturating, Uint, Wrapping,
+  FixedBits, Int, NonZeroInt, NonZeroUint, ParseBitsError, Saturating, Uint, Wrapping,
   cast::{CastSource, CheckedTarget, try_cast},
 };
 use crate::{
@@ -506,6 +506,29 @@ macro_rules! wrapper_serde {
 
 wrapper_serde!(Wrapping, Saturating);
 
+#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+impl<B: FitsBits<R>, R: UintRepr> Serialize for FixedBits<B, R> {
+  /// Writes the bit array as `0x` and two lowercase hexadecimal digits for each byte of its width
+  /// (`0x` at zero bits), the text of [`Display`](fmt::Display), through `collect_str` in every
+  /// format and every storage.
+  #[inline]
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(self)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+impl<'de, B: FitsBits<R>, R: UintRepr> Deserialize<'de> for FixedBits<B, R> {
+  /// Reads the bit array from a fixed-width hexadecimal string (`0x` or `0X` followed by
+  /// `2 * BYTES` hexadecimal digits, with bits above `Bits` zero) through `deserialize_str` in
+  /// every format. Every non-string input is rejected with the fixed message
+  /// `expected a hexadecimal string`.
+  #[inline]
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    <Self as FixedHexCore>::read(deserializer, Token::new())
+  }
+}
+
 /// Writes the decimal text of `value`, the text of `Display`, through `collect_str`.
 fn serialize_decimal<T, S>(value: &T, serializer: S) -> Result<S::Ok, S::Error>
 where
@@ -902,7 +925,40 @@ helper! {
   read(CheckedTarget) with drive_fixed_hex, FixedHexOption;
 }
 
-helper_impls!(FixedHex for Uint: UintRepr, Int: IntRepr);
+impl<B: FitsBits<R>, R: UintRepr> FixedHexCore for FixedBits<B, R> {
+  #[inline]
+  fn write<S: Serializer>(&self, serializer: S, token: Token) -> Result<S::Ok, S::Error> {
+    <Uint<B, R> as FixedHexCore>::write(self.as_uint(), serializer, token)
+  }
+
+  #[inline]
+  fn write_option<S: Serializer>(
+    value: &Option<Self>,
+    serializer: S,
+    _: Token,
+  ) -> Result<S::Ok, S::Error> {
+    match value {
+      Some(bits) => serializer.serialize_some(&FixedHexSome(bits.as_uint())),
+      None => serializer.serialize_none(),
+    }
+  }
+
+  #[inline]
+  fn read<'de, D: Deserializer<'de>>(deserializer: D, token: Token) -> Result<Self, D::Error> {
+    <Uint<B, R> as FixedHexCore>::read(deserializer, token).map(Self::from_uint)
+  }
+
+  #[inline]
+  fn read_option<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    token: Token,
+  ) -> Result<Option<Self>, D::Error> {
+    <Uint<B, R> as FixedHexCore>::read_option(deserializer, token)
+      .map(|option| option.map(Self::from_uint))
+  }
+}
+
+helper_impls!(FixedHex for Uint: UintRepr, Int: IntRepr, FixedBits: UintRepr);
 helper_impls!(FixedHex for nonzero NonZeroUint: NonZeroUintRepr, NonZeroInt: NonZeroIntRepr);
 helper_impls!(FixedHex for natives u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
 
@@ -1434,10 +1490,54 @@ helper! {
   read(CheckedTarget + ByteBuffer) with drive_le_bytes, LeBytesOption;
 }
 
-helper_impls!(BeBytes for bytes Uint: UintRepr, Int: IntRepr);
+/// Implements [`BeBytesCore`] and [`LeBytesCore`] for [`FixedBits`] by passing through its inner
+/// [`Uint`].
+macro_rules! fixed_bits_bytes_helper {
+  ($($core:ident, $some:ident);+ $(;)?) => {$(
+    impl<B: FitsBits<R>, R: UintRepr, const M: usize> $core for FixedBits<B, R>
+    where
+      u8: LimbArray<B, Array = [u8; M]>,
+    {
+      #[inline]
+      fn write<S: Serializer>(&self, serializer: S, token: Token) -> Result<S::Ok, S::Error> {
+        <Uint<B, R> as $core>::write(self.as_uint(), serializer, token)
+      }
+
+      #[inline]
+      fn write_option<S: Serializer>(
+        value: &Option<Self>,
+        serializer: S,
+        _: Token,
+      ) -> Result<S::Ok, S::Error> {
+        match value {
+          Some(bits) => serializer.serialize_some(&$some(bits.as_uint())),
+          None => serializer.serialize_none(),
+        }
+      }
+
+      #[inline]
+      fn read<'de, D: Deserializer<'de>>(deserializer: D, token: Token) -> Result<Self, D::Error> {
+        <Uint<B, R> as $core>::read(deserializer, token).map(Self::from_uint)
+      }
+
+      #[inline]
+      fn read_option<'de, D: Deserializer<'de>>(
+        deserializer: D,
+        token: Token,
+      ) -> Result<Option<Self>, D::Error> {
+        <Uint<B, R> as $core>::read_option(deserializer, token)
+          .map(|option| option.map(Self::from_uint))
+      }
+    }
+  )+};
+}
+
+fixed_bits_bytes_helper!(BeBytesCore, BeBytesSome; LeBytesCore, LeBytesSome);
+
+helper_impls!(BeBytes for bytes Uint: UintRepr, Int: IntRepr, FixedBits: UintRepr);
 helper_impls!(BeBytes for bytes nonzero NonZeroUint: NonZeroUintRepr, NonZeroInt: NonZeroIntRepr);
 helper_impls!(BeBytes for natives u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
-helper_impls!(LeBytes for bytes Uint: UintRepr, Int: IntRepr);
+helper_impls!(LeBytes for bytes Uint: UintRepr, Int: IntRepr, FixedBits: UintRepr);
 helper_impls!(LeBytes for bytes nonzero NonZeroUint: NonZeroUintRepr, NonZeroInt: NonZeroIntRepr);
 helper_impls!(LeBytes for natives u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
 

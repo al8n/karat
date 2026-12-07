@@ -57,10 +57,10 @@
 
 use super::LeBytesCore;
 
-/// The integers that [`le_bytes`](self) writes and reads: [`Uint`](crate::Uint),
-/// [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint) and [`NonZeroInt`](crate::NonZeroInt)
-/// of up to 8192 bits, in every storage, the native integers from `u8` to `u128` and from `i8` to
-/// `i128`, and their `NonZero`.
+/// The types that [`le_bytes`](self) writes and reads: [`Uint`](crate::Uint),
+/// [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt) and
+/// [`FixedBits`](crate::FixedBits) of up to 8192 bits, in every storage, the native integers from
+/// `u8` to `u128` and from `i8` to `i128`, and their `NonZero`.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(

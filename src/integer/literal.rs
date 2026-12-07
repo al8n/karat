@@ -4,23 +4,23 @@
 //!
 //! The expansion follows [`dec!`](crate::dec): it defines a unit type that carries the text of the
 //! literal in [`LiteralText`], and reads the value from [`IntegerLiteral`], which [`Uint`],
-//! [`Int`], [`NonZeroUint`] and [`NonZeroInt`] over every inline storage, the ten native integers
-//! `u8` to `u128` and `i8` to `i128`, and [`Wrapping`] and [`Saturating`] of any of them implement
-//! for every such text. The type comes from the context or after `as`, and the text is read when
-//! the crate is compiled.
+//! [`Int`], [`NonZeroUint`], [`NonZeroInt`] and [`FixedBits`] over every inline storage, the ten
+//! native integers `u8` to `u128` and `i8` to `i128`, and [`Wrapping`] and [`Saturating`] of any of
+//! them implement for every such text. The type comes from the context or after `as`, and the text
+//! is read when the crate is compiled.
 
 use core::num::{IntErrorKind, NonZero, ParseIntError};
 
 use typenum::{U8, U16, U32, U64, U128};
 
-use super::{Int, NonZeroInt, NonZeroUint, Saturating, Uint, Wrapping};
+use super::{FixedBits, Int, NonZeroInt, NonZeroUint, Saturating, Uint, Wrapping};
 use crate::{decimal::LiteralText, int, width::FitsBits};
 
 /// The value of the literal `T` of [`n!`](crate::n) in this type, implemented by
-/// [`Uint`](crate::Uint), [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint) and
-/// [`NonZeroInt`](crate::NonZeroInt) over every inline storage, by `u8` to `u128` and `i8` to
-/// `i128`, and by [`Wrapping`](crate::Wrapping) and [`Saturating`](crate::Saturating) of any type
-/// that implements it.
+/// [`Uint`](crate::Uint), [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint),
+/// [`NonZeroInt`](crate::NonZeroInt) and [`FixedBits`](crate::FixedBits) over every inline storage,
+/// by `u8` to `u128` and `i8` to `i128`, and by [`Wrapping`](crate::Wrapping) and
+/// [`Saturating`](crate::Saturating) of any type that implements it.
 ///
 /// It is public because the expansion names it from another crate. It is not part of the API, and
 /// may change in any release.
@@ -346,6 +346,13 @@ impl<T: IntegerLiteral<L>, L> IntegerLiteral<L> for Saturating<T> {
   const VALUE: Self = Self(T::VALUE);
 }
 
+impl<B, R, L> IntegerLiteral<L> for FixedBits<B, R>
+where
+  Uint<B, R>: IntegerLiteral<L>,
+{
+  const VALUE: Self = Self::from_uint(<Uint<B, R> as IntegerLiteral<L>>::VALUE);
+}
+
 /// An integer literal, read and checked when the crate is compiled.
 ///
 /// `n!(1_000)` reads one Rust integer token (with an optional `-` before it) at the width `Bits`
@@ -406,27 +413,27 @@ impl<T: IntegerLiteral<L>, L> IntegerLiteral<L> for Saturating<T> {
 ///
 /// # The type
 ///
-/// [`Uint`](crate::Uint), [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint) and
-/// [`NonZeroInt`](crate::NonZeroInt) over every inline storage (the five native integer storages
-/// and the arrays of the five limb types) implement the literal, and so do the ten native integers
-/// `u8` to `u128` and `i8` to `i128` — so that a macro or an alias that may be either a native
-/// integer or a wide integer writes one form (though the language's own literal is shorter when
-/// the type is known to be native) — and [`Wrapping`](crate::Wrapping) and
-/// [`Saturating`](crate::Saturating) of any of those types.
+/// [`Uint`](crate::Uint), [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint),
+/// [`NonZeroInt`](crate::NonZeroInt) and [`FixedBits`](crate::FixedBits) over every inline storage
+/// (the five native integer storages and the arrays of the five limb types) implement the literal,
+/// and so do the ten native integers `u8` to `u128` and `i8` to `i128` — so that a macro or an
+/// alias that may be either a native integer or a wide integer writes one form (though the
+/// language's own literal is shorter when the type is known to be native) — and
+/// [`Wrapping`](crate::Wrapping) and [`Saturating`](crate::Saturating) of any of those types.
 ///
 /// The context gives the literal its type in a `const`, a `static`, a `let` with a type, a
 /// function argument, a struct, tuple or enum field, the return expression of a function, and an
 /// `&Self` operand of a method, as in `x.checked_add(&n!(5))`. It gives none with no expected
 /// type, as the receiver of a method, in code generic over the integer, and beside an operator or
-/// a comparison on either side (including on [`Wrapping`](crate::Wrapping) and
-/// [`Saturating`](crate::Saturating)): write `as Type` there.
+/// a comparison on either side (including on [`FixedBits`](crate::FixedBits),
+/// [`Wrapping`](crate::Wrapping) and [`Saturating`](crate::Saturating)): write `as Type` there.
 ///
 /// The type after `as` is written out: `Self` and a type parameter of the enclosing item do not
 /// compile there, because the macro names the type in a constant item of its own. Without `as`, a
 /// literal in a function that returns `Self` takes that type.
 ///
 /// ```
-/// use numo::{Wrapping, n, u7};
+/// use numo::{Wrapping, b256, n, u7};
 ///
 /// let count: u7 = n!(100);
 /// assert_eq!(count.checked_add(&n!(20)), Some(n!(120 as u7)));
@@ -435,6 +442,9 @@ impl<T: IntegerLiteral<L>, L> IntegerLiteral<L> for Saturating<T> {
 ///
 /// const WRAP: Wrapping<u7> = n!(100);
 /// assert_eq!(WRAP + n!(30 as Wrapping<u7>), n!(2 as Wrapping<u7>));
+///
+/// const MASK: b256 = n!(0xff);
+/// assert_eq!(MASK & n!(0x0f as b256), n!(0x0f as b256));
 /// ```
 ///
 /// Without the type of the binding, the literal has none:
@@ -467,7 +477,8 @@ impl<T: IntegerLiteral<L>, L> IntegerLiteral<L> for Saturating<T> {
 /// - `the literal is not an integer`, for a float, a string, a character, a boolean, or a number
 ///   with a suffix (`5u8`, `0X1F`);
 /// - `the integer literal is negative, and the type is unsigned`, for `-` before a number on
-///   [`Uint`](crate::Uint), [`NonZeroUint`](crate::NonZeroUint) or `u8` to `u128`, `-0` included;
+///   [`Uint`](crate::Uint), [`NonZeroUint`](crate::NonZeroUint), [`FixedBits`](crate::FixedBits)
+///   or `u8` to `u128`, `-0` included;
 /// - `the integer literal is out of range of the type`, for a value outside the range of `Bits`
 ///   bits (a hexadecimal literal such as `0xff` is the value 255, which is out of range of `i7`
 ///   and of `Int<U8>`, as in Rust);
