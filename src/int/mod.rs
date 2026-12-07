@@ -402,6 +402,42 @@ macro_rules! native {
         lhs.abs_diff(rhs)
       }
 
+      /// Greatest common divisor of `lhs` and `rhs`, by Stein's binary algorithm: `0` when both are
+      /// zero, and the other operand when one is zero.
+      pub(crate) const fn gcd(mut lhs: $uint, mut rhs: $uint) -> $uint {
+        if lhs == 0 {
+          return rhs;
+        }
+        if rhs == 0 {
+          return lhs;
+        }
+        let (za, zb) = (lhs.trailing_zeros(), rhs.trailing_zeros());
+        let shift = if za < zb { za } else { zb };
+        lhs >>= za;
+        rhs >>= zb;
+        while lhs != rhs {
+          if lhs < rhs {
+            (lhs, rhs) = (rhs, lhs);
+          }
+          lhs -= rhs;
+          lhs >>= lhs.trailing_zeros();
+        }
+        lhs << shift
+      }
+
+      /// Least common multiple of `lhs` and `rhs` if it is below `2^bits`, or `None` if it is
+      /// `2^bits` or more: `Some(0)` when either operand is zero. Requires `bits <= BITS` and both
+      /// values below `2^bits`.
+      pub(crate) const fn checked_lcm_bits(lhs: $uint, rhs: $uint, bits: u32) -> Option<$uint> {
+        if lhs == 0 || rhs == 0 {
+          return Some(0);
+        }
+        match (lhs / gcd(lhs, rhs)).checked_mul(rhs) {
+          Some(lcm) if fits_bits(lcm, bits) => Some(lcm),
+          _ => None,
+        }
+      }
+
       /// The smallest power of two at least `value`, wrapped to `bits` bits, and whether it is
       /// `2^bits` or more, as it is at zero bits, where the power of two of zero is one. Requires
       /// `bits <= BITS` and `value < 2^bits`.
@@ -1275,6 +1311,21 @@ macro_rules! native {
       #[inline]
       pub(crate) const fn abs_diff(lhs: $int, rhs: $int) -> $uint {
         lhs.abs_diff(rhs)
+      }
+
+      /// Greatest common divisor of `|lhs|` and `|rhs|` as an unsigned integer, which also holds
+      /// `|MIN|`: `0` when both are zero.
+      #[inline]
+      pub(crate) const fn gcd(lhs: $int, rhs: $int) -> $uint {
+        super::$uint::gcd(lhs.unsigned_abs(), rhs.unsigned_abs())
+      }
+
+      /// Least common multiple of `|lhs|` and `|rhs|` as an unsigned integer if it is below
+      /// `2^bits`, or `None` if it is `2^bits` or more: `Some(0)` when either operand is zero.
+      /// Requires `bits <= BITS` and both values within the range of `bits` bits.
+      #[inline]
+      pub(crate) const fn checked_lcm_bits(lhs: $int, rhs: $int, bits: u32) -> Option<$uint> {
+        super::$uint::checked_lcm_bits(lhs.unsigned_abs(), rhs.unsigned_abs(), bits)
       }
 
       /// `!value`: every bit flipped, which keeps the copies of the sign, or zero for zero bits.

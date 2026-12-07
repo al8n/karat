@@ -729,6 +729,19 @@ macro_rules! heap_storage {
       }
 
       #[inline]
+      fn gcd(&self, rhs: &Self, token: Token) -> Self {
+        uint(<[L; N] as UintCore>::gcd(self.borrow(), rhs.borrow(), token))
+      }
+
+      #[inline]
+      fn checked_lcm_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+        match <[L; N] as UintCore>::checked_lcm_bits(self.borrow(), rhs.borrow(), bits, token) {
+          Some(lcm) => Some(uint(lcm)),
+          None => None,
+        }
+      }
+
+      #[inline]
       fn is_multiple_of(&self, rhs: &Self, token: Token) -> bool {
         <[L; N] as UintCore>::is_multiple_of(self.borrow(), rhs.borrow(), token)
       }
@@ -878,6 +891,19 @@ macro_rules! heap_storage {
           rhs.borrow(),
           token,
         ))
+      }
+
+      #[inline]
+      fn gcd(&self, rhs: &Self, token: Token) -> Self {
+        uint(<[L; N] as IntCore>::gcd(self.borrow(), rhs.borrow(), token))
+      }
+
+      #[inline]
+      fn checked_lcm_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+        match <[L; N] as IntCore>::checked_lcm_bits(self.borrow(), rhs.borrow(), bits, token) {
+          Some(lcm) => Some(uint(lcm)),
+          None => None,
+        }
       }
 
       #[inline]

@@ -168,6 +168,47 @@ macro_rules! core_tests {
         }
       }
 
+      #[test]
+      fn gcd_and_lcm() {
+        let samples = bigint::thin(samples());
+        for &a in &samples {
+          let mag_a = core_tests!(@magnitude $sign a) as u128;
+          for &b in &samples {
+            let mag_b = core_tests!(@magnitude $sign b) as u128;
+            let (mut x, mut y) = (mag_a, mag_b);
+            while y != 0 {
+              (x, y) = (y, x % y);
+            }
+            assert_eq!(native::gcd(a, b) as u128, x, "gcd({a}, {b})");
+            let exact_lcm = if mag_a == 0 || mag_b == 0 {
+              Some(0u128)
+            } else {
+              (mag_a / x).checked_mul(mag_b)
+            };
+            for bits in [0, 1, <$int>::BITS - 1, <$int>::BITS] {
+              let fits = core_tests!(@fits_width $sign a, bits)
+                && core_tests!(@fits_width $sign b, bits);
+              if !fits {
+                continue;
+              }
+              let max = if bits == 0 {
+                0
+              } else if bits == 128 {
+                u128::MAX
+              } else {
+                (1u128 << bits) - 1
+              };
+              let expected = exact_lcm.filter(|&lcm| lcm <= max);
+              assert_eq!(
+                native::checked_lcm_bits(a, b, bits).map(|v| v as u128),
+                expected,
+                "lcm({a}, {b}) in {bits} bits"
+              );
+            }
+          }
+        }
+      }
+
       core_tests!(@sign_tests $sign $int);
     }
   )+};
@@ -263,6 +304,13 @@ macro_rules! core_tests {
   };
   (@to_u128 unsigned $a:ident) => {
     $a as u128
+  };
+
+  (@fits_width signed $a:ident, $bits:ident) => {
+    native::fits_bits($a, $bits)
+  };
+  (@fits_width unsigned $a:ident, $bits:ident) => {
+    native::fits_bits($a, $bits)
   };
 
   // 128-bit values at and beyond the limits of every narrower type.
