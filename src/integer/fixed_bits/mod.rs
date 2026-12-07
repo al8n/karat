@@ -192,6 +192,18 @@ impl<B, R> FixedBits<B, R> {
   }
 }
 
+crate::view::transparent_views!(
+  impl<B, R> FixedBits<B, R> => Uint<B, R>;
+  doc:
+    imports = "FixedBits, typenum::U7, u7",
+    ty = "FixedBits<U7>",
+    inner_ty = "u7",
+    a = "u7::new(5)",
+    b = "u7::new(9)",
+    wrap_a = "FixedBits::from_uint(u7::new(5))",
+    wrap_b = "FixedBits::from_uint(u7::new(9))"
+);
+
 impl<B, R> From<Uint<B, R>> for FixedBits<B, R> {
   #[inline]
   fn from(value: Uint<B, R>) -> Self {

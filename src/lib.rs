@@ -855,6 +855,7 @@ mod sample;
 #[cfg(feature = "serde")]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
+mod view;
 mod width;
 
 /// The items that the expansions of [`dec!`] and [`n!`] name from the crate that calls them. They

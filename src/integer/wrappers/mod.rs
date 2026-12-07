@@ -296,6 +296,30 @@ wrapper_traits!(
   Saturating: Debug, Display, Binary, Octal, LowerHex, UpperHex, LowerExp, UpperExp,
 );
 
+crate::view::transparent_views!(
+  impl<T> Wrapping<T> => T;
+  doc:
+    imports = "Wrapping, u7",
+    ty = "Wrapping<u7>",
+    inner_ty = "u7",
+    a = "u7::new(5)",
+    b = "u7::new(9)",
+    wrap_a = "Wrapping(u7::new(5))",
+    wrap_b = "Wrapping(u7::new(9))"
+);
+
+crate::view::transparent_views!(
+  impl<T> Saturating<T> => T;
+  doc:
+    imports = "Saturating, u7",
+    ty = "Saturating<u7>",
+    inner_ty = "u7",
+    a = "u7::new(5)",
+    b = "u7::new(9)",
+    wrap_a = "Saturating(u7::new(5))",
+    wrap_b = "Saturating(u7::new(9))"
+);
+
 /// The largest (`max == true`) or smallest (`max == false`) unsigned value of `bits` bits in the
 /// inline storage of `R`, built without reading an inherent constant so every storage `R` has the
 /// saturating operators.
