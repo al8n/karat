@@ -986,6 +986,84 @@ pub trait SignedMath: Sealed + Sized {
   int_math_table!(trait_items![]);
 }
 
+/// The arithmetic modulo a modulus: the remainder, the sum, the difference, the negation, the
+/// product, the power and the inverse, with a checked form of each.
+///
+/// Every method computes over mathematical integers: the operands may be any values of the type,
+/// including values at or above `modulus`, and every defined result is the unique value in
+/// `0..modulus` congruent to the exact result:
+///
+/// | Plain method | Checked form | Result (`modulus > 0`) |
+/// |---|---|---|
+/// | [`reduce_mod`] | [`checked_reduce_mod`] | `self mod modulus` |
+/// | [`add_mod`] | [`checked_add_mod`] | `(self + rhs) mod modulus` |
+/// | [`sub_mod`] | [`checked_sub_mod`] | `(self - rhs) mod modulus` |
+/// | [`neg_mod`] | [`checked_neg_mod`] | `(-self) mod modulus` |
+/// | [`mul_mod`] | [`checked_mul_mod`] | `(self * rhs) mod modulus` |
+/// | [`pow_mod`] | [`checked_pow_mod`] | `self^exp mod modulus` (`self^0 == 1` if `modulus > 1`) |
+/// | [`inv_mod`] | [`checked_inv_mod`] | `Some(x)` with `self * x == 1` (`None` if `gcd != 1`) |
+///
+/// A zero modulus has no residues: the seven plain methods panic in every build with the message
+/// of the native remainder, and each `checked_*` form returns `None`, matching
+/// [`rem_euclid`](IntegerMath::rem_euclid) and
+/// [`checked_rem_euclid`](CheckedOps::checked_rem_euclid).
+/// `x.checked_mul_mod(&y, &m).unwrap_or(ZERO)` gives the EVM's `MULMOD`, which returns zero at a
+/// zero modulus. At `modulus == 1` every residue is zero, so every method returns zero (`0^0`
+/// included) and [`inv_mod`] returns `Some(0)`, since `gcd(self, 1) == 1`.
+///
+/// [`Uint`] implements this trait for every storage, with the results of the inherent `const fn`s
+/// of the same names, which a concrete inline type reaches without importing this trait, also in
+/// constant contexts.
+///
+/// The execution time and memory access patterns of these methods depend on the operand values —
+/// in particular, [`pow_mod`] indexes its precomputed window table by bits of the exponent — so
+/// none of them is suitable for secret inputs such as cryptographic private keys; use
+/// `crypto-bigint` for constant-time modular arithmetic.
+///
+/// ```
+/// use numo::{BitWidth, ModularOps, Uint, u7};
+///
+/// fn power<B: BitWidth>(base: Uint<B>, exp: Uint<B>, modulus: Uint<B>) -> Uint<B> {
+///   base.pow_mod(&exp, &modulus)
+/// }
+///
+/// // Modulo the prime 101, the power `p - 1` is one, and `p - 2` the inverse.
+/// let p = u7::new(101);
+/// assert_eq!(power(u7::new(3), u7::new(100), p), u7::ONE);
+/// assert_eq!(u7::new(3).pow_mod(&u7::new(99), &p), u7::new(34));
+/// assert_eq!(u7::new(3).inv_mod(&p), Some(u7::new(34)));
+/// assert_eq!(u7::new(100).add_mod(&u7::new(100), &p), u7::new(99));
+/// assert_eq!(u7::new(2).inv_mod(&u7::new(100)), None);
+/// // An operand need not be below the modulus.
+/// assert_eq!(u7::MAX.mul_mod(&u7::MAX, &u7::new(10)), u7::new(9));
+/// // A zero modulus has no residues: the checked forms return `None`.
+/// assert_eq!(u7::new(5).checked_mul_mod(&u7::new(6), &u7::ZERO), None);
+/// assert_eq!(
+///   u7::new(5).checked_mul_mod(&u7::new(6), &u7::ZERO).unwrap_or(u7::ZERO),
+///   u7::ZERO
+/// );
+/// ```
+///
+/// This trait is sealed and cannot be implemented outside this crate.
+///
+/// [`reduce_mod`]: Self::reduce_mod
+/// [`checked_reduce_mod`]: Self::checked_reduce_mod
+/// [`add_mod`]: Self::add_mod
+/// [`checked_add_mod`]: Self::checked_add_mod
+/// [`sub_mod`]: Self::sub_mod
+/// [`checked_sub_mod`]: Self::checked_sub_mod
+/// [`neg_mod`]: Self::neg_mod
+/// [`checked_neg_mod`]: Self::checked_neg_mod
+/// [`mul_mod`]: Self::mul_mod
+/// [`checked_mul_mod`]: Self::checked_mul_mod
+/// [`pow_mod`]: Self::pow_mod
+/// [`checked_pow_mod`]: Self::checked_pow_mod
+/// [`inv_mod`]: Self::inv_mod
+/// [`checked_inv_mod`]: Self::checked_inv_mod
+pub trait ModularOps: Sealed + Sized {
+  modular_table!(Uint, trait_items![]);
+}
+
 /// The bit counts, the highest and the lowest one and their isolation, the bit reversal, the
 /// rotations, the unbounded and exact shifts, and the bit at an index, at the width `Bits`.
 ///
@@ -1876,6 +1954,10 @@ impl<B: FitsBits<R>, R: UintRepr> UnsignedMath for Uint<B, R> {
 
 impl<B: FitsBits<R>, R: IntRepr> SignedMath for Int<B, R> {
   int_math_table!(generic_items![]);
+}
+
+impl<B: FitsBits<R>, R: UintRepr> ModularOps for Uint<B, R> {
+  modular_table!(Uint, generic_items![]);
 }
 
 // The bit methods read no constant either, so they need only the storage trait.

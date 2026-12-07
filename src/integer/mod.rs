@@ -16,8 +16,8 @@ pub use float::IntegerFloat;
 pub use traits::{
   ArrayInteger, CheckedOps, ConstFixedInteger, ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd,
   FixedInteger, FixedNonZero, FromLimbs, IntegerAssign, IntegerBits, IntegerMath, IntegerNonZero,
-  IntegerOne, NativeInteger, NonZeroLimits, NonZeroOf, OverflowingOps, SaturatingOps, SignedBits,
-  SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, UncheckedOps, UnsignedBits,
+  IntegerOne, ModularOps, NativeInteger, NonZeroLimits, NonZeroOf, OverflowingOps, SaturatingOps,
+  SignedBits, SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, UncheckedOps, UnsignedBits,
   UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WrappingOps,
 };
 
@@ -45,6 +45,8 @@ mod bytes;
 mod digits;
 #[macro_use]
 mod float;
+#[macro_use]
+mod modular;
 #[macro_use]
 mod nonzero;
 mod cast;
@@ -1888,6 +1890,7 @@ macro_rules! array_integers {
       uint_wide_table!(inherent_items![unsigned, $lower, &]);
       integer_math_table!(inherent_items![unsigned, $lower, &, Uint<B, [$limb; N]>]);
       uint_math_table!(inherent_items![unsigned, $lower, &]);
+      modular_table!(Uint, inherent_items![unsigned, $lower, &]);
       integer_bits_table!(inherent_items![unsigned, $lower, &]);
       uint_bits_table!(inherent_items![unsigned, $lower, &, Int<B, [$limb; N]>]);
       bitwise_table!(inherent_items![unsigned, $lower, &]);
@@ -2649,6 +2652,7 @@ macro_rules! native_integers {
       uint_wide_table!(inherent_items![$uint]);
       integer_math_table!(inherent_items![$uint, Uint<B, $uint>]);
       uint_math_table!(inherent_items![$uint]);
+      modular_table!(Uint, inherent_items![$uint]);
       integer_bits_table!(inherent_items![$uint]);
       uint_bits_table!(inherent_items![$uint, Int<B, $int>]);
       bitwise_table!(inherent_items![$uint]);
