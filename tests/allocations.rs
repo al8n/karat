@@ -1948,10 +1948,9 @@ mod working_space {
     let inline_b = black_box(Inline::from_limbs([3, 1, 0, 0]));
     allocates!(INLINE_WORK, INLINE_WORK; &inline_a / &inline_b);
     allocates!(INLINE_WORK, INLINE_WORK; &inline_a % &inline_b);
-    assert!(
-      allocates!(INLINE_WORK, INLINE_WORK; <Inline as CheckedOps>::checked_div(&inline_a, &inline_b))
-        .is_some()
-    );
+    let checked =
+      allocates!(INLINE_WORK, INLINE_WORK; CheckedOps::checked_div(&inline_a, &inline_b));
+    assert!(checked.is_some());
     assert!(allocates!(0, 0; inline_a.checked_div(&inline_b)).is_some());
 
     let inline32_a = black_box(Inline4096::from_limbs(limbs_at(32, 3)));

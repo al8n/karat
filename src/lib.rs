@@ -427,9 +427,9 @@
 //! `numo_work_stack` in `RUSTFLAGS` follows the same convention as `getrandom`'s backend cfg
 //! (including if `rustc` begins checking `--cfg` arguments in other crates of a build).
 //!
-//! Enabling `small-stack` obeys Cargo feature unification across the build graph: if any crate turns
-//! `small-stack` on with `std` or `alloc`, trait and operator calls on **every** crate's inline
-//! array integers above `WORK_STACK` place working space on the heap. Libraries should leave
+//! Enabling `small-stack` obeys Cargo feature unification across the build graph: if any crate
+//! turns `small-stack` on with `std` or `alloc`, trait and operator calls on **every** crate's
+//! inline array integers above `WORK_STACK` place working space on the heap. Libraries should leave
 //! `small-stack` off and let the binary choose it; code that must never allocate can call the
 //! inherent `const fn` methods or set `numo_work_stack = "max"`. Under either target default,
 //! integers of at most 256 bits and all decimals never allocate working space.
@@ -441,9 +441,10 @@
 //!
 //! | Operation | Working space (at most) | Results | Heap spill (64 KiB) | Heap spill (1 KiB) |
 //! |---|---|---|---|---|
-//! | `*`, `overflowing_mul`, `widening_mul` | 5 arrays (plain fallback: 0) | 1–2 | never (up to 65536 bits) | from 2048 bits |
-//! | `pow`, `overflowing_pow`, `checked_pow` | 7 arrays (plain fallback: 4) | 1 | never (up to 65536 bits) | from 4096 bits |
-//! | `/`, `%`, rounded/exact divisions, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | from 4096 bits |
+//! | `*`, `overflowing_mul` | 4 arrays (plain fallback: 0) | 1 | never (up to 65536 bits) | above 2048 bits |
+//! | `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
+//! | `pow`, `overflowing_pow`, `checked_pow` | 7 arrays (plain fallback: 4) | 1 | never (up to 65536 bits) | from 2048 bits |
+//! | `/`, `%`, checked/Euclidean/rounded divisions, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //!
 //! # `typenum`
 //!

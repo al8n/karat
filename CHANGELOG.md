@@ -197,11 +197,9 @@ FEATURES
   operand, the left one of two. A method builds only the integers that it returns, none when it
   returns `None` or an error, and one that takes its integer by value, as the casts between the
   signs do, stores its result in that allocation, while a cast, such as `checked_cast`, builds its
-  target from the words of the source and frees a source given by value. A method builds only the
-  integers that it returns, none when it returns `None` or an error, and — when `std` or `alloc` is
-  enabled — at most one temporary block of working space freed before returning when
-  multiplication, division, remainder, or exponentiation exceeds `WORK_STACK` bytes. `From` moves a
-  `Box<[L; N]>` out of an integer, and into one whose width fills the
+  target from the words of the source and frees a source given by value; when `std` or `alloc` is
+  enabled, operations whose working space exceeds `WORK_STACK` bytes allocate at most one
+  temporary working-space block and free it before returning. `From` moves a `Box<[L; N]>` out of an integer, and into one whose width fills the
   array, without a copy, and `ArrayInteger` reads and builds the limbs. serde writes and reads a
   boxed integer as the inline integer of its width. `Rc<[L; N]>` and, on a target with atomic
   pointers, `Arc<[L; N]>` are storages too, read-only: a clone shares the value, a method makes at

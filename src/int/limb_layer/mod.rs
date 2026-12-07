@@ -6145,8 +6145,8 @@ macro_rules! limb_layer {
       }
     }
 
-    /// `checked_div_exact_bits` placing working space according to `place`. Requires `bits <= B * N`
-    /// and both values within that range.
+    /// `checked_div_exact_bits` placing working space according to `place`. Requires
+    /// `bits <= B * N` and both values within that range.
     pub(crate) fn checked_div_exact_bits_at<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
