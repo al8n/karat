@@ -31,7 +31,7 @@ do.
 | Family | Status |
 |---|---|
 | `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers | Available |
-| `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any bit width | Any width in a native integer of up to 128 bits or in limbs of 8, 16, 32, 64 or 128 bits, and with the `std` or the `alloc` feature in a `Box`, updated in place, or shared in an `Rc`, an `Arc` or a `triomphe::Arc`, with a default storage, the aliases `u0`–`u1024` and `i0`–`i1024`, constants, checked construction, also from slices of limbs, comparison, also with the native integers both ways, hashing, the text of the native integers, parsed in every radix and written in decimal, binary, octal, hexadecimal and scientific notation, the bytes in either order, in arrays whose length is part of the type or in slices and buffers, with the byte order of whole bytes, the arithmetic of the native integers in every overflow form with the operators, division, powers, roots and logarithms included, the bit operations and shifts with their operators, the casts between any widths and signs and with the native integers, with `From` and `TryFrom` by direction, the conversions with `f64` and `f32`, truncating, saturating, rounded by a mode or exact, with `From` where lossless, serde, as numbers up to 128 bits and decimal strings above, with helpers for decimal strings, Ethereum quantities, fixed-width hexadecimal, reading by type, bytes in either order and ruint's form, and generic traits |
+| `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any bit width | Any width in a native integer of up to 128 bits or in limbs of 8, 16, 32, 64 or 128 bits, and with the `std` or the `alloc` feature in a `Box`, updated in place, or shared in an `Rc`, an `Arc` or a `triomphe::Arc`, with a default storage, the aliases `u0`–`u1024` and `i0`–`i1024`, constants, checked construction, also from slices of limbs, comparison, also with the native integers both ways, hashing, the text of the native integers, parsed in every radix and written in decimal, binary, octal, hexadecimal and scientific notation, the bytes in either order, in arrays whose length is part of the type or in slices and buffers, with the byte order of whole bytes, the arithmetic of the native integers in every overflow form with the operators, division, powers, roots, logarithms, greatest common divisor, least common multiple and extended greatest common divisor included, the bit operations and shifts with their operators, the casts between any widths and signs and with the native integers, with `From` and `TryFrom` by direction, the conversions with `f64` and `f32`, truncating, saturating, rounded by a mode or exact, with `From` where lossless, serde, as numbers up to 128 bits and decimal strings above, with helpers for decimal strings, Ethereum quantities, fixed-width hexadecimal, reading by type, bytes in either order and ruint's form, and generic traits |
 | `NonZeroUint<Bits, Repr>` and `NonZeroInt<Bits, Repr>`: non-zero integers of any bit width | Any width in the native `NonZero` of a native integer, whose niche makes `Option` free, or in limbs, or over a heap storage, whose pointer keeps `Option` free, with the aliases `NonZeroU1`–`NonZeroU1024` and `NonZeroI1`–`NonZeroI1024`, the methods of the native `NonZero` integers, the byte order of whole bytes, the division of `Uint` by `NonZeroUint`, which cannot panic, `TryFrom` of the integer, the conversions with the native `NonZero` integers by direction, the casts into any integer and, checking for zero, from any integer, serde as their integers, and generic traits |
 | Floating-point types for standard formats such as `f16`, `bf16` and `f128` | Planned |
 | Atomic versions of the integer types | Planned |
@@ -330,7 +330,8 @@ method builds only the integers that it returns, none when it returns `None` or 
 that takes its integer by value, as the casts between the signs do, stores its result in that
 allocation, while a cast, such as `checked_cast`, builds its target from the words of the source and
 frees a source given by value. Results cross the stack by value, while multiplication, division,
-remainder, and exponentiation move working space larger than `WORK_STACK` (default `1024` bytes on
+remainder, exponentiation, greatest common divisor, least common multiple, and extended greatest
+common divisor move working space larger than `WORK_STACK` (default `1024` bytes on
 `target_os = "none"` / `"espidf"`, `65_536` bytes elsewhere, overridable via
 `--cfg numo_work_stack="..."`) onto the heap when `std` or `alloc` is enabled; `small-stack`
 extends the same limit to inline array integers' operators and trait methods. `From` moves a
@@ -366,7 +367,9 @@ assert_eq!(sum.to_string(), "8");
   multiplication, negation, division, remainder and exponentiation in the `checked_*`,
   `wrapping_*`, `overflowing_*`, `saturating_*` and `strict_*` forms that the native integers have,
   the Euclidean, rounded and exact division, the next multiple, the square root and the root of
-  any degree, the logarithms, the midpoint and the absolute difference, `carrying_mul` and
+  any degree, the logarithms, the midpoint, the absolute difference, `gcd`, `lcm`, `checked_lcm`,
+  and `extended_gcd` (`Int` at every width and `Uint` at every width except one bit),
+  `carrying_mul` and
   `carrying_mul_add`, the low and the high half of `self * rhs + carry + add`, whose low half for
   `Int` is the `Uint` of the same width, `carrying_add`, `borrowing_sub`, `is_multiple_of` and the
   next power of two for `Uint`, and `abs` and its forms, `unsigned_abs`, `signum`, `checked_isqrt`,
@@ -379,9 +382,11 @@ assert_eq!(sum.to_string(), "8");
   `u512`. The operators `+`, `-` and `*`, their compound assignments, `-` for `Int`, `Sum` and
   `Product` panic or wrap on overflow as `overflow-checks` decides, as for the native integers, and
   so do `pow`, `next_multiple_of` and `next_power_of_two`; `/` and `%` and their compound
-  assignments, like the division methods, panic on a zero divisor and on overflow in every build.
-  Every panic reports the caller, as the operators of the native integers do, but that of `pow`,
-  which reports a line in `core` as the native `pow` does.
+  assignments, like the division methods, and an overflowing `lcm` panic in every build.
+  `gcd`, `lcm`, `checked_lcm` and `extended_gcd` run in variable time; for secret values, use a
+  constant-time crate such as `crypto-bigint`. Every panic reports the caller, as the operators of
+  the native integers do, but that of `pow`, which reports a line in `core` as the native `pow`
+  does.
 - The bit operations of the native integers at the width `Bits`, as `const fn`s: the counts of
   ones and zeros, leading and trailing, the highest and the lowest one and their isolation, the
   bit reversal, the rotations, the shifts in every overflow form, the unbounded shifts and the exact
@@ -475,12 +480,32 @@ assert_eq!(sum.to_string(), "8");
   `SignedFixedInteger` have the methods of each sign, `NativeInteger`, `ArrayInteger`, with the
   slices of limbs, and `FromLimbs` the construction of each kind, the arithmetic traits
   `OverflowingOps`, `CheckedOps`, `WrappingOps`, `SaturatingOps`, `StrictOps` and `UncheckedOps` the
-  arithmetic, `IntegerMath`, `UnsignedMath` and `SignedMath` the functions without an overflow
-  prefix, such as `pow`, `isqrt` and `ilog10`, `IntegerBits`, `UnsignedBits` and `SignedBits` the
+  arithmetic, `IntegerMath`, `ExtendedGcd`, `UnsignedMath` and `SignedMath` the functions without
+  an overflow prefix, such as `pow`, `isqrt`, `ilog10`, `gcd`, `lcm` and `extended_gcd`,
+  `IntegerBits`, `UnsignedBits` and `SignedBits` the
   bit operations, `IntegerBytes`, `ByteArray`, `FromByteArray` and `IntegerByteOrder` the bytes,
   `CheckedCastFrom`, `BoundedCastFrom`, `WidenFrom` and `TruncateFrom`, which the target implements,
   the casts, and `IntegerFloat` the conversions with the floats; with the bound `B: BitWidth`, such
   code uses `Uint<B>` and `Int<B>` for any width from 0 to 65536 bits.
+
+```rust
+use numo::{ExtendedGcd, i7, i256, u7, u256};
+
+const GCD: u7 = u7::new(12).gcd(&u7::new(42));
+assert_eq!(GCD, u7::new(6));
+assert_eq!(u7::new(12).lcm(&u7::new(42)), u7::new(84));
+assert_eq!(i7::MIN.gcd(&i7::ZERO), u7::new(64));
+
+fn bezout<T: ExtendedGcd>(a: &T, b: &T) -> (T::Magnitude, T::Coefficient, T::Coefficient) {
+  a.extended_gcd(b)
+}
+
+assert_eq!(bezout(&i7::new(-12), &i7::new(42)), (u7::new(6), i7::new(3), i7::ONE));
+assert_eq!(
+  u256::from(35u64).extended_gcd(&u256::from(15u64)),
+  (u256::from(5u64), i256::from(1), i256::from(-2)),
+);
+```
 - A width that its storage cannot hold, `2^32` bits or more, or a width written with leading zero
   bits, which no `typenum` constant or operator gives, is rejected during type checking, and so is a
   width of more than 65536 bits without an explicit storage.

@@ -381,16 +381,21 @@ FEATURES
     both widths, in its default storage: `u256` by `u256` is a `u512`.
   - The division and the remainder, rounded toward zero and Euclidean, in the `overflowing_*`,
     `checked_*`, `wrapping_*` and `strict_*` forms, and `saturating_div`, the exponentiation in
-    every form, and the integer functions of the native integers without an overflow prefix, as
-    `const fn`s of every storage: `pow`, `div_euclid`, `rem_euclid`, `div_floor`, `div_ceil`,
-    `next_multiple_of` and `checked_next_multiple_of`, `div_exact` and `checked_div_exact`, `isqrt`,
-    the root of any degree `nth_root` and `checked_nth_root`, rounded toward zero, `ilog`, `ilog2`
-    and `ilog10` and their checked forms, `midpoint`, rounded toward zero, and `abs_diff`, which for
-    `Int` returns the `Uint` of the same width; `is_multiple_of` and `next_power_of_two` with its
-    checked and wrapping forms for `Uint`, and `checked_isqrt` for `Int`. They compute the results
+    every form, and the integer functions without an overflow prefix, as `const fn`s of every
+    storage: `pow`, `div_euclid`, `rem_euclid`, `div_floor`, `div_ceil`, `next_multiple_of` and
+    `checked_next_multiple_of`, `div_exact` and `checked_div_exact`, `isqrt`, the root of any degree
+    `nth_root` and `checked_nth_root`, rounded toward zero, `ilog`, `ilog2` and `ilog10` and their
+    checked forms, `midpoint`, rounded toward zero, `abs_diff`, `gcd`, `lcm` and `checked_lcm`,
+    which for `Int` return the `Uint` of the same width, and `extended_gcd`, which returns
+    `(gcd, x, y)` with Euclidean Bézout coefficients `x` and `y` in the `Int` of the same width and
+    storage size, at every width for `Int` and at every width except one bit for `Uint` (as one
+    signed bit holds only -1 and 0); `is_multiple_of` and `next_power_of_two` with its checked and
+    wrapping forms for `Uint`, and `checked_isqrt` for `Int`. They compute the results
     of the native integers at the width `Bits`, including `MIN / -1`, which overflows at every
     width, and the powers at zero bits and at one signed bit, which hold no one, so that `pow(0)`
-    overflows there. A zero divisor, `MIN / -1` in the strict, Euclidean and rounded division, the
+    overflows there. A zero divisor, `MIN / -1` in the strict, Euclidean and rounded division, an
+    overflowing `lcm` (which panics with the message of `strict_mul`, after freeing any temporary
+    heap working space, as a wrapped multiple divides neither operand), the
     square root or a root of even degree of a negative value, a root of degree zero, and a logarithm
     of a value that is not positive or to a base below 2 panic in every build with the messages of
     the native integers, and every panic reports the caller. `pow`, `next_multiple_of` and
@@ -404,7 +409,10 @@ FEATURES
     two limbs by one. The reciprocals of the powers of ten that a limb holds are constants, which
     the decimal digits of an array divide by. A dividend of as many limbs as its divisor divides by
     one division of its top limbs, and from a divisor and a quotient of 64 limbs each (32 for limbs
-    of 128 bits) an array divides by halves, after Burnikel and Ziegler.
+    of 128 bits) an array divides by halves, after Burnikel and Ziegler. `gcd`, `lcm`,
+    `checked_lcm` and `extended_gcd` run in variable time (binary reduction up to 128 bits and
+    Lehmer's cosequence step above, moving working space above `WORK_STACK` to the heap like
+    products and divisions).
   - `unchecked_add`, `unchecked_sub`, `unchecked_mul`, `unchecked_div_exact`, `unchecked_shl` and
     `unchecked_shr`, and `unchecked_neg` for `Int`, as `const unsafe fn`s of every storage: the
     caller guarantees that the `checked_*` method of the same operation would return `Some`, and the
@@ -523,18 +531,22 @@ FEATURES
     the power and the shifts in their forms, `CheckedOps` also `checked_next_multiple_of` and
     `checked_div_exact`, and `UncheckedOps` also `unchecked_div_exact`, `unchecked_shl` and
     `unchecked_shr`. The sealed traits `IntegerMath`, with the functions without an overflow prefix
-    and the associated type `Magnitude`, the type of `abs_diff`: `Self` for `Uint`, and for `Int`
-    the `Uint` of the same width, the type that `SignedFixedInteger::Unsigned` also names;
-    `UnsignedMath`, with `is_multiple_of`, `is_power_of_two` and the next power of two; and
-    `SignedMath`, with `checked_isqrt`. The sealed traits `IntegerBits`, with the bit methods of
+    (`gcd`, `lcm` and `checked_lcm` included) and the associated type `Magnitude`, the type of
+    `abs_diff`, `gcd`, `lcm` and `checked_lcm`: `Self` for `Uint`, and for `Int` the `Uint` of the
+    same width, the type that `SignedFixedInteger::Unsigned` also names; `ExtendedGcd`, requiring
+    `IntegerMath`, with `extended_gcd` and the associated type `Coefficient`, the `Int` of the same
+    width and storage size (`Int` implements it at every width, and `Uint` at every width except
+    one bit); `UnsignedMath`, with `is_multiple_of`, `is_power_of_two` and the next power of two;
+    and `SignedMath`, with `checked_isqrt`. The sealed traits `IntegerBits`, with the bit methods of
     both kinds, `UnsignedBits`, with `bit_width`, `cast_signed` and the associated type `Signed`,
     the `Int` of the same width in a storage of the same size, and `SignedBits`, with
     `cast_unsigned`, which returns the `Magnitude` of `IntegerMath`. These need only the storage
     traits `UintRepr` and `IntRepr`. The unsafe methods of the traits have the
     contract of the inherent ones. The bound `B: BitWidth` gives `Uint<B>` and `Int<B>` the
-    families and the operators, and `IntegerOne` and `ConstIntegerOne` with `B: NonZero` for
-    `Uint<B>` or `B: IsGreater<U1, Output = True>` for `Int<B>`. The sealed storage traits
-    `UintReprMut` and `IntReprMut`, which every native integer and array implements and
+    families and the operators, `ExtendedGcd` on `Int<B>` and with
+    `B: IsNotEqual<U1, Output = True>` on `Uint<B>`, and `IntegerOne` and `ConstIntegerOne` with
+    `B: NonZero` for `Uint<B>` or `B: IsGreater<U1, Output = True>` for `Int<B>`. The sealed storage
+    traits `UintReprMut` and `IntReprMut`, which every native integer and array implements and
     `InlineUintRepr` and `InlineIntRepr` now require, bound the compound assignments.
   - Each storage has its own arithmetic methods, so a path to a method that leaves the storage to
     inference, such as `Uint::checked_add(&a, &b)`, is ambiguous (E0034); method syntax or a path
