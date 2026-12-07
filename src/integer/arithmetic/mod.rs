@@ -1279,7 +1279,8 @@ macro_rules! extended_gcd_table {
 }
 
 /// Passes the functions of `Uint` alone that have no overflow prefix to `$callback`, after the
-/// tokens of `$args`: `is_multiple_of`, `is_power_of_two` and the next power of two.
+/// tokens of `$args`: `is_multiple_of`, `is_power_of_two`, the next power of two, the inverse
+/// modulo `2^Bits` and the Montgomery product and square.
 macro_rules! uint_math_table {
   ($callback:ident! $args:tt) => {
     $callback! { $args
@@ -1324,6 +1325,83 @@ macro_rules! uint_math_table {
       fn wrapping_next_power_of_two(&self) -> Self
         = prim next_power_of_two_bits(self; Self::BITS) as power {
           Self::of(power.0)
+        }
+
+      /// Inverse modulo `2^Bits`: the value whose product with `self`, wrapped to the width, is
+      /// one, or `None` if `self` is even, as zero is. At zero bits, where one is zero, the result
+      /// is `Some(0)`. The `inv` of [`mul_redc`](Self::mul_redc) is the negated inverse of the
+      /// modulus, in its lowest 64 bits:
+      /// `modulus.inv_ring().unwrap().wrapping_neg().wrapping_cast::<u64>()`.
+      ///
+      /// Runs in variable time; for secret values, use a constant-time crate such as
+      /// `crypto-bigint`.
+      fn inv_ring(&self) -> Option<Self>
+        = prim inv_ring_bits(self; Self::BITS) as inverse {
+          match inverse {
+            Some(inverse) => Some(Self::of(inverse)),
+            None => None,
+          }
+        }
+
+      /// Montgomery product: `self * rhs * 2^(-Bits)` modulo `modulus`, the product of two values
+      /// in Montgomery's form with `R = 2^Bits`, whatever the storage, for an odd `modulus`. `inv`
+      /// is the negated inverse of `modulus` modulo `2^64`, and below 64 bits modulo `2^Bits`, at
+      /// every width `modulus.inv_ring().unwrap().wrapping_neg().wrapping_cast::<u64>()`. The
+      /// result is congruent to the product for every operand, and below `modulus` whenever `self`
+      /// is, whatever `rhs` is; for a `self` at or above the modulus it is below `self`, not
+      /// reduced: at the modulus one, `u7::MAX.mul_redc(&u7::MAX, &u7::ONE, u64::MAX)` is 126. Its
+      /// time depends on its operands, so it is not for a secret.
+      ///
+      /// # Panics
+      ///
+      /// Panics if the lowest 64 bits of `modulus * inv`, or the lowest `Bits` bits below 64, are
+      /// not all ones, as for every even modulus, zero included, in every build;
+      /// [`checked_mul_redc`](Self::checked_mul_redc) returns `None` instead.
+      #[track_caller]
+      fn mul_redc(&self, rhs: &Self, modulus: &Self, inv: u64) -> Self
+        = prim mul_redc_bits(self, rhs, modulus; inv, Self::BITS) as product {
+          match product {
+            Some(product) => Self::of(product),
+            None => $crate::integer::arithmetic::domain::montgomery_inverse(),
+          }
+        }
+
+      /// Checked Montgomery product: the product of [`mul_redc`](Self::mul_redc), or `None` where
+      /// it panics, if `inv` does not belong to `modulus`, as for every even modulus.
+      fn checked_mul_redc(&self, rhs: &Self, modulus: &Self, inv: u64) -> Option<Self>
+        = prim mul_redc_bits(self, rhs, modulus; inv, Self::BITS) as product {
+          match product {
+            Some(product) => Some(Self::of(product)),
+            None => None,
+          }
+        }
+
+      /// Montgomery square: `self * self * 2^(-Bits)` modulo `modulus`, the result of
+      /// [`mul_redc`](Self::mul_redc) of `self` with itself, with a squaring that computes each
+      /// product of two limbs once. Its time depends on its operands, so it is not for a secret.
+      ///
+      /// # Panics
+      ///
+      /// Panics if the lowest 64 bits of `modulus * inv`, or the lowest `Bits` bits below 64, are
+      /// not all ones, as for every even modulus, zero included, in every build;
+      /// [`checked_square_redc`](Self::checked_square_redc) returns `None` instead.
+      #[track_caller]
+      fn square_redc(&self, modulus: &Self, inv: u64) -> Self
+        = prim square_redc_bits(self, modulus; inv, Self::BITS) as square {
+          match square {
+            Some(square) => Self::of(square),
+            None => $crate::integer::arithmetic::domain::montgomery_inverse(),
+          }
+        }
+
+      /// Checked Montgomery square: the square of [`square_redc`](Self::square_redc), or `None`
+      /// where it panics, if `inv` does not belong to `modulus`, as for every even modulus.
+      fn checked_square_redc(&self, modulus: &Self, inv: u64) -> Option<Self>
+        = prim square_redc_bits(self, modulus; inv, Self::BITS) as square {
+          match square {
+            Some(square) => Some(Self::of(square)),
+            None => None,
+          }
         }
     }
   };
@@ -1644,6 +1722,14 @@ pub(super) mod domain {
   #[track_caller]
   pub(crate) const fn bit_index() -> ! {
     panic!("bit index out of range")
+  }
+
+  /// Panics on a Montgomery product whose `inv` does not belong to its modulus, in the words of
+  /// the other panics.
+  #[cold]
+  #[track_caller]
+  pub(crate) const fn montgomery_inverse() -> ! {
+    panic!("Montgomery inverse must match the modulus")
   }
 }
 

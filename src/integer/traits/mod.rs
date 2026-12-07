@@ -913,10 +913,17 @@ pub trait ExtendedGcd: IntegerMath {
 }
 
 /// The functions of [`Uint`] alone that have no overflow prefix: `is_multiple_of`,
-/// `is_power_of_two` and the next power of two in its forms.
+/// `is_power_of_two`, the next power of two in its forms, the inverse modulo `2^Bits`,
+/// [`inv_ring`](Self::inv_ring), and Montgomery's product and square with `R = 2^Bits`,
+/// [`mul_redc`](Self::mul_redc) and [`square_redc`](Self::square_redc), each with a checked form
+/// that returns `None` for an `inv` that does not belong to the modulus.
 ///
 /// [`Uint`] implements it for every storage, with the results of the inherent `const fn`s of the
 /// same names, which a concrete type reaches without this trait, also in constant contexts.
+///
+/// The time and the memory accesses of the Montgomery product depend on the values, so it is not
+/// for a secret, such as a private key: `crypto-bigint` has constant-time integers and Montgomery
+/// forms.
 ///
 /// ```
 /// use numo::{BitWidth, Uint, UnsignedMath, u7};
@@ -926,11 +933,31 @@ pub trait ExtendedGcd: IntegerMath {
 ///   len.checked_next_power_of_two()
 /// }
 ///
+/// fn montgomery<B: BitWidth>(a: Uint<B>, m: Uint<B>, inv: u64) -> Uint<B> {
+///   a.mul_redc(&a, &m, inv)
+/// }
+///
 /// assert_eq!(capacity(u7::new(33)), Some(u7::new(64)));
 /// assert_eq!(capacity(u7::new(65)), None);
 /// assert_eq!(u7::new(65).wrapping_next_power_of_two(), u7::ZERO);
 /// assert!(u7::new(42).is_multiple_of(&u7::new(7)));
 /// assert!(u7::new(64).is_power_of_two() && !u7::new(65).is_power_of_two());
+///
+/// // 30 * 40 modulo 101 in Montgomery's form with `R = 2^7`: `R^2` modulo 101 is 22, by which
+/// // the product takes a value into the form, and the product by one takes it out.
+/// let m = u7::new(101);
+/// let inv = m.inv_ring().unwrap().wrapping_neg().wrapping_cast::<u64>();
+/// assert_eq!(inv, 19);
+/// let (a, b) = (
+///   u7::new(30).mul_redc(&u7::new(22), &m, inv),
+///   u7::new(40).mul_redc(&u7::new(22), &m, inv),
+/// );
+/// assert_eq!(a.mul_redc(&b, &m, inv).mul_redc(&u7::ONE, &m, inv), u7::new(89));
+/// assert_eq!(a.square_redc(&m, inv), a.mul_redc(&a, &m, inv));
+/// assert_eq!(montgomery(u7::new(30), m, inv), u7::new(30).mul_redc(&u7::new(30), &m, inv));
+/// // An even modulus has no inverse modulo `2^7`, and no `inv`.
+/// assert_eq!(u7::new(100).inv_ring(), None);
+/// assert_eq!(a.checked_mul_redc(&b, &u7::new(100), inv), None);
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
