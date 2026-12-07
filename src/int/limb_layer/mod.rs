@@ -7226,6 +7226,251 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Builds a strictly increasing geometric ladder of at most 170 limb lengths from `min_t` up
+    /// to `n`, independent of `n` at every interior point so monotone recurrences evaluated along
+    /// the ladder stay monotone in `n`.
+    const fn build_up_ladder(n: usize, min_t: usize) -> ([usize; 170], usize) {
+      let mut pts = [0usize; 170];
+      let mut len = 0;
+      let mut cur = min_t;
+      while cur < n {
+        pts[len] = cur;
+        len += 1;
+        let step = if cur >= 3 { cur / 3 } else { 1 };
+        if step >= n - cur {
+          break;
+        }
+        cur += step;
+      }
+      pts[len] = n;
+      len += 1;
+      (pts, len)
+    }
+
+    /// Reads the value at the smallest ladder point in `pts[..end]` that is at least `target`, or
+    /// zero below `min_t`.
+    const fn lookup_up_ladder(
+      pts: &[usize; 170],
+      dp: &[usize; 170],
+      end: usize,
+      target: usize,
+      min_t: usize,
+    ) -> usize {
+      if target < min_t {
+        return 0;
+      }
+      let mut j = end - 1;
+      while j > 0 && pts[j - 1] >= target {
+        j -= 1;
+      }
+      dp[j]
+    }
+
+    /// Monotone `O(log n)` upper bound on `square_need(r, t)` for all `1 <= r <= n`.
+    const fn square_need_upto(n: usize, t: Thresholds) -> usize {
+      let min_t = larger(t.square_karatsuba, 2);
+      if n < min_t {
+        return 0;
+      }
+      let (pts, len) = build_up_ladder(n, min_t);
+      let mut dp = [0usize; 170];
+      let mut i = 0;
+      while i < len {
+        let x = pts[i];
+        let mut best = if i > 0 { dp[i - 1] } else { 0 };
+        let r_k = if t.square_toom3 > min_t {
+          smaller(x, t.square_toom3 - 1)
+        } else {
+          0
+        };
+        if r_k >= min_t {
+          let hk = r_k - r_k / 2;
+          best = larger(
+            best,
+            hk.saturating_mul(2)
+              .saturating_add(lookup_up_ladder(&pts, &dp, i, hk, min_t)),
+          );
+        }
+        let min_3 = larger(t.square_toom3, 3);
+        if x >= min_3 {
+          let r_3 = if t.square_toom4 > t.square_toom3 {
+            smaller(x, t.square_toom4 - 1)
+          } else {
+            x
+          };
+          if r_3 >= min_3 {
+            let k3 = r_3.div_ceil(3);
+            best = larger(
+              best,
+              k3.saturating_mul(6)
+                .saturating_add(6)
+                .saturating_add(lookup_up_ladder(&pts, &dp, i, k3 + 1, min_t)),
+            );
+          }
+        }
+        if x >= larger(t.square_toom4, 4) {
+          let k4 = x.div_ceil(4);
+          let rec = larger(k4 + 1, lookup_up_ladder(&pts, &dp, i, k4 + 1, min_t));
+          best = larger(
+            best,
+            k4.saturating_mul(8).saturating_add(8).saturating_add(rec),
+          );
+        }
+        dp[i] = best;
+        i += 1;
+      }
+      dp[len - 1]
+    }
+
+    /// Monotone `O(log n)` upper bound on `multiply_need(a, b, t)` for all `1 <= b <= a <= n`.
+    const fn mul_bal_need_upto(n: usize, t: Thresholds) -> usize {
+      let min_t = larger(t.karatsuba, 2);
+      if n < min_t {
+        return 0;
+      }
+      let (pts, len) = build_up_ladder(n, min_t);
+      let mut dp = [0usize; 170];
+      let mut i = 0;
+      while i < len {
+        let x = pts[i];
+        let mut best = if i > 0 { dp[i - 1] } else { 0 };
+        let h = x - x / 2;
+        best = larger(
+          best,
+          h.saturating_mul(2)
+            .saturating_add(lookup_up_ladder(&pts, &dp, i, h, min_t)),
+        );
+        if x >= larger(t.toom3, 3) {
+          let k3 = x.div_ceil(3);
+          best = larger(
+            best,
+            k3.saturating_mul(6)
+              .saturating_add(6)
+              .saturating_add(lookup_up_ladder(&pts, &dp, i, k3 + 1, min_t)),
+          );
+        }
+        if x >= larger(t.toom4, 4) {
+          let k4 = x.div_ceil(4);
+          let rec = larger(k4 + 1, lookup_up_ladder(&pts, &dp, i, k4 + 1, min_t));
+          best = larger(
+            best,
+            k4.saturating_mul(8).saturating_add(8).saturating_add(rec),
+          );
+        }
+        dp[i] = best;
+        i += 1;
+      }
+      dp[len - 1]
+    }
+
+    /// Monotone `O(log n)` upper bound on `multiply_need(a, b, t)` for `1 <= a <= an` and
+    /// `1 <= b <= bn`.
+    const fn multiply_need_upto(an: usize, bn: usize, t: Thresholds) -> usize {
+      let (an, bn) = if an < bn { (bn, an) } else { (an, bn) };
+      let min_t = larger(t.karatsuba, 2);
+      if bn < min_t {
+        return 0;
+      }
+      let mut best = 0;
+      let b_p2 = smaller(bn, an / 2);
+      if b_p2 >= min_t {
+        best = larger(
+          best,
+          b_p2.saturating_mul(2).saturating_add(mul_bal_need_upto(b_p2, t)),
+        );
+      }
+      let b_p1 = smaller(bn, an.div_ceil(2));
+      if b_p1 >= min_t {
+        best = larger(
+          best,
+          (b_p1.saturating_mul(2) - 1).saturating_add(mul_bal_need_upto(b_p1, t)),
+        );
+      }
+      let a_k = smaller(an, bn.saturating_mul(2) - 1);
+      if a_k >= min_t {
+        let hk = a_k - a_k / 2;
+        best = larger(
+          best,
+          hk.saturating_mul(2).saturating_add(mul_bal_need_upto(hk, t)),
+        );
+      }
+      let k3_max = (bn - 1) / 2;
+      if k3_max >= 1 {
+        let a_3 = smaller(an, k3_max.saturating_mul(3));
+        if a_3 >= larger(t.toom3, 3) {
+          let k3 = a_3.div_ceil(3);
+          best = larger(
+            best,
+            k3.saturating_mul(6)
+              .saturating_add(6)
+              .saturating_add(mul_bal_need_upto(k3 + 1, t)),
+          );
+        }
+      }
+      let k4_max = (bn - 1) / 3;
+      if k4_max >= 1 {
+        let a_4 = smaller(an, k4_max.saturating_mul(4));
+        if a_4 >= larger(t.toom4, 4) {
+          let k4 = a_4.div_ceil(4);
+          let rec = larger(k4 + 1, mul_bal_need_upto(k4 + 1, t));
+          best = larger(
+            best,
+            k4.saturating_mul(8).saturating_add(8).saturating_add(rec),
+          );
+        }
+      }
+      best
+    }
+
+    /// Monotone `O(log n)` upper bound on `divide_halves_need(m, t)` for `m <= n`.
+    const fn divide_halves_need_upto(n: usize, t: Thresholds) -> usize {
+      let mut best = 0;
+      let mut cur = n;
+      let min_d = larger(t.division_halves, 2);
+      while cur >= min_d {
+        let hi = cur.div_ceil(2);
+        let lo = cur / 2;
+        best = larger(best, cur.saturating_add(multiply_need_upto(hi, lo, t)));
+        cur = hi;
+      }
+      best
+    }
+
+    /// Monotone `O(log mn)` upper bound on `rem_wide_total_need(p, mn, t)` for `1 <= p <= 2 * mn`.
+    const fn rem_wide_2mn_upto(mn: usize, t: Thresholds) -> usize {
+      if mn < 2 {
+        return mn.saturating_mul(2);
+      }
+      if mn < t.division_halves {
+        return mn.saturating_mul(3).saturating_add(1);
+      }
+      let mut best = mn
+        .saturating_mul(4)
+        .saturating_add(2)
+        .saturating_add(divide_halves_need_upto(mn, t));
+      if mn >= t.division_halves.saturating_add(t.karatsuba) {
+        let m_hi = mn.saturating_mul(2) / 3;
+        let half = mn / 2;
+        let third = mn / 3;
+        let b1 = mn
+          .saturating_mul(3)
+          .saturating_add(2)
+          .saturating_add(m_hi.saturating_mul(2))
+          .saturating_add(multiply_need_upto(m_hi, half, t));
+        let b2 = mn
+          .saturating_mul(3)
+          .saturating_add(2)
+          .saturating_add(half.saturating_mul(2))
+          .saturating_add(multiply_need_upto(mn - t.division_halves, half, t));
+        let b3 = mn
+          .saturating_mul(5)
+          .saturating_add(2)
+          .saturating_add(mul_bal_need_upto(third, t));
+        best = larger(larger(best, b1), larger(b2, b3));
+      }
+      best
+    }
+
     /// Total limbs of `work` that `rem_wide_in` touches when `work[..pn]` holds the dividend and
     /// `divisor` has `mn` significant limbs.
     const fn rem_wide_total_need(pn: usize, mn: usize, t: Thresholds) -> usize {
@@ -7314,10 +7559,18 @@ macro_rules! limb_layer {
     }
 
     /// Exact limbs of working space that `mul_mod_in` uses for nonzero operands of `la` and `lb`
-    /// significant limbs and a modulus above one of `mn` significant limbs.
+    /// significant limbs and a modulus above one of `mn` significant limbs: covers both `pn` and
+    /// `pn - 1` significant product limbs, since division scratch is not monotone across crossover
+    /// lengths.
     const fn mul_mod_need(la: usize, lb: usize, mn: usize, t: Thresholds) -> usize {
       let pn = la + lb;
-      larger(pn + multiply_need(la, lb, t), rem_wide_total_need(pn, mn, t))
+      larger(
+        pn + multiply_need(la, lb, t),
+        larger(
+          rem_wide_total_need(pn, mn, t),
+          rem_wide_total_need(pn.saturating_sub(1), mn, t),
+        ),
+      )
     }
 
     /// Closed-form bound on `mul_mod_need` for any operands of a storage of `n` limbs: zero at no
@@ -8057,21 +8310,49 @@ macro_rules! limb_layer {
       Some(from_u128(if odd { t0 } else { m - t0 }))
     }
 
-    /// Exact limbs of working space that `inv_mod_in` reserves for nonzero operands of `lv` and
-    /// `lm` significant limbs (`lm >= 1`): the initial reduction into the result array, followed
-    /// by Lehmer's cosequence reduction over `s1` (`lm`), `a` (`lm + 1`), `b` (`lm`), and step
-    /// scratch.
+    /// Limbs of working space that `inv_mod_in` reserves for nonzero operands of `lv` and `lm`
+    /// significant limbs (`lm >= 1`): the initial reduction into the result array, followed by
+    /// Lehmer's cosequence reduction over `s1` (`lm`), `a` (`lm + 1`), `b` (`lm`), and the
+    /// monotone division and cosequence-product scratch envelope across all intermediate lengths.
     const fn inv_mod_need(lv: usize, lm: usize, t: Thresholds) -> usize {
       let phase_a = if lm >= 2 && lv >= lm {
         rem_slice_need(lv, lm, t)
       } else {
         0
       };
-      let phase_b = if lm < smaller(t.karatsuba, 2 * t.division_halves) {
+      let mut phase_b = if lm < smaller(t.karatsuba, 2 * t.division_halves) {
         lm.saturating_mul(5).saturating_add(2)
       } else {
         lm.saturating_mul(7)
       };
+      if lm >= 2 * t.division_halves {
+        let bn_bal = lm.saturating_add(1).saturating_mul(2) / 3;
+        let m_third = lm.saturating_add(1) / 3;
+        let div_extra = larger(
+          divide_halves_need_upto(lm + 1 - t.division_halves, t),
+          larger(
+            bn_bal.saturating_add(multiply_need_upto(bn_bal, bn_bal / 2, t)),
+            (lm.saturating_add(1).saturating_mul(4) / 3)
+              .saturating_add(mul_bal_need_upto(m_third, t)),
+          ),
+        );
+        phase_b = larger(
+          phase_b,
+          lm.saturating_mul(4).saturating_add(2).saturating_add(div_extra),
+        );
+      }
+      if lm.saturating_add(1) >= t.karatsuba.saturating_mul(2) {
+        let a_mid = lm.saturating_add(1).saturating_mul(2) / 3;
+        let s_third = lm.saturating_add(1) / 3;
+        let base = lm.saturating_mul(4).saturating_add(2);
+        let mul_a = base
+          .saturating_add(a_mid)
+          .saturating_add(multiply_need_upto(a_mid, lm.saturating_add(1) / 2, t));
+        let mul_b = base
+          .saturating_add(lm.saturating_add(1).saturating_add(s_third))
+          .saturating_add(mul_bal_need_upto(s_third, t));
+        phase_b = larger(phase_b, larger(mul_a, mul_b));
+      }
       larger(phase_a, phase_b)
     }
 
@@ -8430,9 +8711,9 @@ macro_rules! limb_layer {
     /// computed without overflowing narrow `usize`).
     #[cfg(any(test, feature = "std", feature = "alloc"))]
     const fn heap_table_limbs(budget: usize) -> usize {
-      (budget / LIMB_BYTES)
-        .saturating_mul(16)
-        .saturating_add(((budget % LIMB_BYTES) * 16) / LIMB_BYTES)
+      let q = budget / LIMB_BYTES;
+      let rem = budget - q * LIMB_BYTES;
+      q.saturating_mul(16).saturating_add((rem * 16) / LIMB_BYTES)
     }
 
     /// The window width for an exponent of `exp_bits` bits, a modulus of `mod_limbs` significant
@@ -8606,7 +8887,7 @@ macro_rules! limb_layer {
       } else {
         0
       };
-      let to_mont = rem_wide_total_need(2 * n, n, t);
+      let to_mont = rem_wide_2mn_upto(n, t);
       let step = if n >= t.whole_inverse {
         4 * n
           + larger(
@@ -8868,9 +9149,9 @@ macro_rules! limb_layer {
         } else {
           0
         };
-        let sq_phase = 2 * mn + square_need(mn, t);
-        let mul_phase = 2 * mn + multiply_need(mn, mn, t);
-        let rem_phase = rem_wide_total_need(2 * mn, mn, t);
+        let sq_phase = 2 * mn + square_need_upto(mn, t);
+        let mul_phase = 2 * mn + mul_bal_need_upto(mn, t);
+        let rem_phase = rem_wide_2mn_upto(mn, t);
         return mn + larger(larger(base_div, sq_phase), larger(mul_phase, rem_phase));
       }
       if t_bits == 0 {
@@ -8887,7 +9168,7 @@ macro_rules! limb_layer {
         3 * len_two
           + larger(
             larger(invert_odd_scratch(len_two, t), low_product_need(len_two, t)),
-            n_odd + len_two + multiply_need(n_odd, len_two, t),
+            n_odd + len_two + multiply_need_upto(n_odd, len_two, t),
           )
       };
       n_odd

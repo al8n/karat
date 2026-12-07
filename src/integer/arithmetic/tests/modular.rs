@@ -254,7 +254,7 @@ macro_rules! check_wide_type {
         let neg = both!(ModularOps::neg_mod(xa, xm));
         assert_eq!(
           neg.to_big(),
-          (-a_big).rem_euclid(m_big),
+          bigint::div_rem_euclid(&-a_big, m_big).1,
           "neg_mod({a_big}, {m_big}) at {bits} bits"
         );
         assert_eq!(both!(ModularOps::checked_neg_mod(xa, xm)), Some(neg));
@@ -279,7 +279,7 @@ macro_rules! check_wide_type {
           let diff = both!(ModularOps::sub_mod(xa, xb, xm));
           assert_eq!(
             diff.to_big(),
-            (a_big - b_big).rem_euclid(m_big),
+            bigint::div_rem_euclid(&(a_big - b_big), m_big).1,
             "sub_mod({a_big}, {b_big}, {m_big}) at {bits} bits"
           );
           assert_eq!(both!(ModularOps::checked_sub_mod(xa, xb, xm)), Some(diff));
@@ -492,23 +492,25 @@ macro_rules! table_frame {
     fn $fn_name() {
       let bits: u32 = $bits;
       let exp_bits: u32 = $exp_bits;
+      let max_big = bigint::max(bits, false);
       let m_big: BigInt = (BigInt::from(1u8) << (bits - 1))
-        + (BigInt::from(0x9e37_79b9_7f4a_7c15_u64) << (bits / 2))
-        + BigInt::from(0x55_u8);
+        | ((BigInt::from(0x9e37_79b9_7f4a_7c15_u64) << (bits / 2)) & (&max_big >> 2u32))
+        | BigInt::from(5u8);
       let a_below: BigInt = (BigInt::from(1u8) << (bits - 2))
-        + (BigInt::from(0x2545_f491_4f6c_dd1d_u64) % (&m_big >> 1u32))
+        + (BigInt::from(0x2545_f491_4f6c_dd1d_u64) % (&m_big >> 2u32))
         + BigInt::from(3u8);
-      let a_above = &m_big + BigInt::from(29u8);
-      let e_big = exponents_of_exact_bits(exp_bits).swap_remove(1);
+      let a_above: BigInt = &m_big + BigInt::from(29u8);
+      let exps = exponents_of_exact_bits(exp_bits);
+      let e_big = &exps[exps.len() / 2];
 
       let xm = <$ty>::from_big(&m_big);
-      let xe = <$ty>::from_big(&e_big);
+      let xe = <$ty>::from_big(e_big);
       for a_big in [a_below, a_above] {
         let xa = <$ty>::from_big(&a_big);
         let got = both!(ModularOps::pow_mod(&xa, &xe, &xm));
         assert_eq!(
           got.to_big(),
-          a_big.modpow(&e_big, &m_big),
+          a_big.modpow(e_big, &m_big),
           "table pow_mod at {bits} bits (exp {exp_bits} bits)"
         );
         assert_eq!(both!(ModularOps::checked_pow_mod(&xa, &xe, &xm)), Some(got));
@@ -593,12 +595,12 @@ fn table_u16384_bytes() {
   let diff = both!(ModularOps::sub_mod(&a, &b, &m));
   assert_eq!(
     bigint::from_limbs(diff.as_limbs(), false),
-    (&a_big - &b_big).rem_euclid(&m_big)
+    bigint::div_rem_euclid(&(&a_big - &b_big), &m_big).1
   );
   let neg = both!(ModularOps::neg_mod(&a, &m));
   assert_eq!(
     bigint::from_limbs(neg.as_limbs(), false),
-    (-&a_big).rem_euclid(&m_big)
+    bigint::div_rem_euclid(&-&a_big, &m_big).1
   );
   let prod = both!(ModularOps::mul_mod(&a, &b, &m));
   assert_eq!(
@@ -717,7 +719,7 @@ macro_rules! check_modulus_kinds {
           );
           assert_eq!(
             both!(ModularOps::neg_mod(xa, &xm)).to_big(),
-            (-a_big).rem_euclid(m_big)
+            bigint::div_rem_euclid(&-a_big, m_big).1
           );
           assert_eq!(
             both!(ModularOps::inv_mod(xa, &xm)).map(Big::to_big),
@@ -731,7 +733,7 @@ macro_rules! check_modulus_kinds {
             );
             assert_eq!(
               both!(ModularOps::sub_mod(xa, xb, &xm)).to_big(),
-              (a_big - b_big).rem_euclid(m_big)
+              bigint::div_rem_euclid(&(a_big - b_big), m_big).1
             );
             assert_eq!(
               both!(ModularOps::mul_mod(xa, xb, &xm)).to_big(),
@@ -903,11 +905,11 @@ fn check_short_moduli_in_u4096() {
     );
     assert_eq!(
       both!(ModularOps::sub_mod(&base, &exp, xm)).to_big(),
-      (&base_big - &exp_big).rem_euclid(m_big)
+      bigint::div_rem_euclid(&(&base_big - &exp_big), m_big).1
     );
     assert_eq!(
       both!(ModularOps::neg_mod(&base, xm)).to_big(),
-      (-&base_big).rem_euclid(m_big)
+      bigint::div_rem_euclid(&-&base_big, m_big).1
     );
     assert_eq!(
       both!(ModularOps::mul_mod(&base, &exp, xm)).to_big(),
@@ -979,11 +981,11 @@ fn check_ninety_four_limb_boundary() {
     );
     assert_eq!(
       both!(ModularOps::sub_mod(&a, &b, &m)).to_big(),
-      (&a_big - &b_big).rem_euclid(&m_big)
+      bigint::div_rem_euclid(&(&a_big - &b_big), &m_big).1
     );
     assert_eq!(
       both!(ModularOps::neg_mod(&a, &m)).to_big(),
-      (-&a_big).rem_euclid(&m_big)
+      bigint::div_rem_euclid(&-&a_big, &m_big).1
     );
     assert_eq!(
       both!(ModularOps::mul_mod(&a, &b, &m)).to_big(),

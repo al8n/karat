@@ -5023,9 +5023,9 @@ macro_rules! limb_layer_tests {
         ..THRESHOLDS
       };
       let t_whole_1 = Thresholds {
-        karatsuba: 1,
-        square_karatsuba: 1,
-        low_product: 1,
+        karatsuba: 2,
+        square_karatsuba: 2,
+        low_product: 2,
         whole_inverse: 1,
         ..THRESHOLDS
       };
@@ -5146,6 +5146,78 @@ macro_rules! limb_layer_tests {
         check_powers_at::<3>(0x4820_0303);
         check_powers_at::<4>(0x4820_0304);
       }
+    }
+
+    /// Regression checks for exact-need `Limb::MAX`-filled working slices when trimmed
+    /// intermediate products, dividends, or cosequences cross non-monotone algorithm thresholds.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn trimmed_intermediate_working_space() {
+      // 1. `inv_mod_in` when Lehmer's 128-bit prefix simulation takes zero steps and falls back to
+      // multi-limb division and cosequence multiplication under `LOWERED[0]`.
+      let val5: [Limb; 5] = [1, 0, 1, 0, 0];
+      let mod5: [Limb; 5] = [1, 0, 1, 0, 1];
+      let need5 = inv_mod_need(3, 5, LOWERED[0]);
+      let mut work5 = vec![Limb::MAX; need5];
+      let got5 = inv_mod_in(&val5, &mod5, &mut work5, LOWERED[0]);
+      let exp5 = bigint::from_limbs(&val5, false).modinv(&bigint::from_limbs(&mod5, false));
+      assert_eq!(got5.map(|v| bigint::from_limbs(&v, false)), exp5);
+
+      let mut val17: [Limb; 17] = [0; 17];
+      val17[0] = 1;
+      val17[8] = 1;
+      let mut mod17: [Limb; 17] = [0; 17];
+      mod17[0] = 1;
+      mod17[8] = 1;
+      mod17[16] = 1;
+      let need17 = inv_mod_need(9, 17, LOWERED[0]);
+      let mut work17 = vec![Limb::MAX; need17];
+      let got17 = inv_mod_in(&val17, &mod17, &mut work17, LOWERED[0]);
+      let exp17 = bigint::from_limbs(&val17, false).modinv(&bigint::from_limbs(&mod17, false));
+      assert_eq!(got17.map(|v| bigint::from_limbs(&v, false)), exp17);
+
+      // 2. `mul_mod_in` at `N = 20` where `pn = 40` trims to `pn_sig = 39`, which touches more
+      // division-by-halves scratch under `LOWERED[0]` than `pn = 40`.
+      let lhs20 = boundary::<20>(19);
+      let rhs20 = boundary::<20>(19);
+      let mut mod20 = boundary::<20>(19);
+      mod20[0] = 1;
+      let need20 = mul_mod_need(20, 20, 20, LOWERED[0]);
+      let mut work20 = vec![Limb::MAX; need20];
+      let got20 = mul_mod_in(&lhs20, &rhs20, &mod20, &mut work20, LOWERED[0]);
+      let exp20 = (bigint::from_limbs(&lhs20, false) * bigint::from_limbs(&rhs20, false))
+        % bigint::from_limbs(&mod20, false);
+      assert_eq!(bigint::from_limbs(&got20, false), exp20);
+
+      // 3. `pow_mod_in` CRT recombination when `x_buf` trims below `len_two` (`n_odd = 3,
+      // len_two = 4, xn = 3` at `N = 7` under `LOWERED[0]`, and `n_odd = 5, len_two = 7, xn = 6`
+      // at `N = 12` under `LOWERED[2]`).
+      let base7: [Limb; 7] = [0, 1, 0, 0, 0, 0, 0];
+      let exp7: [Limb; 7] = [5, 0, 0, 0, 0, 0, 0];
+      let mod7: [Limb; 7] = [0, 0, 0, 2, 0, 0, 1];
+      let need7 = pow_mod_need(2, 3, 6 * B + 1, 3 * B + 1, 1, LOWERED[0]);
+      let mut work7 = vec![Limb::MAX; need7];
+      let got7 = pow_mod_in(&base7, &exp7, &mod7, 1, &mut work7, LOWERED[0]);
+      let exp_pow7 = bigint::from_limbs(&base7, false).modpow(
+        &bigint::from_limbs(&exp7, false),
+        &bigint::from_limbs(&mod7, false),
+      );
+      assert_eq!(bigint::from_limbs(&got7, false), exp_pow7);
+
+      let base12: [Limb; 12] = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+      let exp12: [Limb; 12] = [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+      let mod12: [Limb; 12] = [0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1];
+      let need12 = pow_mod_need(3, 3, 11 * B + 1, 6 * B + 1, 1, LOWERED[2]);
+      let mut work12 = vec![Limb::MAX; need12];
+      let got12 = pow_mod_in(&base12, &exp12, &mod12, 1, &mut work12, LOWERED[2]);
+      let exp_pow12 = bigint::from_limbs(&base12, false).modpow(
+        &bigint::from_limbs(&exp12, false),
+        &bigint::from_limbs(&mod12, false),
+      );
+      assert_eq!(bigint::from_limbs(&got12, false), exp_pow12);
     }
   };
   (signed unsigned: $unsigned:ident) => {

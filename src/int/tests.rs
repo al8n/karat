@@ -3148,7 +3148,10 @@ mod modular {
             let au = u128::from(a);
             let exp_neg = (-(au as i128)).rem_euclid(mi) as u128;
             assert_eq!(int::$uint::neg_mod(a, m), Some(exp_neg as $uint));
-            assert_eq!(BigInt::from(exp_neg), (-a_big).rem_euclid(m_big));
+            assert_eq!(
+              BigInt::from(exp_neg),
+              bigint::div_rem_euclid(&-a_big, m_big).1
+            );
 
             let exp_inv = oracle_inv_in_u128(au, mu);
             assert_eq!(
@@ -3175,7 +3178,10 @@ mod modular {
               );
 
               assert_eq!(BigInt::from(exp_add), (a_big + b_big) % m_big);
-              assert_eq!(BigInt::from(exp_sub), (a_big - b_big).rem_euclid(m_big));
+              assert_eq!(
+                BigInt::from(exp_sub),
+                bigint::div_rem_euclid(&(a_big - b_big), m_big).1
+              );
               assert_eq!(BigInt::from(exp_mul), (a_big * b_big) % m_big);
               assert_eq!(BigInt::from(exp_pow), a_big.modpow(b_big, m_big));
             }
@@ -3213,7 +3219,7 @@ mod modular {
       }
       for (&a, a_big) in values.iter().zip(&bigs) {
         let neg = int::u128::neg_mod(a, m).expect("nonzero modulus");
-        assert_eq!(BigInt::from(neg), (-a_big).rem_euclid(m_big));
+        assert_eq!(BigInt::from(neg), bigint::div_rem_euclid(&-a_big, m_big).1);
 
         let inv = int::u128::inv_mod(a, m).expect("nonzero modulus");
         assert_eq!(inv.map(BigInt::from), a_big.modinv(m_big));
@@ -3225,7 +3231,10 @@ mod modular {
           let pow = int::u128::pow_mod(a, b, m).expect("nonzero modulus");
 
           assert_eq!(BigInt::from(sum), (a_big + b_big) % m_big);
-          assert_eq!(BigInt::from(diff), (a_big - b_big).rem_euclid(m_big));
+          assert_eq!(
+            BigInt::from(diff),
+            bigint::div_rem_euclid(&(a_big - b_big), m_big).1
+          );
           assert_eq!(BigInt::from(prod), (a_big * b_big) % m_big);
           assert_eq!(
             BigInt::from(pow),
