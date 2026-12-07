@@ -506,7 +506,7 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      $receiver.repr.$prim(Token::new())
+      $receiver.repr.$prim(Token::with_heap(Self::HEAP))
     }
 
     generic_items!([] $($rest)*);
@@ -521,7 +521,8 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      let (value, overflow) = $receiver.repr.$prim($(&$operand.repr,)* Self::BITS, Token::new());
+      let (value, overflow) =
+        $receiver.repr.$prim($(&$operand.repr,)* Self::BITS, Token::with_heap(Self::HEAP));
       (Self::wrap(value), overflow)
     }
 
@@ -536,7 +537,7 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      Self::wrap($receiver.repr.$prim(Token::new()))
+      Self::wrap($receiver.repr.$prim(Token::with_heap(Self::HEAP)))
     }
 
     generic_items!([] $($rest)*);
@@ -550,7 +551,7 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      Uint::wrap($receiver.repr.$prim(Token::new()))
+      Uint::wrap($receiver.repr.$prim(Token::with_heap(Self::HEAP)))
     }
 
     generic_items!([] $($rest)*);
@@ -565,7 +566,7 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      $receiver.repr.$prim($(&$operand.repr,)+ Token::new())
+      $receiver.repr.$prim($(&$operand.repr,)+ Token::with_heap(Self::HEAP))
     }
 
     generic_items!([] $($rest)*);
@@ -580,8 +581,12 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      let (value, overflow) =
-        $receiver.repr.$prim($(&$operand.repr,)* $($arg,)+ Self::BITS, Token::new());
+      let (value, overflow) = $receiver.repr.$prim(
+        $(&$operand.repr,)*
+        $($arg,)+
+        Self::BITS,
+        Token::with_heap(Self::HEAP),
+      );
       (Self::wrap(value), overflow)
     }
 
@@ -597,7 +602,7 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      Self::wrap($receiver.repr.$prim($(&$operand.repr,)+ Token::new()))
+      Self::wrap($receiver.repr.$prim($(&$operand.repr,)+ Token::with_heap(Self::HEAP)))
     }
 
     generic_items!([] $($rest)*);
@@ -612,7 +617,7 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      Uint::wrap($receiver.repr.$prim($(&$operand.repr,)+ Token::new()))
+      Uint::wrap($receiver.repr.$prim($(&$operand.repr,)+ Token::with_heap(Self::HEAP)))
     }
 
     generic_items!([] $($rest)*);
@@ -627,7 +632,7 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      $receiver.repr.$prim($(&$operand.repr,)* $($arg,)+ Token::new())
+      $receiver.repr.$prim($(&$operand.repr,)* $($arg,)+ Token::with_heap(Self::HEAP))
     }
 
     generic_items!([] $($rest)*);
@@ -642,7 +647,7 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      Self::wrap($receiver.repr.$prim($(&$operand.repr,)* $($arg,)+ Token::new()))
+      Self::wrap($receiver.repr.$prim($(&$operand.repr,)* $($arg,)+ Token::with_heap(Self::HEAP)))
     }
 
     generic_items!([] $($rest)*);
@@ -657,7 +662,7 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      Uint::wrap($receiver.repr.$prim($($arg,)+ Token::new()))
+      Uint::wrap($receiver.repr.$prim($($arg,)+ Token::with_heap(Self::HEAP)))
     }
 
     generic_items!([] $($rest)*);
@@ -672,7 +677,7 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      Int::wrap($receiver.repr.$prim($($arg,)+ Token::new()))
+      Int::wrap($receiver.repr.$prim($($arg,)+ Token::with_heap(Self::HEAP)))
     }
 
     generic_items!([] $($rest)*);
@@ -692,7 +697,7 @@ macro_rules! generic_items {
       let $result = $receiver.repr.inline(Token::new()).$prim(
         $($operand.repr.inline(Token::new()),)*
         $($($arg,)+)?
-        Token::new()
+        Token::with_heap(Self::HEAP)
       );
       $body
     }
@@ -711,7 +716,8 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) -> $ret {
-      let $result = $receiver.repr.$prim($(&$operand.repr,)* $($($arg,)+)? Token::new());
+      let $result =
+        $receiver.repr.$prim($(&$operand.repr,)* $($($arg,)+)? Token::with_heap(Self::HEAP));
       $body
     }
 
@@ -732,7 +738,7 @@ macro_rules! generic_items {
       let $result = $receiver.repr.inline(Token::new()).$prim(
         $($operand.repr.inline(Token::new()),)*
         $($($arg,)+)?
-        Token::new()
+        Token::with_heap(Self::HEAP)
       );
       $body
     }

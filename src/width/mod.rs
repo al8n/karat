@@ -1647,8 +1647,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
-        unsigned::$lower::overflowing_mul_bits(self, rhs, bits)
+      fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
+        unsigned::$lower::overflowing_mul_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
@@ -1667,8 +1667,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn carrying_mul_bits(&self, rhs: &Self, carry: &Self, bits: u32, _: Token) -> (Self, Self) {
-        unsigned::$lower::carrying_mul_bits(self, rhs, carry, bits)
+      fn carrying_mul_bits(&self, rhs: &Self, carry: &Self, bits: u32, token: Token) -> (Self, Self) {
+        unsigned::$lower::carrying_mul_bits_at(self, rhs, carry, bits, token.place())
       }
 
       #[inline]
@@ -1678,9 +1678,9 @@ macro_rules! array_storage {
         carry: &Self,
         add: &Self,
         bits: u32,
-        _: Token,
+        token: Token,
       ) -> (Self, Self) {
-        unsigned::$lower::carrying_mul_add_bits(self, rhs, carry, add, bits)
+        unsigned::$lower::carrying_mul_add_bits_at(self, rhs, carry, add, bits, token.place())
       }
 
       #[inline]
@@ -1719,8 +1719,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn overflowing_pow_bits(&self, exp: u32, bits: u32, _: Token) -> (Self, bool) {
-        unsigned::$lower::overflowing_pow_bits(self, exp, bits)
+      fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool) {
+        unsigned::$lower::overflowing_pow_bits_at(self, exp, bits, token.place())
       }
 
       #[inline]
@@ -2138,8 +2138,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
-        signed::$upper::overflowing_mul_bits(self, rhs, bits)
+      fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
+        signed::$upper::overflowing_mul_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
@@ -2163,9 +2163,9 @@ macro_rules! array_storage {
         rhs: &Self,
         carry: &Self,
         bits: u32,
-        _: Token,
+        token: Token,
       ) -> (Self::Magnitude, Self::Inline) {
-        signed::$upper::carrying_mul_bits(self, rhs, carry, bits)
+        signed::$upper::carrying_mul_bits_at(self, rhs, carry, bits, token.place())
       }
 
       #[inline]
@@ -2175,9 +2175,9 @@ macro_rules! array_storage {
         carry: &Self,
         add: &Self,
         bits: u32,
-        _: Token,
+        token: Token,
       ) -> (Self::Magnitude, Self::Inline) {
-        signed::$upper::carrying_mul_add_bits(self, rhs, carry, add, bits)
+        signed::$upper::carrying_mul_add_bits_at(self, rhs, carry, add, bits, token.place())
       }
 
       #[inline]
@@ -2226,8 +2226,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn overflowing_pow_bits(&self, exp: u32, bits: u32, _: Token) -> (Self, bool) {
-        signed::$upper::overflowing_pow_bits(self, exp, bits)
+      fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool) {
+        signed::$upper::overflowing_pow_bits_at(self, exp, bits, token.place())
       }
 
       #[inline]

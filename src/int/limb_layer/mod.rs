@@ -36,6 +36,7 @@ macro_rules! limb_layer {
         float::{self, FloatFormat, Rounded},
         order, parse_errors, slice,
       },
+      layout::Work,
       rounding::{self, RoundingMode},
     };
 
@@ -99,18 +100,31 @@ macro_rules! limb_layer {
         division_halves: 32,
         hensel_halves: 90,
       }
-    } else {
-      Thresholds {
-        karatsuba: 32,
-        square_karatsuba: 43,
-        low_product: 41,
-        toom4: 277,
-        square_toom4: 388,
-        toom3: 96,
-        square_toom3: 139,
-        division_halves: 64,
-        hensel_halves: 180,
-      }
+      } else {
+        Thresholds {
+          karatsuba: 32,
+          square_karatsuba: 43,
+          low_product: 41,
+          toom4: 277,
+          square_toom4: 388,
+          toom3: 96,
+          square_toom3: 139,
+          division_halves: 64,
+          hensel_halves: 180,
+        }
+      };
+
+    /// Thresholds that keep every product and square on the basecase path without scratch.
+    const PLAIN: Thresholds = Thresholds {
+      karatsuba: usize::MAX,
+      square_karatsuba: usize::MAX,
+      low_product: usize::MAX,
+      toom4: usize::MAX,
+      square_toom4: usize::MAX,
+      toom3: usize::MAX,
+      square_toom3: usize::MAX,
+      division_halves: usize::MAX,
+      hensel_halves: usize::MAX,
     };
 
     /// One.
@@ -1473,11 +1487,33 @@ macro_rules! limb_layer {
       }
     }
 
-    /// The arrays of the storage that `overflowing_mul` declares: none below the Karatsuba
-    /// threshold, where every product takes rows, and four from it, which hold
+    /// The arrays of the storage that `overflowing_mul`'s fast form uses: none below the
+    /// Karatsuba threshold, where every product takes rows, and four from it, which hold
     /// `overflowing_mul_bound`.
-    const fn overflowing_mul_arrays(n: usize) -> usize {
+    const fn overflowing_mul_fast_arrays(n: usize) -> usize {
       if n < THRESHOLDS.karatsuba { 0 } else { 4 }
+    }
+
+    /// The arrays of the storage that `overflowing_mul` declares: none below the Karatsuba
+    /// threshold or when its fast arrays exceed `TABLE_BUDGET`, where every product takes rows,
+    /// and four otherwise, which hold `overflowing_mul_shell_bound`.
+    const fn overflowing_mul_arrays(n: usize) -> usize {
+      let fast = overflowing_mul_fast_arrays(n);
+      if fast.saturating_mul(n).saturating_mul(LIMB_BYTES) > $crate::TABLE_BUDGET {
+        0
+      } else {
+        fast
+      }
+    }
+
+    /// Closed-form limb bound for `overflowing_mul`: zero when `overflowing_mul` falls back to
+    /// rows, and `overflowing_mul_bound` otherwise.
+    const fn overflowing_mul_shell_bound(n: usize) -> usize {
+      if overflowing_mul_arrays(n) == 0 {
+        0
+      } else {
+        overflowing_mul_bound(n, THRESHOLDS)
+      }
     }
 
     /// `lhs * rhs` modulo `2^(B * N)`, and whether the product is `2^(B * N)` or more, computed in
@@ -1544,10 +1580,11 @@ macro_rules! limb_layer {
     }
 
     /// `lhs * rhs` modulo `2^(B * N)`, and whether the product is `2^(B * N)` or more. Operands
-    /// whose shorter one has fewer significant limbs than the Karatsuba threshold multiply by
-    /// rows; the others by the kernels of `multiply`, or by Mulders' low product where the product
-    /// passes the top limb by two limbs or more, in working space that this function declares: four
-    /// arrays of the storage, or a local buffer for short operands of a wide storage.
+    /// whose shorter one has fewer significant limbs than the Karatsuba threshold, or any product
+    /// whose fast working arrays exceed `TABLE_BUDGET`, multiply by rows; the others by the
+    /// kernels of `multiply`, or by Mulders' low product where the product passes the top limb by
+    /// two limbs or more, in working space that this function declares: four arrays of the storage,
+    /// or a local buffer for short operands of a wide storage.
     pub(crate) const fn overflowing_mul<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -1556,12 +1593,42 @@ macro_rules! limb_layer {
       // The one check of the working space, as in `widening_mul`. The `4` of the call is
       // `overflowing_mul_arrays(N)`.
       const {
-        assert!(overflowing_mul_bound(N, THRESHOLDS) <= overflowing_mul_arrays(N).saturating_mul(N))
+        assert!(overflowing_mul_shell_bound(N) <= overflowing_mul_arrays(N).saturating_mul(N))
       };
       if const { overflowing_mul_arrays(N) == 0 } || smaller(la, lb) < THRESHOLDS.karatsuba {
         return overflowing_mul_rows(lhs, rhs, la, lb);
       }
       overflowing_mul_on::<N, 4>(lhs, rhs, la, lb)
+    }
+
+    /// `lhs * rhs` modulo `2^(B * N)`, and whether the product is `2^(B * N)` or more, placing
+    /// working space according to `place`.
+    pub(crate) fn overflowing_mul_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      place: Work,
+    ) -> ([Limb; N], bool) {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      if smaller(la, lb) < THRESHOLDS.karatsuba {
+        return overflowing_mul_rows(lhs, rhs, la, lb);
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(overflowing_mul_fast_arrays(N), N) } {
+        const {
+          assert!(
+            overflowing_mul_bound(N, THRESHOLDS)
+              <= overflowing_mul_fast_arrays(N).saturating_mul(N)
+          )
+        };
+        let need = overflowing_mul_need(la, lb, N, THRESHOLDS);
+        return with_work(need, |work| {
+          overflowing_mul_in(lhs, rhs, la, lb, work, THRESHOLDS)
+        });
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      overflowing_mul(lhs, rhs)
     }
 
     /// `lhs * rhs` modulo `2^(B * N)`. Requires the product to be representable.
@@ -1571,11 +1638,33 @@ macro_rules! limb_layer {
       product
     }
 
-    /// The arrays of the storage that `widening_mul` declares as its working space for a storage of
-    /// `n` limbs: none below the Karatsuba threshold, where every product takes rows, and three
-    /// from it, which hold `product_bound`.
-    const fn widening_mul_arrays(n: usize) -> usize {
+    /// The arrays of the storage that `widening_mul`'s fast form uses for a storage of `n` limbs:
+    /// none below the Karatsuba threshold, and three from it, which hold `product_bound`.
+    const fn widening_mul_fast_arrays(n: usize) -> usize {
       if n < THRESHOLDS.karatsuba { 0 } else { 3 }
+    }
+
+    /// The arrays of the storage that `widening_mul` declares as its working space for a storage
+    /// of `n` limbs: none below the Karatsuba threshold or when its fast arrays exceed
+    /// `TABLE_BUDGET`, where every product takes rows, and three otherwise, which hold
+    /// `widening_mul_shell_bound`.
+    const fn widening_mul_arrays(n: usize) -> usize {
+      let fast = widening_mul_fast_arrays(n);
+      if fast.saturating_mul(n).saturating_mul(LIMB_BYTES) > $crate::TABLE_BUDGET {
+        0
+      } else {
+        fast
+      }
+    }
+
+    /// Closed-form limb bound for `widening_mul`: zero when `widening_mul` falls back to rows, and
+    /// `product_bound` otherwise.
+    const fn widening_mul_shell_bound(n: usize) -> usize {
+      if widening_mul_arrays(n) == 0 {
+        0
+      } else {
+        product_bound(n, THRESHOLDS)
+      }
     }
 
     /// `lhs * rhs` as `2 * N` limbs in two arrays, the low `N` limbs first, by one row of limb
@@ -1675,12 +1764,39 @@ macro_rules! limb_layer {
       // a count that this width never takes. The `3` of the call is `widening_mul_arrays(N)`,
       // which stable Rust cannot pass as a constant argument computed from a generic `N`.
       const {
-        assert!(product_bound(N, THRESHOLDS) <= widening_mul_arrays(N).saturating_mul(N))
+        assert!(widening_mul_shell_bound(N) <= widening_mul_arrays(N).saturating_mul(N))
       };
       if const { widening_mul_arrays(N) == 0 } || smaller(la, lb) < THRESHOLDS.karatsuba {
         return widening_mul_rows(lhs, rhs, la, lb);
       }
       widening_mul_on::<N, 3>(lhs, rhs, la, lb)
+    }
+
+    /// `lhs * rhs` as `2 * N` limbs in two arrays, the low `N` limbs first, placing working space
+    /// according to `place`.
+    pub(crate) fn widening_mul_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      place: Work,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      if smaller(la, lb) < THRESHOLDS.karatsuba {
+        return widening_mul_rows(lhs, rhs, la, lb);
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(widening_mul_fast_arrays(N), N) } {
+        const {
+          assert!(product_bound(N, THRESHOLDS) <= widening_mul_fast_arrays(N).saturating_mul(N))
+        };
+        let need = multiply_need(la, lb, THRESHOLDS);
+        return with_work(need, |work| {
+          widening_mul_in(lhs, rhs, la, lb, work, THRESHOLDS)
+        });
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      widening_mul(lhs, rhs)
     }
 
     /// `value * 10^exp`, or `None` if the product is not representable.
@@ -2402,10 +2518,30 @@ macro_rules! limb_layer {
       shifted
     }
 
-    /// The limbs of the local buffer, a kibibyte, in which `div_rem` divides short operands of a
-    /// storage whose arrays hold more: a short division in a wide storage then clears the buffer,
-    /// and not the arrays.
-    const LOCAL_LIMBS: usize = 1024 / LIMB_BYTES;
+    /// The limbs of the local buffer, at most a kibibyte and capped at `WORK_STACK`, in which
+    /// kernels work for short operands of a storage whose arrays hold more: those short calls clear
+    /// or allocate no arrays.
+    const LOCAL_LIMBS: usize = $crate::LOCAL_WORK / LIMB_BYTES;
+
+    /// Returns `true` when `arrays` arrays of `limbs` limbs exceed `WORK_STACK` bytes, saturating
+    /// so wide sizes never wrap.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    const fn spills(arrays: usize, limbs: usize) -> bool {
+      arrays.saturating_mul(limbs).saturating_mul(LIMB_BYTES) > $crate::WORK_STACK
+    }
+
+    /// Calls `body` with `need` zeroed limbs of working space: from the local buffer when it holds
+    /// them, and otherwise from one zeroed heap allocation freed before this call returns.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    fn with_work<T>(need: usize, body: impl FnOnce(&mut [Limb]) -> T) -> T {
+      if need <= LOCAL_LIMBS {
+        let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+        body(local.split_at_mut(need).0)
+      } else {
+        let mut work: $crate::std::vec::Vec<Limb> = $crate::std::vec![0; need];
+        body(&mut work)
+      }
+    }
 
     /// The limbs of working space that `div_rem_in` uses for a dividend of `ln` significant limbs
     /// and a divisor of `dn`: the dividend with the limb above it, the divisor, and, for a long
@@ -3023,6 +3159,18 @@ macro_rules! limb_layer {
       (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
     }
 
+    /// `lhs * rhs` modulo `2^bits`, and whether the product is `2^bits` or more, placing working
+    /// space according to `place`. Requires `bits <= B * N` and both values below `2^bits`.
+    pub(crate) fn overflowing_mul_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> ([Limb; N], bool) {
+      let (raw, overflow) = overflowing_mul_at(lhs, rhs, place);
+      (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
+    }
+
     /// `-value` modulo `2^bits`, and whether `value` is not zero. Requires `bits <= B * N` and
     /// `value` below `2^bits`.
     pub(crate) const fn overflowing_neg_bits<const N: usize>(
@@ -3167,6 +3315,36 @@ macro_rules! limb_layer {
       bits: u32,
     ) -> ([Limb; N], [Limb; N]) {
       let (low, high) = widening_mul(lhs, rhs);
+      let (low, high) = add_to_pair(&low, &high, carry);
+      let (low, high) = add_to_pair(&low, &high, add);
+      split_bits(&low, &high, bits)
+    }
+
+    /// `lhs * rhs + carry` as two values of `bits` bits, the low one first, placing working space
+    /// according to `place`. Requires `bits <= B * N` and the three values below `2^bits`.
+    pub(crate) fn carrying_mul_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      carry: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (low, high) = widening_mul_at(lhs, rhs, place);
+      let (low, high) = add_to_pair(&low, &high, carry);
+      split_bits(&low, &high, bits)
+    }
+
+    /// `lhs * rhs + carry + add` as two values of `bits` bits, placing working space according to
+    /// `place`. Requires `bits <= B * N` and the four values below `2^bits`.
+    pub(crate) fn carrying_mul_add_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      carry: &[Limb; N],
+      add: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (low, high) = widening_mul_at(lhs, rhs, place);
       let (low, high) = add_to_pair(&low, &high, carry);
       let (low, high) = add_to_pair(&low, &high, add);
       split_bits(&low, &high, bits)
@@ -4125,14 +4303,36 @@ macro_rules! limb_layer {
       n.saturating_mul(4).saturating_add(product_bound(n, t))
     }
 
-    /// The arrays of the storage that `overflowing_pow` declares as its working space for a
+    /// The arrays of the storage that `overflowing_pow`'s fast form uses as its working space for a
     /// storage of `n` limbs: the base, the power and a product of two arrays, and from the
     /// threshold of the products' scratch three more.
-    const fn overflowing_pow_arrays(n: usize) -> usize {
+    const fn overflowing_pow_fast_arrays(n: usize) -> usize {
       if n < smaller(THRESHOLDS.karatsuba, THRESHOLDS.square_karatsuba) {
         4
       } else {
         7
+      }
+    }
+
+    /// The arrays of the storage that `overflowing_pow` declares: seven from the threshold of the
+    /// products' scratch when seven arrays fit `TABLE_BUDGET`, and four otherwise (using plain
+    /// basecase products without scratch when seven would exceed `TABLE_BUDGET`).
+    const fn overflowing_pow_arrays(n: usize) -> usize {
+      let fast = overflowing_pow_fast_arrays(n);
+      if fast == 7 && fast.saturating_mul(n).saturating_mul(LIMB_BYTES) > $crate::TABLE_BUDGET {
+        4
+      } else {
+        fast
+      }
+    }
+
+    /// Thresholds for `overflowing_pow` on a storage of `n` limbs: `THRESHOLDS` when the fast
+    /// form fits `TABLE_BUDGET`, and `PLAIN` when it falls back to four arrays.
+    const fn overflowing_pow_thresholds(n: usize) -> Thresholds {
+      if overflowing_pow_arrays(n) < overflowing_pow_fast_arrays(n) {
+        PLAIN
+      } else {
+        THRESHOLDS
       }
     }
 
@@ -4222,17 +4422,18 @@ macro_rules! limb_layer {
       base: &[Limb; N],
       length: usize,
       exp: u32,
+      t: Thresholds,
     ) -> ([Limb; N], bool) {
       if const { K.saturating_mul(N) > LOCAL_LIMBS } {
-        let need = overflowing_pow_need(length, exp, N, THRESHOLDS);
+        let need = overflowing_pow_need(length, exp, N, t);
         if need <= LOCAL_LIMBS {
           let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
           let (work, _) = local.split_at_mut(need);
-          return overflowing_pow_in(base, length, exp, work, THRESHOLDS);
+          return overflowing_pow_in(base, length, exp, work, t);
         }
       }
       let mut work: [[Limb; N]; K] = [[0; N]; K];
-      overflowing_pow_in(base, length, exp, work.as_flattened_mut(), THRESHOLDS)
+      overflowing_pow_in(base, length, exp, work.as_flattened_mut(), t)
     }
 
     /// `base^exp` modulo `2^(B * N)`, and whether it is `2^(B * N)` or more. Requires `N >= 1`.
@@ -4240,7 +4441,8 @@ macro_rules! limb_layer {
     /// One limb is the limb's own power, and a power of zero or one, or to the exponent one, is
     /// the base itself. Every other power squares and multiplies in working space that this
     /// function declares: four arrays of the storage, or seven from the threshold of the products'
-    /// scratch, or a local buffer for a short base and exponent of a wide storage.
+    /// scratch when that fits `TABLE_BUDGET`, or a local buffer for a short base and exponent of a
+    /// wide storage.
     pub(crate) const fn overflowing_pow<const N: usize>(
       base: &[Limb; N],
       exp: u32,
@@ -4261,13 +4463,56 @@ macro_rules! limb_layer {
       // The one check of the working space, as in `widening_mul`. The `7` and the `4` of the calls
       // are `overflowing_pow_arrays(N)`.
       const {
-        assert!(overflowing_pow_bound(N, THRESHOLDS) <= overflowing_pow_arrays(N).saturating_mul(N))
+        assert!(
+          overflowing_pow_bound(N, overflowing_pow_thresholds(N))
+            <= overflowing_pow_arrays(N).saturating_mul(N)
+        )
       };
+      let t = const { overflowing_pow_thresholds(N) };
       if const { overflowing_pow_arrays(N) == 7 } {
-        overflowing_pow_on::<N, 7>(base, length, exp)
+        overflowing_pow_on::<N, 7>(base, length, exp, t)
       } else {
-        overflowing_pow_on::<N, 4>(base, length, exp)
+        overflowing_pow_on::<N, 4>(base, length, exp, t)
       }
+    }
+
+    /// `base^exp` modulo `2^(B * N)`, and whether it is `2^(B * N)` or more, placing working space
+    /// according to `place`. Requires `N >= 1`.
+    pub(crate) fn overflowing_pow_at<const N: usize>(
+      base: &[Limb; N],
+      exp: u32,
+      place: Work,
+    ) -> ([Limb; N], bool) {
+      if exp == 0 {
+        return (one(), false);
+      }
+      if N == 1 {
+        let (power, overflow) = base[0].overflowing_pow(exp);
+        let mut value = [0; N];
+        value[0] = power;
+        return (value, overflow);
+      }
+      let length = significant_limbs(base);
+      if exp == 1 || length == 0 || (length == 1 && base[0] == 1) {
+        return (*base, false);
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(overflowing_pow_fast_arrays(N), N) } {
+        const {
+          assert!(
+            overflowing_pow_bound(N, THRESHOLDS)
+              <= overflowing_pow_fast_arrays(N).saturating_mul(N)
+          )
+        };
+        let need = overflowing_pow_need(length, exp, N, THRESHOLDS);
+        return with_work(need, |work| {
+          overflowing_pow_in(base, length, exp, work, THRESHOLDS)
+        });
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      overflowing_pow(base, exp)
     }
 
     /// `base^exp` modulo `2^bits`, and whether it is `2^bits` or more. Requires `bits <= B * N`
@@ -4284,6 +4529,21 @@ macro_rules! limb_layer {
       // The full width holds one, so the power wraps to the width at the end, as for the native
       // integers.
       let (raw, overflow) = overflowing_pow(base, exp);
+      (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
+    }
+
+    /// `base^exp` modulo `2^bits`, and whether it is `2^bits` or more, placing working space
+    /// according to `place`. Requires `bits <= B * N` and `base < 2^bits`.
+    pub(crate) fn overflowing_pow_bits_at<const N: usize>(
+      base: &[Limb; N],
+      exp: u32,
+      bits: u32,
+      place: Work,
+    ) -> ([Limb; N], bool) {
+      if N == 0 {
+        return ([0; N], exp == 0);
+      }
+      let (raw, overflow) = overflowing_pow_at(base, exp, place);
       (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
     }
 
@@ -4786,6 +5046,7 @@ macro_rules! limb_layer {
         float::{self, FloatFormat, Rounded},
         order, parse_errors, slice,
       },
+      layout::Work,
       rounding::RoundingMode,
     };
 
@@ -5240,6 +5501,28 @@ macro_rules! limb_layer {
       (wrapped, overflow || !$unsigned::eq(&wrapped, &raw))
     }
 
+    /// Sign-extends the `magnitude` (negated if `negative`) to `B * N` limbs, wraps it to `bits`
+    /// bits, and returns whether the value is outside the range of `bits` bits (or `carried` is
+    /// set).
+    #[inline]
+    const fn finish_bits<const N: usize>(
+      magnitude: [Limb; N],
+      carried: bool,
+      negative: bool,
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      // The wrapped result is the magnitude modulo `2^(B * N)` with the sign, and it overflows
+      // `B * N` bits when the magnitude does not fit them with that sign.
+      let raw = if negative {
+        wrapping_neg(&magnitude)
+      } else {
+        magnitude
+      };
+      let overflow = carried || checked_from_magnitude(&magnitude, negative).is_none();
+      let wrapped = sign_extend(&raw, bits);
+      (wrapped, overflow || !$unsigned::eq(&wrapped, &raw))
+    }
+
     /// `lhs * rhs` wrapped to `bits` bits, and whether the product is outside the range of `bits`
     /// bits. Requires `bits <= B * N` and both values within that range.
     pub(crate) const fn overflowing_mul_bits<const N: usize>(
@@ -5249,16 +5532,22 @@ macro_rules! limb_layer {
     ) -> ([Limb; N], bool) {
       let negative = is_negative(lhs) != is_negative(rhs);
       let (magnitude, carried) = $unsigned::overflowing_mul(&unsigned_abs(lhs), &unsigned_abs(rhs));
-      // The wrapped product is the magnitude modulo `2^(B * N)` with the sign of the product, and
-      // it overflows `B * N` bits when the magnitude does not fit them with that sign.
-      let raw = if negative {
-        wrapping_neg(&magnitude)
-      } else {
-        magnitude
-      };
-      let overflow = carried || checked_from_magnitude(&magnitude, negative).is_none();
-      let wrapped = sign_extend(&raw, bits);
-      (wrapped, overflow || !$unsigned::eq(&wrapped, &raw))
+      finish_bits(magnitude, carried, negative, bits)
+    }
+
+    /// `lhs * rhs` wrapped to `bits` bits, and whether the product is outside the range of `bits`
+    /// bits, placing working space according to `place`. Requires `bits <= B * N` and both values
+    /// within that range.
+    pub(crate) fn overflowing_mul_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> ([Limb; N], bool) {
+      let negative = is_negative(lhs) != is_negative(rhs);
+      let (magnitude, carried) =
+        $unsigned::overflowing_mul_at(&unsigned_abs(lhs), &unsigned_abs(rhs), place);
+      finish_bits(magnitude, carried, negative, bits)
     }
 
     /// `-value` wrapped to `bits` bits, and whether `value` is the smallest value of `bits` bits,
@@ -5362,6 +5651,21 @@ macro_rules! limb_layer {
       }
     }
 
+    /// `lhs * rhs` in the two's complement of `2 * N` limbs, placing working space according to
+    /// `place`.
+    pub(crate) fn widening_mul_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      place: Work,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (low, high) = $unsigned::widening_mul_at(&unsigned_abs(lhs), &unsigned_abs(rhs), place);
+      if is_negative(lhs) != is_negative(rhs) {
+        negate_pair(&low, &high)
+      } else {
+        (low, high)
+      }
+    }
+
     /// The `2 * N` limbs `low` and `high` of a value in two's complement, the low ones first, with
     /// `addend` sign-extended to them and added. Requires the sum to be within the range of
     /// `2 * B * N` bits.
@@ -5413,6 +5717,36 @@ macro_rules! limb_layer {
       let (low, high) = add_to_pair(&low, &high, carry);
       let (low, high) = add_to_pair(&low, &high, add);
       // As in `carrying_mul_bits`, the quotient that the split takes is sign-extended.
+      $unsigned::split_bits(&low, &high, bits)
+    }
+
+    /// `lhs * rhs + carry` as two values of `bits` bits, placing working space according to
+    /// `place`. Requires `bits <= B * N` and the three values within that range.
+    pub(crate) fn carrying_mul_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      carry: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (low, high) = widening_mul_at(lhs, rhs, place);
+      let (low, high) = add_to_pair(&low, &high, carry);
+      $unsigned::split_bits(&low, &high, bits)
+    }
+
+    /// `lhs * rhs + carry + add` as two values of `bits` bits, placing working space according to
+    /// `place`. Requires `bits <= B * N` and the four values within that range.
+    pub(crate) fn carrying_mul_add_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      carry: &[Limb; N],
+      add: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (low, high) = widening_mul_at(lhs, rhs, place);
+      let (low, high) = add_to_pair(&low, &high, carry);
+      let (low, high) = add_to_pair(&low, &high, add);
       $unsigned::split_bits(&low, &high, bits)
     }
 
@@ -5633,14 +5967,24 @@ macro_rules! limb_layer {
       // overflows on `(-1)^0` and `(-1)^2` but not on `(-1)^3`.
       let negative = is_negative(base) && exp % 2 == 1;
       let (magnitude, carried) = $unsigned::overflowing_pow(&unsigned_abs(base), exp);
-      let raw = if negative {
-        wrapping_neg(&magnitude)
-      } else {
-        magnitude
-      };
-      let overflow = carried || checked_from_magnitude(&magnitude, negative).is_none();
-      let wrapped = sign_extend(&raw, bits);
-      (wrapped, overflow || !$unsigned::eq(&wrapped, &raw))
+      finish_bits(magnitude, carried, negative, bits)
+    }
+
+    /// `base^exp` wrapped to `bits` bits, and whether it is outside the range of `bits` bits,
+    /// placing working space according to `place`. Requires `bits <= B * N` and `base` within that
+    /// range.
+    pub(crate) fn overflowing_pow_bits_at<const N: usize>(
+      base: &[Limb; N],
+      exp: u32,
+      bits: u32,
+      place: Work,
+    ) -> ([Limb; N], bool) {
+      if N == 0 {
+        return ([0; N], exp == 0);
+      }
+      let negative = is_negative(base) && exp % 2 == 1;
+      let (magnitude, carried) = $unsigned::overflowing_pow_at(&unsigned_abs(base), exp, place);
+      finish_bits(magnitude, carried, negative, bits)
     }
 
     /// The square root of `value`, rounded down, or `None` if `value` is negative.

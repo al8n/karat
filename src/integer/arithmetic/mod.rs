@@ -1553,10 +1553,12 @@ pub(super) mod domain {
 /// assignment unchanged, as for the native integers.
 macro_rules! binary_operator {
   // The value of `$primitive` on the inline storages that `$lhs` and `$rhs` lend, at `$bits` bits,
-  // after the overflow, which `$forward` repeats.
-  (@compute $lhs:expr, $rhs:expr, $bits:expr, $primitive:ident, $forward:ident) => {{
+  // with working-space placement from `$heap`, after the overflow, which `$forward` repeats.
+  (@compute $lhs:expr, $rhs:expr, $bits:expr, $heap:expr, $primitive:ident, $forward:ident) => {{
     let (value, overflow) =
-      $lhs.inline(Token::new()).$primitive($rhs.inline(Token::new()), $bits, Token::new());
+      $lhs
+        .inline(Token::new())
+        .$primitive($rhs.inline(Token::new()), $bits, Token::with_heap($heap));
     if overflow {
       overflow::$forward();
     }
@@ -1574,8 +1576,9 @@ macro_rules! binary_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: Self) -> Self {
-        let value =
-          binary_operator!(@compute self.repr, rhs.repr, Self::BITS, $primitive, $forward);
+        let value = binary_operator!(
+          @compute self.repr, rhs.repr, Self::BITS, R::HEAP, $primitive, $forward
+        );
         self.repr.set_inline(value, Token::new());
         self
       }
@@ -1587,8 +1590,9 @@ macro_rules! binary_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: &Self) -> Self {
-        let value =
-          binary_operator!(@compute self.repr, rhs.repr, Self::BITS, $primitive, $forward);
+        let value = binary_operator!(
+          @compute self.repr, rhs.repr, Self::BITS, R::HEAP, $primitive, $forward
+        );
         self.repr.set_inline(value, Token::new());
         self
       }
@@ -1601,7 +1605,8 @@ macro_rules! binary_operator {
       #[track_caller]
       fn $method(self, mut rhs: $type<B, R>) -> $type<B, R> {
         let bits = $type::<B, R>::BITS;
-        let value = binary_operator!(@compute self.repr, rhs.repr, bits, $primitive, $forward);
+        let value =
+          binary_operator!(@compute self.repr, rhs.repr, bits, R::HEAP, $primitive, $forward);
         rhs.repr.set_inline(value, Token::new());
         rhs
       }
@@ -1614,7 +1619,8 @@ macro_rules! binary_operator {
       #[track_caller]
       fn $method(self, rhs: &$type<B, R>) -> $type<B, R> {
         let bits = $type::<B, R>::BITS;
-        let value = binary_operator!(@compute self.repr, rhs.repr, bits, $primitive, $forward);
+        let value =
+          binary_operator!(@compute self.repr, rhs.repr, bits, R::HEAP, $primitive, $forward);
         $type::wrap(R::from_inline(value, Token::new()))
       }
     }
@@ -1631,8 +1637,9 @@ macro_rules! binary_operator {
       #[inline]
       #[track_caller]
       fn $assign_method(&mut self, rhs: &Self) {
-        let value =
-          binary_operator!(@compute self.repr, rhs.repr, Self::BITS, $primitive, $forward);
+        let value = binary_operator!(
+          @compute self.repr, rhs.repr, Self::BITS, R::HEAP, $primitive, $forward
+        );
         self.repr.set_inline(value, Token::new());
       }
     }
@@ -1860,10 +1867,11 @@ pub(super) fn signed_one<B: FitsBits<R>, R: IntRepr>() -> Int<B, R> {
 /// item; a fold of references builds the result once, from the inline zero or `$inline_one()`.
 macro_rules! folds {
   // The running value `$total`, an inline storage, combined with the value that `$repr` lends by
-  // the sealed storage method `$primitive`, at `$bits` bits, after the overflow, which `$forward`
-  // repeats.
-  (@step $total:expr, $repr:expr, $bits:expr, $primitive:ident, $forward:ident) => {{
-    let (total, overflow) = $total.$primitive($repr.inline(Token::new()), $bits, Token::new());
+  // the sealed storage method `$primitive`, at `$bits` bits and with placement from `$heap`, after
+  // the overflow, which `$forward` repeats.
+  (@step $total:expr, $repr:expr, $bits:expr, $heap:expr, $primitive:ident, $forward:ident) => {{
+    let (total, overflow) =
+      $total.$primitive($repr.inline(Token::new()), $bits, Token::with_heap($heap));
     if overflow {
       overflow::$forward();
     }
@@ -1878,10 +1886,13 @@ macro_rules! folds {
         // Zero takes the value of the first item in a step that cannot overflow: the inline
         // storage is not known to be `Copy`.
         let zero = <R::Inline as $core>::zero(Token::new());
-        let mut total =
-          folds!(@step zero, first.repr, Self::BITS, overflowing_add_bits, forward_add);
+        let mut total = folds!(
+          @step zero, first.repr, Self::BITS, R::HEAP, overflowing_add_bits, forward_add
+        );
         for value in iter {
-          total = folds!(@step total, value.repr, Self::BITS, overflowing_add_bits, forward_add);
+          total = folds!(
+            @step total, value.repr, Self::BITS, R::HEAP, overflowing_add_bits, forward_add
+          );
         }
         first.repr.set_inline(total, Token::new());
         first
@@ -1892,7 +1903,9 @@ macro_rules! folds {
       fn sum<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
         let mut total = <R::Inline as $core>::zero(Token::new());
         for value in iter {
-          total = folds!(@step total, value.repr, Self::BITS, overflowing_add_bits, forward_add);
+          total = folds!(
+            @step total, value.repr, Self::BITS, R::HEAP, overflowing_add_bits, forward_add
+          );
         }
         Self::wrap(R::from_inline(total, Token::new()))
       }
@@ -1905,10 +1918,13 @@ macro_rules! folds {
         };
         // One takes the value of the first item, as zero does in the sum.
         let one = $inline_one::<B, R>();
-        let mut total =
-          folds!(@step one, first.repr, Self::BITS, overflowing_mul_bits, forward_mul);
+        let mut total = folds!(
+          @step one, first.repr, Self::BITS, R::HEAP, overflowing_mul_bits, forward_mul
+        );
         for value in iter {
-          total = folds!(@step total, value.repr, Self::BITS, overflowing_mul_bits, forward_mul);
+          total = folds!(
+            @step total, value.repr, Self::BITS, R::HEAP, overflowing_mul_bits, forward_mul
+          );
         }
         first.repr.set_inline(total, Token::new());
         first
@@ -1919,7 +1935,9 @@ macro_rules! folds {
       fn product<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
         let mut total = $inline_one::<B, R>();
         for value in iter {
-          total = folds!(@step total, value.repr, Self::BITS, overflowing_mul_bits, forward_mul);
+          total = folds!(
+            @step total, value.repr, Self::BITS, R::HEAP, overflowing_mul_bits, forward_mul
+          );
         }
         Self::wrap(R::from_inline(total, Token::new()))
       }
@@ -1976,7 +1994,8 @@ macro_rules! widening_mul {
             Token::new(),
           );
           let zero = <R::Inline as $core>::zero(Token::new());
-          let (low, high) = wide.carrying_mul_bits(&narrow, &zero, B::U32, Token::new());
+          let (low, high) =
+            wide.carrying_mul_bits(&narrow, &zero, B::U32, Token::with_heap(R::HEAP));
           $type::wrap(<<typenum::Sum<B, B2> as BitWidth>::$default as $core>::from_words(
             |index| {
               joined_word(
@@ -1999,7 +2018,8 @@ macro_rules! widening_mul {
             Token::new(),
           );
           let zero = <R2::Inline as $core>::zero(Token::new());
-          let (low, high) = wide.carrying_mul_bits(&narrow, &zero, B2::U32, Token::new());
+          let (low, high) =
+            wide.carrying_mul_bits(&narrow, &zero, B2::U32, Token::with_heap(R2::HEAP));
           $type::wrap(<<typenum::Sum<B, B2> as BitWidth>::$default as $core>::from_words(
             |index| {
               joined_word(
