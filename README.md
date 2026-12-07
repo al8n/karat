@@ -48,6 +48,7 @@ cargo add numo
 |---|---|
 | `std` (default) | Links the standard library, and turns on the default features of `thiserror` and `std` of `triomphe` when that feature is on; gives the heap storages and the forms that return a `Vec` or a `String` |
 | `alloc` | Gives the heap storages and the forms that return a `Vec` or a `String` to a `no_std` build, through the `alloc` crate |
+| `small-stack` | Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the heap when `std` or `alloc` is enabled |
 | `serde` | `Serialize` and `Deserialize`, through `serde_core`; turns on no feature of another crate |
 | `arbitrary` | `Arbitrary` for fuzzing; the `arbitrary` crate uses `std` |
 | `proptest` | `Arbitrary` and strategies for property tests, with the `std` feature of `proptest` |
@@ -56,8 +57,8 @@ cargo add numo
 
 With no feature the crate is `no_std` and does not allocate. `std` and `alloc` are independent:
 either one gives the heap storages `Box<[L; N]>`, `Rc<[L; N]>` and `Arc<[L; N]>` and the forms that
-return a `Vec` or a `String`, and neither turns the other on. No feature of an optional dependency
-turns on `std` or `alloc`.
+return a `Vec` or a `String`, and neither turns the other on. `small-stack` changes nothing without
+`std` or `alloc`, and no feature of an optional dependency turns on `std` or `alloc`.
 
 ## Example
 
@@ -328,9 +329,12 @@ with an owned operand stores its result in the allocation of that operand, the l
 method builds only the integers that it returns, none when it returns `None` or an error, and one
 that takes its integer by value, as the casts between the signs do, stores its result in that
 allocation, while a cast, such as `checked_cast`, builds its target from the words of the source and
-frees a source given by value. Each operation computes in arrays on the stack before it stores, so a
-heap storage keeps the value off the stack and not the working space. `From` moves a `Box<[L; N]>`
-out of an integer, and into one whose width fills the array, without a copy, and `ArrayInteger`
+frees a source given by value. Results cross the stack by value, while multiplication, division,
+remainder, and exponentiation move working space larger than `WORK_STACK` (default `1024` bytes on
+`target_os = "none"` / `"espidf"`, `65_536` bytes elsewhere, overridable via
+`--cfg numo_work_stack="..."`) onto the heap when `std` or `alloc` is enabled; `small-stack`
+extends the same limit to inline array integers' operators and trait methods. `From` moves a
+`Box<[L; N]>` out of an integer, and into one whose width fills the array, without a copy, and `ArrayInteger`
 reads and builds the limbs. serde writes and reads a boxed integer as the inline integer of its
 width.
 

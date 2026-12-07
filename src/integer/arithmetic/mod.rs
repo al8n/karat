@@ -2053,7 +2053,8 @@ widening_mul! {
   /// A product of more than 65536 bits has no default storage and does not compile;
   /// [`carrying_mul`](Self::carrying_mul) returns the low and the high half of a product at any
   /// width, in the storage of its operands. The result is inline, on the stack of the caller, also
-  /// for operands in a heap storage: the method allocates nothing.
+  /// for operands in a heap storage; working space follows the
+  /// [working-space policy](crate#working-space).
   ///
   /// Code generic over the widths writes the bounds of the result, `B: Add<B2>` and
   /// `Sum<B, B2>: BitWidth`, which the bound `B: BitWidth` of the operands does not give:
@@ -2099,7 +2100,8 @@ widening_mul! {
   /// A product of more than 65536 bits has no default storage and does not compile;
   /// [`carrying_mul`](Self::carrying_mul) returns the low and the high half of a product at any
   /// width, in the storages of its operands. The result is inline, on the stack of the caller,
-  /// also for operands in a heap storage: the method allocates nothing.
+  /// also for operands in a heap storage; working space follows the
+  /// [working-space policy](crate#working-space).
   ///
   /// Code generic over the widths writes the bounds of the result, `B: Add<B2>` and
   /// `Sum<B, B2>: BitWidth`, which the bound `B: BitWidth` of the operands does not give:

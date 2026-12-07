@@ -197,9 +197,11 @@ FEATURES
   operand, the left one of two. A method builds only the integers that it returns, none when it
   returns `None` or an error, and one that takes its integer by value, as the casts between the
   signs do, stores its result in that allocation, while a cast, such as `checked_cast`, builds its
-  target from the words of the source and frees a source given by value. Each operation computes in
-  arrays on the stack before it stores, so a heap storage keeps the value off the stack and not the
-  working space. `From` moves a `Box<[L; N]>` out of an integer, and into one whose width fills the
+  target from the words of the source and frees a source given by value. A method builds only the
+  integers that it returns, none when it returns `None` or an error, and — when `std` or `alloc` is
+  enabled — at most one temporary block of working space freed before returning when
+  multiplication, division, remainder, or exponentiation exceeds `WORK_STACK` bytes. `From` moves a
+  `Box<[L; N]>` out of an integer, and into one whose width fills the
   array, without a copy, and `ArrayInteger` reads and builds the limbs. serde writes and reads a
   boxed integer as the inline integer of its width. `Rc<[L; N]>` and, on a target with atomic
   pointers, `Arc<[L; N]>` are storages too, read-only: a clone shares the value, a method makes at
@@ -208,6 +210,12 @@ FEATURES
   The `triomphe` feature adds `triomphe::Arc<[L; N]>`, a storage of the same kind without a weak
   count, on a target with atomic pointers. An integer in an `Arc` or a `triomphe::Arc` is `Send` and
   `Sync`, and one in an `Rc` is neither.
+- Runtime working-space placement policy: public `WORK_STACK` constant (`1024` bytes on
+  `target_os = "none"` / `"espidf"`, `65_536` bytes elsewhere), configurable via
+  `--cfg numo_work_stack="..."` (`"0"`, `"256"`, `"512"`, `"1k"`..`"256k"`, `"max"`), `small-stack`
+  feature extending the policy to inline array integers' trait methods and operators when `std` or
+  `alloc` is enabled, local stack scratch for short operands, and low-stack basecase fallbacks in
+  stack-only product `const` shells when fast working arrays exceed the stack budget.
 - Heap storages of `Decimal`, with the `std` or the `alloc` feature: a wide integer of 192 to 1024
   bits in a `Box`, an `Rc` or an `Arc` of its limbs, and with the `triomphe` feature in a
   `triomphe::Arc`, as in `Decimal<U60, U18, Uint<U320, Box<[u64; 5]>>>`. The decimal has the size

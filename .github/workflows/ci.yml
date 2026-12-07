@@ -115,8 +115,10 @@ jobs:
             # turns on no dependency and no storage, and the build is that of the other features.
             *-none-*)
               cargo build --target ${{ matrix.target }} --no-default-features
+              cargo build --target ${{ matrix.target }} --no-default-features --features small-stack
               cargo build --target ${{ matrix.target }} --no-default-features --features serde
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,small-stack
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,serde
               cargo build --target ${{ matrix.target }} --no-default-features --features triomphe
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,triomphe
@@ -178,14 +180,14 @@ jobs:
             exit 1
           fi
         done
-        for feature in serde arbitrary proptest quickcheck triomphe; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
             exit 1
           fi
         done
-        for features in '' alloc serde alloc,serde triomphe alloc,serde,triomphe; do
+        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe; do
           lines=$(packages "$features")
           if listing std <<<"$lines"; then
             echo "::error::a build with the features '$features' has a std feature on"
@@ -268,6 +270,12 @@ jobs:
     # install, and a panic that fell while the other hook was being installed would not be captured.
     - name: Run the decimal operators without overflow checks and the Full tier of the decimal float conversions and of the heap decimals
       run: cargo test --release --lib --features serde,triomphe -- decimal::tests::operators decimal::tests::floats decimal::tests::heap
+    - name: Run the working-space tests under small stack limits
+      run: |
+        RUSTFLAGS='-Dwarnings --cfg numo_work_stack="0"' cargo test --test allocations
+        RUSTFLAGS='-Dwarnings --cfg numo_work_stack="0"' cargo test --features small-stack --lib integer::arithmetic
+        RUSTFLAGS='-Dwarnings --cfg numo_work_stack="0"' cargo test --features small-stack --test allocations
+        RUSTFLAGS='-Dwarnings --cfg numo_work_stack="1k"' cargo test --lib integer::arithmetic
   
   sanitizer:
     name: sanitizer-${{ matrix.sanitizer }}
