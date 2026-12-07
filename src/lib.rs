@@ -172,9 +172,10 @@
 //! `u4096`, `i2048` and `i4096`, which fill their limbs. The non-zero integers have the aliases
 //! `NonZeroUN` and `NonZeroIN` for the same widths, such as [`NonZeroU7`] for
 //! `NonZeroUint<U7, NonZero<u8>>`, except zero bits, which hold no value that is not zero, and the
-//! native widths, whose names `core::num` has. Any other width or storage is written out, such as
-//! `Uint<U8192>` or `Uint<U24, [u8; 3]>`, and a width that `typenum` has no constant for is
-//! computed, as in `Uint<Sum<U1024, U476>>` for 1500 bits.
+//! native widths, whose names `core::num` has, and [`FixedBits`] has the eighteen lowercase aliases
+//! [`b0`] to [`b4096`], the native widths [`b8`] to [`b128`] included. Any other width or storage
+//! is written out, such as `Uint<U8192>` or `Uint<U24, [u8; 3]>`, and a width that `typenum` has no
+//! constant for is computed, as in `Uint<Sum<U1024, U476>>` for 1500 bits.
 //! [`FitsBits`] relates a width to the storages that hold it, [`FillsRepr`] to the storages that it
 //! fills, and [`Limbs<Bits, L>`](Limbs) names the array of limbs of type `L` that holds it.
 //!
@@ -443,6 +444,34 @@
 //! assert_eq!(Saturating(i7::MIN) / Saturating(i7::new(-1)), Saturating(i7::MAX));
 //! ```
 //!
+//! [`FixedBits<Bits, Repr>`](FixedBits) is a fixed-width array of `Bits` bits with
+//! `#[repr(transparent)]` over [`Uint<Bits, Repr>`](Uint) and no numeric arithmetic: for hashes,
+//! keys, masks, digests and bit vectors over any inline or heap storage of `Uint` (with the
+//! eighteen lowercase aliases [`b0`] to [`b4096`], distinct from `typenum`'s uppercase type-level
+//! bits [`typenum::B0`] and [`typenum::B1`]). Its `const fn` bridge (`from_uint`, `as_uint`,
+//! `as_uint_mut`), `into_uint`, `From` and `Borrow`/`BorrowMut`/`AsRef`/`AsMut` cross with `Uint`,
+//! `Ord` compares in big-endian byte order and `Hash` matches `Uint`, `!`, `&`, `|` and `^` work at
+//! `Bits` bits, and `<<` and `>>` by `u32` shift bits out and zeros in, producing `ZERO` for any
+//! shift of `Bits` or more without overflowing. It provides bit queries, rotations, `reverse_bits`,
+//! byte arrays, slices and `swap_bytes`, [`n!`] literals, fixed-width hexadecimal text (`0x` plus
+//! `2 * BYTES` digits on `Display` and `Debug`, raw digits on `LowerHex` and `UpperHex`, all
+//! honouring width, fill and alignment, parsed by `FromStr` with [`ParseBitsError`]), and under
+//! `serde` that same fixed-width `0x` string in every format alongside `serde::{fixed_hex,
+//! be_bytes, le_bytes}`.
+//!
+//! ```
+//! use numo::{FixedBits, ParseBitsError, b32, b256, n, typenum::U12};
+//!
+//! const MASK: b256 = n!(0xff);
+//! assert_eq!((MASK >> 8u32), b256::ZERO);
+//!
+//! let word: b32 = "0xdeadbeef".parse()?;
+//! assert_eq!(word.swap_bytes().to_string(), "0xefbeadde");
+//! assert_eq!(format!("{word:_>12}"), "__0xdeadbeef");
+//! assert_eq!("0x1000".parse::<FixedBits<U12>>(), Err(ParseBitsError::Overflow));
+//! # Ok::<(), ParseBitsError>(())
+//! ```
+//!
 //! # Working space
 //!
 //! Wide-integer multiplication, division, remainder, exponentiation, greatest common divisor,
@@ -532,7 +561,8 @@
 //! # `serde`
 //!
 //! The `serde` feature implements `Serialize` and `Deserialize` for [`Decimal`], [`Scaled`],
-//! [`RoundingMode`] and the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`]. The
+//! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], their
+//! [`Wrapping`] and [`Saturating`] wrappers, and [`FixedBits`]. The
 //! impls are written against `serde_core`, whose traits `serde` re-exports from version 1.0.220 on,
 //! so they need a build whose `serde` is 1.0.220 or later; an older `serde` defines traits of its
 //! own. The feature enables `serde_core` without its default features and nothing else, so it turns
@@ -554,19 +584,24 @@
 //! human-readable format, a value of up to 64 or of more than 128 bits reads from any integer that
 //! the format gives and from a decimal string, and one of 65 to 128 bits from a 128-bit integer, as
 //! `u128` reads; in other formats each class reads through its own method. A non-zero integer is
-//! written and read as its integer, and zero does not read. The forms, the formats and the limits
-//! are in [`serde`](Uint#serde).
+//! written and read as its integer, and zero does not read. [`FixedBits`] is written and read as
+//! its fixed-width `0x` hexadecimal string (`0x` followed by `2 * BYTES` digits) in every format,
+//! human-readable or binary, and is also accepted by `numo::serde::{fixed_hex, be_bytes,
+//! le_bytes}`. The forms, the formats and the limits are in [`serde`](Uint#serde).
 //!
 //! No error that numo builds names the rejected input. When it reads a decimal or a `Scaled`, every
 //! input but a string, such as a number, gets the fixed message
-//! `expected a decimal value as a string`, and when it reads an integer, every input but an integer
-//! or a decimal string gets `expected an integer`; the fixed message also replaces an error that
+//! `expected a decimal value as a string`, when it reads an integer, every input but an integer
+//! or a decimal string gets `expected an integer`, and when it reads a [`FixedBits`], every input
+//! but a string gets `expected a hexadecimal string`; the fixed message also replaces an error that
 //! the format builds from numo's description of the expected input. An error that a format builds
 //! without that description, such as ciborium's type errors, passes through as the format wrote it,
 //! and so does every other error of the format, such as the end of the input, an I/O error or a
-//! missing field. A string that does not parse as a decimal reports its [`ParseError`], and an
-//! integer that does not fit reports std's error. This covers numbers only: reading a rounding mode
-//! reports the rejected name and the accepted ones.
+//! missing field. A string that does not parse as a decimal reports its [`ParseError`], an
+//! integer that does not fit reports std's error, and a [`FixedBits`] string that fails the
+//! fixed-width hexadecimal grammar reports the prefix, length, digit or overflow error. This covers
+//! numbers and bit arrays only: reading a rounding mode reports the rejected name and the accepted
+//! ones.
 //!
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!

@@ -33,6 +33,7 @@ do.
 | `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers | Available |
 | `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any bit width | Any width in a native integer of up to 128 bits or in limbs of 8, 16, 32, 64 or 128 bits, and with the `std` or the `alloc` feature in a `Box`, updated in place, or shared in an `Rc`, an `Arc` or a `triomphe::Arc`, with a default storage, the aliases `u0`–`u1024` and `i0`–`i1024`, constants, checked construction, also from slices of limbs, compile-time literals via `n!`, comparison, also with the native integers both ways, hashing, the text of the native integers, parsed in every radix and written in decimal, binary, octal, hexadecimal and scientific notation, the bytes in either order, in arrays whose length is part of the type or in slices and buffers, with the byte order of whole bytes, the arithmetic of the native integers in every overflow form with the operators and the `Wrapping<T>` and `Saturating<T>` arithmetic wrappers, division, powers, roots, logarithms, greatest common divisor, least common multiple, extended greatest common divisor, modular arithmetic (`reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod`, `inv_mod`), inverse modulo `2^Bits` and Montgomery's product included, the bit operations and shifts with their operators, the casts between any widths and signs and with the native integers, with `From` and `TryFrom` by direction, the conversions with `f64` and `f32`, truncating, saturating, rounded by a mode or exact, with `From` where lossless, serde, as numbers up to 128 bits and decimal strings above, with helpers for decimal strings, Ethereum quantities, fixed-width hexadecimal, reading by type, bytes in either order and ruint's form, and generic traits |
 | `NonZeroUint<Bits, Repr>` and `NonZeroInt<Bits, Repr>`: non-zero integers of any bit width | Any width in the native `NonZero` of a native integer, whose niche makes `Option` free, or in limbs, or over a heap storage, whose pointer keeps `Option` free, with the aliases `NonZeroU1`–`NonZeroU1024` and `NonZeroI1`–`NonZeroI1024`, compile-time literals via `n!`, the methods of the native `NonZero` integers, the byte order of whole bytes, the division of `Uint` by `NonZeroUint`, which cannot panic, `TryFrom` of the integer, the conversions with the native `NonZero` integers by direction, the casts into any integer and, checking for zero, from any integer, serde as their integers, and generic traits |
+| `FixedBits<Bits, Repr>`: fixed-width bit arrays of any bit width | `#[repr(transparent)]` over `Uint<Bits, Repr>` in any inline or heap storage of `Uint` without numeric arithmetic, with the eighteen aliases `b0`–`b4096` (including `b8`–`b128`), `const fn` bridge with `Uint`, `Ord` in big-endian byte order and `Hash` matching `Uint`, `!`, `&`, `|` and `^`, shifts `<<` and `>>` by `u32` that shift bits out to zero without overflowing, bit queries, rotations, `reverse_bits`, byte arrays, slices and `swap_bytes`, compile-time literals via `n!`, fixed-width `0x` hexadecimal text (`Display`, `Debug`, `LowerHex`, `UpperHex`, `FromStr` with `ParseBitsError`), and serde as that fixed-width `0x` string in every format plus `fixed_hex`, `be_bytes` and `le_bytes` |
 | Floating-point types for standard formats such as `f16`, `bf16` and `f128` | Planned |
 | Atomic versions of the integer types | Planned |
 
@@ -315,9 +316,11 @@ such as `u7` for `Uint<U7, u8>`, and `[u64; ceil(N / 64)]` for 129 to 1024 bits,
 `Uint<U144, [u64; 3]>`. They also name `u2048`, `u4096`, `i2048` and `i4096`. The non-zero integers
 have the aliases `NonZeroUN` and `NonZeroIN` for the same widths, such as `NonZeroU7` for
 `NonZeroUint<U7, NonZero<u8>>`, except zero bits, which hold no value that is not zero, and the
-native widths, whose names `core::num` has. Any other width or storage is written out, such as
-`Uint<U8192>` or `Uint<U24, [u8; 3]>`, and a width that `typenum` has no constant for is computed,
-as in `Uint<Sum<U1024, U476>>` for 1500 bits.
+native widths, whose names `core::num` has, and `FixedBits<Bits, Repr>` has the eighteen lowercase
+aliases `b0` to `b4096` (including the native widths `b8` to `b128`, distinct from `typenum`'s
+uppercase type-level bits `typenum::B0` and `typenum::B1`). Any other width or storage is written
+out, such as `Uint<U8192>` or `Uint<U24, [u8; 3]>`, and a width that `typenum` has no constant for
+is computed, as in `Uint<Sum<U1024, U476>>` for 1500 bits.
 
 With the `std` or the `alloc` feature, `Uint`, `Int`, `NonZeroUint` and `NonZeroInt` also take an
 array of limbs in a `Box<[L; N]>`, for limbs `L` from `u8` to `u128`, at every width that the array
@@ -499,13 +502,13 @@ assert_eq!(sum.to_string(), "8");
   digits of the magnitude of a negative `Int`, where `{:x}` writes its bits: `-1` and `7f` for
   `i7` -1.
 - `n!` writes an integer literal in decimal, `0x`, `0o` or `0b` with `_` separators (and an
-  optional `-`), read and checked when the crate is compiled, for `Uint`, `Int`, `NonZeroUint` and
-  `NonZeroInt` over every inline storage, for `u8` to `u128` and `i8` to `i128`, and for
-  `Wrapping` and `Saturating` of any of them (a heap integer converts from an inline one, as in
-  `n!(5 as u256).widen()`). Its type comes from the context or is written after `as`, as in
-  `n!(0xffff_ffff as u256)` — no suffix on the token names a type, and `n!(1.5)` is not a decimal
-  (`dec!` writes decimals). An `&Self` method operand such as `x.checked_add(&n!(5))` infers
-  directly, while an operand beside an operator or a comparison writes `as Type`, as in
+  optional `-`), read and checked when the crate is compiled, for `Uint`, `Int`, `NonZeroUint`,
+  `NonZeroInt` and `FixedBits` over every inline storage, for `u8` to `u128` and `i8` to `i128`,
+  and for `Wrapping` and `Saturating` of any of those integers (a heap integer converts from an
+  inline one, as in `n!(5 as u256).widen()`). Its type comes from the context or is written after
+  `as`, as in `n!(0xffff_ffff as u256)` — no suffix on the token names a type, and `n!(1.5)` is not
+  a decimal (`dec!` writes decimals). An `&Self` method operand such as `x.checked_add(&n!(5))`
+  infers directly, while an operand beside an operator or a comparison writes `as Type`, as in
   `x + n!(5 as u256)` or `x < n!(5 as u256)`. A literal that its type does not hold fails to
   compile: in a `const` or a `static` item and with `as` when the code is checked, and elsewhere
   when the code is generated.
@@ -561,6 +564,41 @@ assert_eq!(sum.to_string(), "8");
   assert_eq!(-Saturating(i7::MIN), Saturating(i7::MAX));
   assert_eq!(Saturating(i7::MIN) / Saturating(i7::new(-1)), Saturating(i7::MAX));
   ```
+- `FixedBits<Bits, Repr>` holds `Bits` bits with `#[repr(transparent)]` over `Uint<Bits, Repr>` in
+  every inline and heap storage of `Uint` (with the eighteen lowercase aliases `b0`, `b1`, `b8`,
+  `b16`, `b32`, `b64`, `b128`, `b160`, `b192`, `b256`, `b320`, `b384`, `b448`, `b512`, `b768`,
+  `b1024`, `b2048` and `b4096`), omitting arithmetic operators and numeric traits so hashes, keys,
+  masks, digests and bit vectors cannot be added or multiplied by accident. The `const fn` bridge
+  `from_uint`, `as_uint` and `as_uint_mut`, `into_uint`, `From` both ways and
+  `Borrow`/`BorrowMut`/`AsRef`/`AsMut` convert and borrow with `Uint`; `Ord` compares from the most
+  significant bit down (lexicographical big-endian byte order, for sorted maps and sets) and `Hash`
+  matches `Uint` across storages; `!`, `&`, `|` and `^` (and `&=`, `|=`, `^=`) delegate to `Uint`,
+  and `<<` and `>>` (and `<<=`, `>>=`) by `u32` (and `&u32`) shift bits out and zeros in, producing
+  zero whenever `shift >= Bits` without overflowing, while preserving `Uint`'s allocation contract
+  over `Box` and shared heap storages. It provides `BITS`, `BYTES` and `ZERO`, bit queries,
+  rotations and `reverse_bits`, byte arrays, checked byte slices, `copy_be_bytes_to` /
+  `copy_le_bytes_to`, `byte`, `swap_bytes` and (under `std` or `alloc`) `to_be_bytes_vec` /
+  `to_le_bytes_vec`, `n!` literals, fixed-width hexadecimal text (`0x` plus `2 * BYTES` digits on
+  `Display` and `Debug`, raw digits on `LowerHex` and `UpperHex` or with `0x` under `#`, all
+  honouring width, fill and alignment, parsed by `FromStr` with `ParseBitsError`: `Prefix`,
+  `Length`, `InvalidDigit`, `Overflow`), and under `serde` that same fixed-width `0x` string in
+  every format plus `numo::serde::{fixed_hex, be_bytes, le_bytes}`.
+
+  ```rust
+  use numo::{FixedBits, ParseBitsError, b0, b32, b256, n, typenum::U12};
+
+  const MASK: b256 = n!(0xff);
+  assert_eq!(MASK.count_ones(), 8);
+  assert_eq!(MASK >> 8u32, b256::ZERO);
+
+  let word: b32 = "0xdeadbeef".parse().unwrap();
+  assert_eq!(word.to_be_bytes(), [0xde, 0xad, 0xbe, 0xef]);
+  assert_eq!(word.swap_bytes().to_string(), "0xefbeadde");
+  assert_eq!(format!("{word:_>12}"), "__0xdeadbeef");
+  assert_eq!(format!("{word:X}"), "DEADBEEF");
+  assert_eq!(b0::ZERO.to_string(), "0x");
+  assert_eq!("0x1000".parse::<FixedBits<U12>>(), Err(ParseBitsError::Overflow));
+  ```
 - The bytes of the native integers at the width `Bits`, the low `BYTES` bytes of the storage, in
   two's complement for `Int`: `to_le_bytes`, `to_be_bytes` and `to_ne_bytes` return an array whose
   length is part of its type, up to 8192 bits, and `checked_from_le_bytes` and the other orders read
@@ -610,9 +648,12 @@ assert_eq!(sum.to_string(), "8");
   the format gives and from a decimal string, and one of 65 to 128 bits from a 128-bit integer, as
   `u128` reads; in other formats each class reads through its own method. As for `u128`, a field of
   65 to 128 bits fails in an untagged enum or a flattened struct. No error that numo builds names
-  the input. The non-zero integers are written and read as their integers, and zero does not read.
+  the input. The non-zero integers are written and read as their integers, and zero does not read;
+  `Wrapping` and `Saturating` are transparent; and `FixedBits` is written and read as its
+  fixed-width `0x` hexadecimal string in every format.
   The module `numo::serde` has helpers for `#[serde(with = "...")]`, each with the leaves
-  `required` and `optional`, for numo's integers and the native integers: `decimal`, the decimal
+  `required` and `optional`, for numo's integers and the native integers (`fixed_hex`, `be_bytes`
+  and `le_bytes` also accept `FixedBits`): `decimal`, the decimal
   text at every width; `quantity`, Ethereum's JSON-RPC QUANTITY of the unsigned integers, read as
   go-ethereum's `hexutil` decodes a number; `fixed_hex`, two hexadecimal digits for each byte of
   the width; `typed`, the form of the defaults, read alone and by its type in every format;
