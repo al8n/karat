@@ -1731,6 +1731,14 @@ pub(super) mod domain {
   pub(crate) const fn montgomery_inverse() -> ! {
     panic!("Montgomery inverse must match the modulus")
   }
+
+  /// Panics on a negative exponent of a value with no inverse modulo the modulus, whose power is
+  /// that of the inverse.
+  #[cold]
+  #[track_caller]
+  pub(crate) const fn pow_mod_without_inverse() -> ! {
+    panic!("attempt to raise a value with no modular inverse to a negative power")
+  }
 }
 
 /// Implements the binary operator `$op` in its four forms of values and references, and its

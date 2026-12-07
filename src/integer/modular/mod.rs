@@ -1,21 +1,25 @@
-//! The arithmetic modulo a modulus of `Uint`, through the table `modular_table!`.
+//! The arithmetic modulo a modulus of `Uint` and `Int`, through the table `modular_table!`.
 
-/// Passes the arithmetic modulo a modulus of `Uint`, written `modular_table!(Uint, ..)`, to
-/// `$callback`, after the tokens of `$args`: the remainder, the sum, the difference, the negation,
-/// the product, the power and the inverse modulo a modulus, each with a checked form, which
-/// returns `None` where the method panics.
+/// Passes the arithmetic modulo a modulus of `Uint` or `Int`, written `modular_table!(Uint, ..)`
+/// or `modular_table!(Int, ..)`, to `$callback`, after the tokens of `$args`: the remainder, the
+/// sum, the difference, the negation, the product, the power and the inverse modulo a modulus, each
+/// with a checked form, which returns `None` where the method panics. A modulus counts by its
+/// magnitude, `|modulus|`, which is the modulus itself for `Uint`, and every result is from zero to
+/// `|modulus| - 1`.
 macro_rules! modular_table {
   (Uint, $callback:ident! $args:tt) => {
     modular_table!(@rows $callback! $args [
-      /// Modular exponentiation: `self^exp` modulo `modulus`, from zero to `modulus - 1`, with
-      /// `self^0` one, also for a zero `self`, and zero at the modulus one. In a constant, the
-      /// work grows with the bits of `exp` and the limbs of `modulus`: a power with a wide
+      /// Modular exponentiation: `self^exp` modulo `|modulus|`, from zero to `|modulus| - 1`, with
+      /// `self^0` one, also for a zero `self`, and zero at `|modulus| == 1`. A negative `exp`,
+      /// which only `Int` holds, raises the modular inverse of `self` to `|exp|`. In a constant,
+      /// the work grows with the bits of `exp` and the limbs of `modulus`: a power with a wide
       /// exponent and modulus can exceed the compiler's default limit for evaluating a constant,
       /// so such a constant may need `#[allow(long_running_const_eval)]`.
       ///
       /// # Panics
       ///
-      /// Panics if `modulus` is zero, in every build, with the message of the native remainder.
+      /// Panics if `modulus` is zero, in every build, with the message of the native remainder,
+      /// and if `exp` is negative and `self` has no inverse modulo `|modulus|`.
       #[track_caller]
       fn pow_mod(&self, exp: &Self, modulus: &Self) -> Self
         = prim pow_mod(self, exp, modulus) as power {
@@ -26,7 +30,7 @@ macro_rules! modular_table {
         }
 
       /// Checked modular exponentiation: the power of [`pow_mod`](Self::pow_mod), or `None` if
-      /// `modulus` is zero.
+      /// `modulus` is zero, or if `exp` is negative and `self` has no inverse modulo `|modulus|`.
       fn checked_pow_mod(&self, exp: &Self, modulus: &Self) -> Option<Self>
         = prim pow_mod(self, exp, modulus) as power {
           match power {
@@ -36,11 +40,45 @@ macro_rules! modular_table {
         }
     ]);
   };
+  (Int, $callback:ident! $args:tt) => {
+    modular_table!(@rows $callback! $args [
+      /// Modular exponentiation: `self^exp` modulo `|modulus|`, from zero to `|modulus| - 1`, with
+      /// `self^0` one, also for a zero `self`, and zero at `|modulus| == 1`. A negative `exp`,
+      /// which only `Int` holds, raises the modular inverse of `self` to `|exp|`. In a constant,
+      /// the work grows with the bits of `exp` and the limbs of `modulus`: a power with a wide
+      /// exponent and modulus can exceed the compiler's default limit for evaluating a constant,
+      /// so such a constant may need `#[allow(long_running_const_eval)]`.
+      ///
+      /// # Panics
+      ///
+      /// Panics if `modulus` is zero, in every build, with the message of the native remainder,
+      /// and if `exp` is negative and `self` has no inverse modulo `|modulus|`.
+      #[track_caller]
+      fn pow_mod(&self, exp: &Self, modulus: &Self) -> Self
+        = prim pow_mod(self, exp, modulus) as power {
+          match power {
+            Some(Some(power)) => Self::of(power),
+            Some(None) => $crate::integer::arithmetic::domain::pow_mod_without_inverse(),
+            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+          }
+        }
+
+      /// Checked modular exponentiation: the power of [`pow_mod`](Self::pow_mod), or `None` if
+      /// `modulus` is zero, or if `exp` is negative and `self` has no inverse modulo `|modulus|`.
+      fn checked_pow_mod(&self, exp: &Self, modulus: &Self) -> Option<Self>
+        = prim pow_mod(self, exp, modulus) as power {
+          match power {
+            Some(Some(power)) => Some(Self::of(power)),
+            _ => None,
+          }
+        }
+    ]);
+  };
   // The rows that both signs share, with the power of the sign in `$power`.
   (@rows $callback:ident! $args:tt [$($power:tt)*]) => {
     $callback! { $args
-      /// Remainder modulo a modulus: `self` modulo `modulus`, from zero to `modulus - 1`, which is
-      /// `self % modulus`, under the name of the family.
+      /// Remainder modulo a modulus: `self` modulo `|modulus|`, from zero to `|modulus| - 1`, the
+      /// Euclidean remainder, which is `self % modulus` for `Uint`, under the name of the family.
       ///
       /// # Panics
       ///
@@ -64,9 +102,9 @@ macro_rules! modular_table {
           }
         }
 
-      /// Modular addition: `self + rhs` modulo `modulus`, from zero to `modulus - 1`, with
-      /// operands at or above the modulus taken as their remainders, also where the sum passes
-      /// `MAX`.
+      /// Modular addition: `self + rhs` modulo `|modulus|`, from zero to `|modulus| - 1`, with
+      /// operands of either sign or at or above `|modulus|` taken as their remainders, also where
+      /// the sum passes `MAX`.
       ///
       /// # Panics
       ///
@@ -90,9 +128,9 @@ macro_rules! modular_table {
           }
         }
 
-      /// Modular subtraction: `self - rhs` modulo `modulus`, from zero to `modulus - 1`, with
-      /// operands at or above the modulus taken as their remainders, also where `rhs` is the
-      /// larger.
+      /// Modular subtraction: `self - rhs` modulo `|modulus|`, from zero to `|modulus| - 1`, with
+      /// operands of either sign or at or above `|modulus|` taken as their remainders, also where
+      /// `rhs` is the larger.
       ///
       /// # Panics
       ///
@@ -116,8 +154,8 @@ macro_rules! modular_table {
           }
         }
 
-      /// Modular negation: `-self` modulo `modulus`, from zero to `modulus - 1`, which is zero for
-      /// a `self` that is a multiple of `modulus`.
+      /// Modular negation: `-self` modulo `|modulus|`, from zero to `|modulus| - 1`, which is zero
+      /// for a `self` that is a multiple of `modulus`.
       ///
       /// # Panics
       ///
@@ -141,9 +179,9 @@ macro_rules! modular_table {
           }
         }
 
-      /// Modular multiplication: `self * rhs` modulo `modulus`, from zero to `modulus - 1`, with
-      /// operands at or above the modulus taken as their remainders, whatever the width of the
-      /// product.
+      /// Modular multiplication: `self * rhs` modulo `|modulus|`, from zero to `|modulus| - 1`,
+      /// with operands of either sign or at or above `|modulus|` taken as their remainders,
+      /// whatever the width of the product.
       ///
       /// # Panics
       ///
@@ -169,9 +207,9 @@ macro_rules! modular_table {
 
       $($power)*
 
-      /// Modular inverse: the value from zero to `modulus - 1` whose product with `self` is one
-      /// modulo `modulus`, or `None` if `self` and `modulus` have a common factor. At the modulus
-      /// one it is `Some(0)`, which is its own inverse there.
+      /// Modular inverse: the value from zero to `|modulus| - 1` whose product with `self` is one
+      /// modulo `|modulus|`, or `None` if `self` and `modulus` have a common factor. At
+      /// `|modulus| == 1` it is `Some(0)`, which is its own inverse there.
       ///
       /// # Panics
       ///
@@ -189,7 +227,7 @@ macro_rules! modular_table {
         }
 
       /// Checked modular inverse: the inverse of [`inv_mod`](Self::inv_mod), or `None` if
-      /// `modulus` is zero or `self` has no inverse modulo `modulus`.
+      /// `modulus` is zero or `self` has no inverse modulo `|modulus|`.
       fn checked_inv_mod(&self, modulus: &Self) -> Option<Self>
         = prim inv_mod(self, modulus) as inverse {
           match inverse {

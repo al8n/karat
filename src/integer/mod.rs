@@ -2228,6 +2228,7 @@ macro_rules! array_integers {
       integer_math_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       extended_gcd_table!(Int, inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       int_math_table!(inherent_items![signed, $upper, &]);
+      modular_table!(Int, inherent_items![signed, $upper, &]);
       integer_bits_table!(inherent_items![signed, $upper, &]);
       int_bits_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       bitwise_table!(inherent_items![signed, $upper, &]);
@@ -2964,6 +2965,7 @@ macro_rules! native_integers {
       integer_math_table!(inherent_items![$int, Uint<B, $uint>]);
       extended_gcd_table!(Int, inherent_items![$int, Uint<B, $uint>]);
       int_math_table!(inherent_items![$int]);
+      modular_table!(Int, inherent_items![$int]);
       integer_bits_table!(inherent_items![$int]);
       int_bits_table!(inherent_items![$int, Uint<B, $uint>]);
       bitwise_table!(inherent_items![$int]);
