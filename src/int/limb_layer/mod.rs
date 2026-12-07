@@ -12415,6 +12415,18 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Bits `start..start + bits` of `source`, zero-extended to `N` limbs: bit `start + k` of
+    /// `source` becomes bit `k`, and every bit from `bits` up is zero. Requires `bits <= B * N`
+    /// and `start + bits <= 128`.
+    #[inline]
+    pub(crate) const fn extract_bits<const N: usize>(
+      source: u128,
+      start: u32,
+      bits: u32,
+    ) -> [Limb; N] {
+      wrapping_read_bytes(&source.unbounded_shr(start).to_le_bytes(), false, bits)
+    }
+
     /// The low `bits / 8` bytes of `value` in reverse order: the limbs that hold the width,
     /// reversed limb by limb and byte by byte, hold them above the bytes of the top limb that are
     /// above the width, which a shift removes. Requires `bits` to be a multiple of 8,
@@ -15553,6 +15565,18 @@ macro_rules! limb_layer {
         None if slice::fill(bytes, big_endian, true) != 0 => min_of_bits(bits),
         None => max_of_bits(bits),
       }
+    }
+
+    /// Bits `start..start + bits` of `source` in two's complement, sign-extended to `N` limbs,
+    /// or zero at zero bits: bit `start + k` of `source` becomes bit `k`, and bit `bits - 1` is
+    /// copied above it. Requires `bits <= B * N` and `start + bits <= 128`.
+    #[inline]
+    pub(crate) const fn extract_bits<const N: usize>(
+      source: u128,
+      start: u32,
+      bits: u32,
+    ) -> [Limb; N] {
+      wrapping_read_bytes(&source.unbounded_shr(start).to_le_bytes(), false, bits)
     }
 
     /// The low `bits / 8` bytes of `value` in reverse order, read in two's complement: the old

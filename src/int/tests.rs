@@ -1522,6 +1522,124 @@ mod arithmetic_bits {
     }
   }
 
+  /// Checks `extract_bits` in `$uint` and `$int` at each width of `$widths` across 128-bit source
+  /// patterns and valid starting bit positions, against two's-complement masking and the bit-by-bit
+  /// model, with zero big-integer allocations.
+  macro_rules! check_native_extract_bits {
+    ($uint:ident, $int:ident, $sources:expr, $widths:expr) => {{
+      let sources: &[u128] = $sources;
+      for bits in $widths {
+        let max_start = 128 - bits;
+        let starts: Vec<u32> = if cfg!(miri) {
+          let mut starts = vec![
+            0,
+            1,
+            7,
+            8,
+            15,
+            16,
+            31,
+            32,
+            63,
+            64,
+            95,
+            96,
+            max_start / 2,
+            max_start.saturating_sub(1),
+            max_start,
+          ];
+          starts.retain(|&s| s <= max_start);
+          starts.sort_unstable();
+          starts.dedup();
+          starts
+        } else if cfg!(debug_assertions) {
+          bigint::with_ends(
+            (0..=max_start).step_by(3),
+            [
+              0,
+              1,
+              7,
+              8,
+              15,
+              16,
+              31,
+              32,
+              63,
+              64,
+              max_start.saturating_sub(1),
+              max_start,
+            ]
+            .into_iter()
+            .filter(|&s| s <= max_start),
+          )
+        } else {
+          (0..=max_start).collect()
+        };
+        let mask = match bits {
+          0 => 0,
+          _ => u128::MAX >> (128 - bits),
+        };
+        for &source in sources {
+          for &start in &starts {
+            let raw = source.unbounded_shr(start) & mask;
+            let expected_signed = bigint::to_signed(raw, bits);
+            let got_u = int::$uint::extract_bits(source, start, bits);
+            let got_s = int::$int::extract_bits(source, start, bits);
+            assert_eq!(
+              got_u as u128,
+              raw,
+              "{source:#x} at {start}..{} unsigned",
+              start + bits
+            );
+            assert_eq!(
+              got_s as i128,
+              expected_signed,
+              "{source:#x} at {start}..{} signed",
+              start + bits
+            );
+            assert!(int::$uint::fits_bits(got_u, bits));
+            assert!(int::$int::fits_bits(got_s, bits));
+          }
+        }
+      }
+    }};
+  }
+
+  #[test]
+  fn extract_bits_matches_bit_model() {
+    const TOP_AND_LOW: u128 = (1u128 << 127) | 1;
+    const U8_ZERO_AT_END: u8 = int::u8::extract_bits(u128::MAX, 128, 0);
+    const I8_ZERO_AT_END: i8 = int::i8::extract_bits(u128::MAX, 128, 0);
+    const U8_NIBBLE: u8 = int::u8::extract_bits(0xdead_beef_cafe_babe, 12, 4);
+    const I8_NIBBLE: i8 = int::i8::extract_bits(0xdead_beef_cafe_babe, 12, 4);
+    const U128_FULL: u128 = int::u128::extract_bits(TOP_AND_LOW, 0, 128);
+    const I128_FULL: i128 = int::i128::extract_bits(TOP_AND_LOW, 0, 128);
+
+    assert_eq!(U8_ZERO_AT_END, 0);
+    assert_eq!(I8_ZERO_AT_END, 0);
+    assert_eq!(U8_NIBBLE, 0xb);
+    assert_eq!(I8_NIBBLE, -5);
+    assert_eq!(U128_FULL, (1u128 << 127) | 1);
+    assert_eq!(I128_FULL, i128::MIN + 1);
+
+    let sources = bigint::thin(bigint::structured_patterns(128));
+    check_native_extract_bits!(u8, i8, &sources, 0..=8);
+    let u16_widths: Vec<u32> = if cfg!(miri) {
+      vec![0, 1, 2, 7, 8, 9, 15, 16]
+    } else {
+      (0..=16).collect()
+    };
+    check_native_extract_bits!(u16, i16, &sources, u16_widths);
+    check_native_extract_bits!(u32, i32, &sources, [0, 1, 2, 7, 8, 15, 16, 17, 31, 32]);
+    check_native_extract_bits!(u64, i64, &sources, [0, 1, 2, 7, 16, 31, 32, 33, 63, 64]);
+    check_native_extract_bits!(
+      u128,
+      i128,
+      &sources,
+      [0, 1, 2, 7, 32, 63, 64, 65, 96, 127, 128]
+    );
+  }
+
   /// Checks the division functions of `bits` bits, at most 64, in the unsigned layer `$uint` and
   /// the signed layer `$int`, on the bit patterns `$a` and `$b` read with each sign, against
   /// `i128`: the division rounded toward zero, the Euclidean division, the quotient rounded down
