@@ -2522,6 +2522,56 @@ fn wide_patterns<const K: usize>(bits: u32) -> Vec<Vec<bool>> {
   patterns
 }
 
+/// `WORK_STACK`, `TABLE_BUDGET`, and `LOCAL_WORK` match `--cfg numo_work_stack` and target
+/// defaults.
+#[test]
+fn work_stack_and_budget_match_cfg() {
+  let default = if cfg!(any(target_os = "none", target_os = "espidf")) {
+    1024
+  } else {
+    crate::cap_work_stack(65_536)
+  };
+  let expected_work = if cfg!(numo_work_stack = "0") {
+    0
+  } else if cfg!(numo_work_stack = "256") {
+    256
+  } else if cfg!(numo_work_stack = "512") {
+    512
+  } else if cfg!(numo_work_stack = "1k") {
+    1024
+  } else if cfg!(numo_work_stack = "2k") {
+    2048
+  } else if cfg!(numo_work_stack = "4k") {
+    4096
+  } else if cfg!(numo_work_stack = "8k") {
+    8192
+  } else if cfg!(numo_work_stack = "16k") {
+    16_384
+  } else if cfg!(numo_work_stack = "32k") {
+    32_768
+  } else if cfg!(numo_work_stack = "64k") {
+    crate::cap_work_stack(65_536)
+  } else if cfg!(numo_work_stack = "128k") {
+    crate::cap_work_stack(131_072)
+  } else if cfg!(numo_work_stack = "256k") {
+    crate::cap_work_stack(262_144)
+  } else if cfg!(numo_work_stack = "max") {
+    usize::MAX
+  } else {
+    default
+  };
+  let expected_budget = if cfg!(any(numo_work_stack = "0", numo_work_stack = "max")) {
+    default
+  } else {
+    expected_work
+  };
+  let expected_local = expected_work.min(1024);
+  assert_eq!(
+    black_box((crate::WORK_STACK, crate::TABLE_BUDGET, crate::LOCAL_WORK)),
+    (expected_work, expected_budget, expected_local)
+  );
+}
+
 mod bits;
 mod bytes;
 mod casts;
