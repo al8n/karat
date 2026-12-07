@@ -154,6 +154,135 @@ const WORK: usize =
 /// The inline twin of `Boxed` and of each `Shared`.
 type Inline = Uint<U256, [u64; 4]>;
 
+/// Asserts that `operation` panics without allocating or freeing any block before entering the
+/// panic machinery.
+fn assert_panics_without_allocating<T>(operation: impl FnOnce() -> T) {
+  static HOOK: std::sync::Once = std::sync::Once::new();
+  thread_local! {
+    static AT_PANIC: Cell<Option<[usize; 2]>> = const { Cell::new(None) };
+  }
+  HOOK.call_once(|| {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+      let silent = AT_PANIC.with(|slot| match slot.get() {
+        Some(_) => {
+          slot.set(Some([ALLOCATIONS.get(), FREES.get()]));
+          true
+        }
+        None => false,
+      });
+      if !silent {
+        previous(info);
+      }
+    }));
+  });
+  AT_PANIC.with(|slot| slot.set(Some([0, 0])));
+  let _ = std::panic::catch_unwind(|| black_box(Inline::MAX).strict_add(&black_box(Inline::ONE)));
+  AT_PANIC.with(|slot| slot.set(None));
+
+  AT_PANIC.with(|slot| slot.set(Some([0, 0])));
+  let before = [ALLOCATIONS.get(), FREES.get()];
+  let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation));
+  let at_panic = AT_PANIC
+    .with(|slot| slot.replace(None))
+    .expect("captured slot");
+  assert!(result.is_err(), "expected operation to panic");
+  let counts = [
+    at_panic[0].wrapping_sub(before[0]),
+    at_panic[1].wrapping_sub(before[1]),
+  ];
+  assert_eq!(counts, [0, 0], "allocated before panicking");
+}
+
+/// Asserts the allocation contract of the twenty-one mixed signed and unsigned arithmetic methods
+/// on `$uint` and `$int`: one allocation on `Some` and on the overflowing, wrapping, saturating and
+/// in-range strict forms, zero allocations on `None`, and zero allocations before a strict panic.
+macro_rules! mixed_arithmetic_allocations {
+  ($uint:ty, $int:ty, $pair:expr, $make_int:ident, $largest:expr, $smallest:expr) => {{
+    let (a, b) = $pair;
+    let most = $largest;
+    let zero = black_box(<$uint as FixedInteger>::zero());
+    let (sa, sb) = ($make_int(-1_000_000), $make_int(7));
+    let least = $smallest;
+    let greatest = black_box(<$int as FixedInteger>::max_value());
+
+    assert!(allocates!(1, 0; a.checked_add_signed(&sb)).is_some());
+    assert!(allocates!(1, 0; a.checked_add_signed(&sa)).is_some());
+    assert!(allocates!(1, 0; a.checked_sub_signed(&sb)).is_some());
+    assert!(allocates!(1, 0; a.checked_sub_signed(&sa)).is_some());
+    assert!(allocates!(1, 0; a.checked_signed_diff(&b)).is_some());
+    assert!(allocates!(1, 0; b.checked_signed_diff(&a)).is_some());
+    assert!(allocates!(1, 0; sa.checked_add_unsigned(&a)).is_some());
+    assert!(allocates!(1, 0; sb.checked_sub_unsigned(&a)).is_some());
+    assert!(allocates!(1, 0; least.checked_add_unsigned(&most)).is_some());
+    assert!(allocates!(1, 0; greatest.checked_sub_unsigned(&most)).is_some());
+
+    assert!(allocates!(0, 0; most.checked_add_signed(&sb)).is_none());
+    assert!(allocates!(0, 0; b.checked_add_signed(&sa)).is_none());
+    assert!(allocates!(0, 0; most.checked_sub_signed(&sa)).is_none());
+    assert!(allocates!(0, 0; zero.checked_sub_signed(&sb)).is_none());
+    assert!(allocates!(0, 0; most.checked_signed_diff(&zero)).is_none());
+    assert!(allocates!(0, 0; zero.checked_signed_diff(&most)).is_none());
+    assert!(allocates!(0, 0; greatest.checked_add_unsigned(&b)).is_none());
+    assert!(allocates!(0, 0; sa.checked_add_unsigned(&most)).is_none());
+    assert!(allocates!(0, 0; least.checked_sub_unsigned(&b)).is_none());
+    assert!(allocates!(0, 0; sb.checked_sub_unsigned(&most)).is_none());
+
+    let (_, flag) = allocates!(1, 0; a.overflowing_add_signed(&sb));
+    assert!(!flag);
+    let (_, flag) = allocates!(1, 0; most.overflowing_add_signed(&sb));
+    assert!(flag);
+    let (_, flag) = allocates!(1, 0; b.overflowing_add_signed(&sa));
+    assert!(flag);
+    let (_, flag) = allocates!(1, 0; a.overflowing_sub_signed(&sb));
+    assert!(!flag);
+    let (_, flag) = allocates!(1, 0; most.overflowing_sub_signed(&sa));
+    assert!(flag);
+    let (_, flag) = allocates!(1, 0; zero.overflowing_sub_signed(&sb));
+    assert!(flag);
+    let (_, flag) = allocates!(1, 0; sa.overflowing_add_unsigned(&b));
+    assert!(!flag);
+    let (_, flag) = allocates!(1, 0; greatest.overflowing_add_unsigned(&b));
+    assert!(flag);
+    let (_, flag) = allocates!(1, 0; sa.overflowing_sub_unsigned(&b));
+    assert!(!flag);
+    let (_, flag) = allocates!(1, 0; least.overflowing_sub_unsigned(&b));
+    assert!(flag);
+
+    allocates!(1, 0; a.wrapping_add_signed(&sb));
+    allocates!(1, 0; most.wrapping_add_signed(&sb));
+    allocates!(1, 0; a.wrapping_sub_signed(&sb));
+    allocates!(1, 0; zero.wrapping_sub_signed(&sb));
+    allocates!(1, 0; sa.wrapping_add_unsigned(&b));
+    allocates!(1, 0; greatest.wrapping_add_unsigned(&b));
+    allocates!(1, 0; sa.wrapping_sub_unsigned(&b));
+    allocates!(1, 0; least.wrapping_sub_unsigned(&b));
+
+    allocates!(1, 0; a.saturating_add_signed(&sb));
+    allocates!(1, 0; most.saturating_add_signed(&sb));
+    allocates!(1, 0; b.saturating_add_signed(&sa));
+    allocates!(1, 0; a.saturating_sub_signed(&sb));
+    allocates!(1, 0; most.saturating_sub_signed(&sa));
+    allocates!(1, 0; zero.saturating_sub_signed(&sb));
+    allocates!(1, 0; sa.saturating_add_unsigned(&b));
+    allocates!(1, 0; greatest.saturating_add_unsigned(&b));
+    allocates!(1, 0; sa.saturating_sub_unsigned(&b));
+    allocates!(1, 0; least.saturating_sub_unsigned(&b));
+
+    allocates!(1, 0; a.strict_add_signed(&sb));
+    allocates!(1, 0; a.strict_sub_signed(&sb));
+    allocates!(1, 0; sa.strict_add_unsigned(&b));
+    allocates!(1, 0; sa.strict_sub_unsigned(&b));
+
+    assert_panics_without_allocating(|| most.strict_add_signed(&sb));
+    assert_panics_without_allocating(|| b.strict_add_signed(&sa));
+    assert_panics_without_allocating(|| most.strict_sub_signed(&sa));
+    assert_panics_without_allocating(|| zero.strict_sub_signed(&sb));
+    assert_panics_without_allocating(|| greatest.strict_add_unsigned(&b));
+    assert_panics_without_allocating(|| least.strict_sub_unsigned(&b));
+  }};
+}
+
 /// The address of the limbs of `value`: that of its allocation.
 fn address<T: ArrayInteger>(value: &T) -> *const T::Array {
   std::ptr::from_ref(value.as_limbs())
@@ -819,6 +948,13 @@ mod boxed {
     allocates!(0, 0; signed_twin.widening_mul(&c));
   }
 
+  /// The mixed signed and unsigned arithmetic methods build the one integer that they return, none
+  /// for `None`, and none before a strict overflow panic.
+  #[test]
+  fn mixed_arithmetic_builds_only_what_it_returns() {
+    mixed_arithmetic_allocations!(Boxed, BoxedInt, pair(), boxed_int, largest(), smallest());
+  }
+
   /// The exact division builds its quotient, and nothing for a division that leaves a remainder.
   #[test]
   fn exact_division_builds_only_a_quotient() {
@@ -1416,6 +1552,20 @@ macro_rules! shared_storage {
         allocates!(0, 0; c.widening_mul(&d));
         allocates!(0, 0; c.widening_mul(&signed_twin));
         allocates!(0, 0; signed_twin.widening_mul(&c));
+      }
+
+      /// The mixed signed and unsigned arithmetic methods build the one integer that they return,
+      /// none for `None`, and none before a strict overflow panic.
+      #[test]
+      fn mixed_arithmetic_builds_only_what_it_returns() {
+        mixed_arithmetic_allocations!(
+          Shared,
+          SharedInt,
+          pair(),
+          shared_int,
+          largest(),
+          smallest()
+        );
       }
 
       /// The exact division builds its quotient, and nothing for a division that leaves a
