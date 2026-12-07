@@ -5,8 +5,8 @@
 //! the exact layout of `T`. Beyond the standard library's traits, each wrapper implements [`From`]
 //! both ways with [`Uint`] and [`Int`], [`Borrow`], [`BorrowMut`], [`AsRef`] and [`AsMut`],
 //! [`FromStr`], [`LowerExp`](fmt::LowerExp) and [`UpperExp`](fmt::UpperExp), compile-time literals
-//! through [`n!`](crate::n), and transparent `Serialize` and `Deserialize` with the `serde`
-//! feature.
+//! through [`n!`](crate::n), zero-copy views over references, slices, arrays, `Vec`s and heap
+//! slices, and transparent `Serialize` and `Deserialize` with the `serde` feature.
 
 use core::{
   borrow::{Borrow, BorrowMut},
@@ -85,8 +85,28 @@ use crate::{
 ///   [`Debug`](fmt::Debug) writes the inner value directly without `Wrapping(..)`, matching
 ///   `core::num::Wrapping`);
 /// - compile-time integer literals through [`n!`](crate::n) whenever `T` supports them;
+/// - zero-copy views over references, slices, arrays, `Vec`s and heap slices;
 /// - transparent `Serialize` and `Deserialize` under the `serde` feature (the helper modules of
 ///   `numo::serde` take the integer itself).
+///
+/// # Zero-copy views
+///
+/// Because `Wrapping<T>` is `#[repr(transparent)]` over `T` and adds no invariant or destructor of
+/// its own, it has the exact layout and valid values of `T`. [`from_ref`](Self::from_ref),
+/// [`from_mut`](Self::from_mut), [`from_slice`](Self::from_slice),
+/// [`from_slice_mut`](Self::from_slice_mut), [`from_array_ref`](Self::from_array_ref),
+/// [`from_array_mut`](Self::from_array_mut), [`as_inner_slice`](Self::as_inner_slice),
+/// [`as_inner_slice_mut`](Self::as_inner_slice_mut), [`as_inner_array`](Self::as_inner_array) and
+/// [`as_inner_array_mut`](Self::as_inner_array_mut) view references, slices and arrays of `T` as
+/// `Wrapping<T>` and back in `const` and run-time code without copying (`&w.0` and `&mut w.0`
+/// borrow a single inner value directly). With the `std` or `alloc` feature,
+/// [`from_vec`](Self::from_vec), [`into_inner_vec`](Self::into_inner_vec),
+/// [`from_boxed_slice`](Self::from_boxed_slice),
+/// [`into_inner_boxed_slice`](Self::into_inner_boxed_slice),
+/// [`from_rc_slice`](Self::from_rc_slice) and [`into_inner_rc_slice`](Self::into_inner_rc_slice) —
+/// and on targets with atomic pointers [`from_arc_slice`](Self::from_arc_slice) and
+/// [`into_inner_arc_slice`](Self::into_inner_arc_slice) — convert heap-allocated collections in
+/// place without reallocating or copying.
 ///
 /// ```
 /// use core::ops::Add;
@@ -100,6 +120,12 @@ use crate::{
 /// assert_eq!(Wrapping(i7::MIN) / Wrapping(i7::new(-1)), Wrapping(i7::MIN));
 /// assert_eq!(Wrapping(i7::MIN) % Wrapping(i7::new(-1)), Wrapping(i7::ZERO));
 /// assert_eq!(Wrapping(u7::ONE) << 7, Wrapping(u7::ONE));
+///
+/// let mut values = [u7::new(120), u7::MAX];
+/// for item in Wrapping::from_slice_mut(&mut values) {
+///   *item += u7::new(10);
+/// }
+/// assert_eq!(values, [u7::new(2), u7::new(9)]);
 ///
 /// const FIVE: Wrapping<u256> = n!(5);
 /// assert_eq!(FIVE + n!(10 as Wrapping<u256>), n!(15 as Wrapping<u256>));
@@ -178,8 +204,28 @@ pub struct Wrapping<T>(
 ///   [`Debug`](fmt::Debug) writes the inner value directly without `Saturating(..)`, matching
 ///   `core::num::Saturating`);
 /// - compile-time integer literals through [`n!`](crate::n) whenever `T` supports them;
+/// - zero-copy views over references, slices, arrays, `Vec`s and heap slices;
 /// - transparent `Serialize` and `Deserialize` under the `serde` feature (the helper modules of
 ///   `numo::serde` take the integer itself).
+///
+/// # Zero-copy views
+///
+/// Because `Saturating<T>` is `#[repr(transparent)]` over `T` and adds no invariant or destructor
+/// of its own, it has the exact layout and valid values of `T`. [`from_ref`](Self::from_ref),
+/// [`from_mut`](Self::from_mut), [`from_slice`](Self::from_slice),
+/// [`from_slice_mut`](Self::from_slice_mut), [`from_array_ref`](Self::from_array_ref),
+/// [`from_array_mut`](Self::from_array_mut), [`as_inner_slice`](Self::as_inner_slice),
+/// [`as_inner_slice_mut`](Self::as_inner_slice_mut), [`as_inner_array`](Self::as_inner_array) and
+/// [`as_inner_array_mut`](Self::as_inner_array_mut) view references, slices and arrays of `T` as
+/// `Saturating<T>` and back in `const` and run-time code without copying (`&s.0` and `&mut s.0`
+/// borrow a single inner value directly). With the `std` or `alloc` feature,
+/// [`from_vec`](Self::from_vec), [`into_inner_vec`](Self::into_inner_vec),
+/// [`from_boxed_slice`](Self::from_boxed_slice),
+/// [`into_inner_boxed_slice`](Self::into_inner_boxed_slice),
+/// [`from_rc_slice`](Self::from_rc_slice) and [`into_inner_rc_slice`](Self::into_inner_rc_slice) —
+/// and on targets with atomic pointers [`from_arc_slice`](Self::from_arc_slice) and
+/// [`into_inner_arc_slice`](Self::into_inner_arc_slice) — convert heap-allocated collections in
+/// place without reallocating or copying.
 ///
 /// ```
 /// use core::ops::Add;
@@ -191,6 +237,12 @@ pub struct Wrapping<T>(
 /// assert_eq!(s, Saturating(u7::MAX));
 /// assert_eq!(-Saturating(i7::MIN), Saturating(i7::MAX));
 /// assert_eq!(Saturating(i7::MIN) / Saturating(i7::new(-1)), Saturating(i7::MAX));
+///
+/// let mut values = [u7::new(100), u7::new(50)];
+/// for item in Saturating::from_slice_mut(&mut values) {
+///   *item += u7::new(40);
+/// }
+/// assert_eq!(values, [u7::MAX, u7::new(90)]);
 ///
 /// const TEN: Saturating<u256> = n!(10);
 /// assert_eq!(TEN - n!(25 as Saturating<u256>), n!(0 as Saturating<u256>));

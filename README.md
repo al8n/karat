@@ -31,9 +31,9 @@ do.
 | Family | Status |
 |---|---|
 | `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers | Available |
-| `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any bit width | Any width in a native integer of up to 128 bits or in limbs of 8, 16, 32, 64 or 128 bits, and with the `std` or the `alloc` feature in a `Box`, updated in place, or shared in an `Rc`, an `Arc` or a `triomphe::Arc`, with a default storage, the aliases `u0`–`u1024` and `i0`–`i1024`, constants, checked construction, also from slices of limbs, compile-time literals via `n!`, comparison, also with the native integers both ways, hashing, the text of the native integers, parsed in every radix and written in decimal, binary, octal, hexadecimal and scientific notation, the bytes in either order, in arrays whose length is part of the type or in slices and buffers, with the byte order of whole bytes, the arithmetic of the native integers in every overflow form with the operators and the `Wrapping<T>` and `Saturating<T>` arithmetic wrappers, division, powers, roots, logarithms, greatest common divisor, least common multiple, extended greatest common divisor, modular arithmetic (`reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod`, `inv_mod`), inverse modulo `2^Bits` and Montgomery's product included, the bit operations and shifts with their operators, the casts between any widths and signs and with the native integers, with `From` and `TryFrom` by direction, the conversions with `f64` and `f32`, truncating, saturating, rounded by a mode or exact, with `From` where lossless, serde, as numbers up to 128 bits and decimal strings above, with helpers for decimal strings, Ethereum quantities, fixed-width hexadecimal, reading by type, bytes in either order and ruint's form, and generic traits |
+| `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any bit width | Any width in a native integer of up to 128 bits or in limbs of 8, 16, 32, 64 or 128 bits, and with the `std` or the `alloc` feature in a `Box`, updated in place, or shared in an `Rc`, an `Arc` or a `triomphe::Arc`, with a default storage, the aliases `u0`–`u1024` and `i0`–`i1024`, constants, checked construction, also from slices of limbs, compile-time literals via `n!`, comparison, also with the native integers both ways, hashing, the text of the native integers, parsed in every radix and written in decimal, binary, octal, hexadecimal and scientific notation, the bytes in either order, in arrays whose length is part of the type or in slices and buffers, with the byte order of whole bytes, the arithmetic of the native integers in every overflow form with the operators and the `Wrapping<T>` and `Saturating<T>` arithmetic wrappers (including zero-copy views over references, slices, arrays, `Vec`s and heap slices), division, powers, roots, logarithms, greatest common divisor, least common multiple, extended greatest common divisor, modular arithmetic (`reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod`, `inv_mod`), inverse modulo `2^Bits` and Montgomery's product included, the bit operations and shifts with their operators, the casts between any widths and signs and with the native integers, with `From` and `TryFrom` by direction, the conversions with `f64` and `f32`, truncating, saturating, rounded by a mode or exact, with `From` where lossless, serde, as numbers up to 128 bits and decimal strings above, with helpers for decimal strings, Ethereum quantities, fixed-width hexadecimal, reading by type, bytes in either order and ruint's form, and generic traits |
 | `NonZeroUint<Bits, Repr>` and `NonZeroInt<Bits, Repr>`: non-zero integers of any bit width | Any width in the native `NonZero` of a native integer, whose niche makes `Option` free, or in limbs, or over a heap storage, whose pointer keeps `Option` free, with the aliases `NonZeroU1`–`NonZeroU1024` and `NonZeroI1`–`NonZeroI1024`, compile-time literals via `n!`, the methods of the native `NonZero` integers, the byte order of whole bytes, the division of `Uint` by `NonZeroUint`, which cannot panic, `TryFrom` of the integer, the conversions with the native `NonZero` integers by direction, the casts into any integer and, checking for zero, from any integer, serde as their integers, and generic traits |
-| `FixedBits<Bits, Repr>`: fixed-width bit arrays of any bit width | `#[repr(transparent)]` over `Uint<Bits, Repr>` in any inline or heap storage of `Uint` without numeric arithmetic, with the eighteen aliases `b0`–`b4096` (including `b8`–`b128`), `const fn` bridge with `Uint`, `Ord` in big-endian byte order and `Hash` matching `Uint`, `!`, `&`, `|` and `^`, shifts `<<` and `>>` by `u32` that shift bits out to zero without overflowing, bit queries, rotations, `reverse_bits`, byte arrays, slices and `swap_bytes`, compile-time literals via `n!`, fixed-width `0x` hexadecimal text (`Display`, `Debug`, `LowerHex`, `UpperHex`, `FromStr` with `ParseBitsError`), and serde as that fixed-width `0x` string in every format plus `fixed_hex`, `be_bytes` and `le_bytes` |
+| `FixedBits<Bits, Repr>`: fixed-width bit arrays of any bit width | `#[repr(transparent)]` over `Uint<Bits, Repr>` in any inline or heap storage of `Uint` without numeric arithmetic, with the eighteen aliases `b0`–`b4096` (including `b8`–`b128`), `const fn` bridge and zero-copy reference, slice, array, `Vec` and heap-slice views with `Uint`, `Ord` in big-endian byte order and `Hash` matching `Uint`, `!`, `&`, `|` and `^`, shifts `<<` and `>>` by `u32` that shift bits out to zero without overflowing, bit queries, rotations, `reverse_bits`, byte arrays, slices and `swap_bytes`, compile-time literals via `n!`, fixed-width `0x` hexadecimal text (`Display`, `Debug`, `LowerHex`, `UpperHex`, `FromStr` with `ParseBitsError`), and serde as that fixed-width `0x` string in every format plus `fixed_hex`, `be_bytes` and `le_bytes` |
 | Floating-point types for standard formats such as `f16`, `bf16` and `f128` | Planned |
 | Atomic versions of the integer types | Planned |
 
@@ -544,9 +544,14 @@ assert_eq!(sum.to_string(), "8");
   integer's own allocation and `WORK_STACK` working-space counts. Beyond `core::num`, they provide
   `From` both ways with `Uint` and `Int`, `Borrow`/`BorrowMut`/`AsRef`/`AsMut`, `FromStr`,
   `LowerExp` and `UpperExp` (`Debug` writes `T` directly), `n!` literals, transparent `Serialize`
-  and `Deserialize` under `serde`, and inherent `MIN`, `MAX`, `BITS`, bit counts, rotations,
-  `reverse_bits`, byte-order methods, `pow`, `abs`, `signum`, `is_positive`, `is_negative`,
-  `is_power_of_two` and (on `Wrapping`) `next_power_of_two`.
+  and `Deserialize` under `serde`, zero-copy `const fn` views over references, slices and arrays
+  (`from_ref`, `from_mut`, `from_slice`, `from_slice_mut`, `from_array_ref`, `from_array_mut`,
+  `as_inner_slice`, `as_inner_slice_mut`, `as_inner_array`, `as_inner_array_mut`) and `std`/`alloc`
+  in-place conversions of `Vec`, `Box<[T]>`, `Rc<[T]>` and `Arc<[T]>` (`from_vec`,
+  `into_inner_vec`, `from_boxed_slice`, `into_inner_boxed_slice`, `from_rc_slice`,
+  `into_inner_rc_slice`, `from_arc_slice`, `into_inner_arc_slice`), and inherent `MIN`, `MAX`,
+  `BITS`, bit counts, rotations, `reverse_bits`, byte-order methods, `pow`, `abs`, `signum`,
+  `is_positive`, `is_negative`, `is_power_of_two` and (on `Wrapping`) `next_power_of_two`.
 
   ```rust
   use numo::{Saturating, Wrapping, i7, n, u7, u256};
@@ -563,14 +568,22 @@ assert_eq!(sum.to_string(), "8");
   assert_eq!(s, Saturating(u256::ZERO));
   assert_eq!(-Saturating(i7::MIN), Saturating(i7::MAX));
   assert_eq!(Saturating(i7::MIN) / Saturating(i7::new(-1)), Saturating(i7::MAX));
+
+  let mut values = [u7::new(120), u7::MAX];
+  for item in Wrapping::from_slice_mut(&mut values) {
+    *item += u7::new(10);
+  }
+  assert_eq!(values, [u7::new(2), u7::new(9)]);
   ```
 - `FixedBits<Bits, Repr>` holds `Bits` bits with `#[repr(transparent)]` over `Uint<Bits, Repr>` in
   every inline and heap storage of `Uint` (with the eighteen lowercase aliases `b0`, `b1`, `b8`,
   `b16`, `b32`, `b64`, `b128`, `b160`, `b192`, `b256`, `b320`, `b384`, `b448`, `b512`, `b768`,
   `b1024`, `b2048` and `b4096`), omitting arithmetic operators and numeric traits so hashes, keys,
   masks, digests and bit vectors cannot be added or multiplied by accident. The `const fn` bridge
-  `from_uint`, `as_uint` and `as_uint_mut`, `into_uint`, `From` both ways and
-  `Borrow`/`BorrowMut`/`AsRef`/`AsMut` convert and borrow with `Uint`; `Ord` compares from the most
+  `from_uint`, `as_uint` and `as_uint_mut`, `into_uint`, `From` both ways,
+  `Borrow`/`BorrowMut`/`AsRef`/`AsMut`, and the same zero-copy reference, slice, array, `Vec`,
+  `Box<[T]>`, `Rc<[T]>` and `Arc<[T]>` views as `Wrapping` and `Saturating` convert and borrow with
+  `Uint` without cloning or allocating; `Ord` compares from the most
   significant bit down (lexicographical big-endian byte order, for sorted maps and sets) and `Hash`
   matches `Uint` across storages; `!`, `&`, `|` and `^` (and `&=`, `|=`, `^=`) delegate to `Uint`,
   and `<<` and `>>` (and `<<=`, `>>=`) by `u32` (and `&u32`) shift bits out and zeros in, producing
@@ -585,11 +598,12 @@ assert_eq!(sum.to_string(), "8");
   every format plus `numo::serde::{fixed_hex, be_bytes, le_bytes}`.
 
   ```rust
-  use numo::{FixedBits, ParseBitsError, b0, b32, b256, n, typenum::U12};
+  use numo::{FixedBits, ParseBitsError, Uint, b0, b32, b256, n, typenum::U12};
 
   const MASK: b256 = n!(0xff);
   assert_eq!(MASK.count_ones(), 8);
   assert_eq!(MASK >> 8u32, b256::ZERO);
+  assert_eq!(FixedBits::from_ref(&Uint::<U12>::MAX).to_string(), "0x0fff");
 
   let word: b32 = "0xdeadbeef".parse().unwrap();
   assert_eq!(word.to_be_bytes(), [0xde, 0xad, 0xbe, 0xef]);

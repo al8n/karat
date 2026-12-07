@@ -1,9 +1,10 @@
 //! Fixed-width bit arrays [`FixedBits<Bits, Repr>`](FixedBits).
 //!
-//! [`FixedBits`] holds `Bits` bits in any storage `Repr` of [`Uint`], with bitwise operations,
-//! shifts that move bits out without overflowing, bit and byte accessors, compile-time literals
-//! through [`n!`](crate::n), and fixed-width hexadecimal text (`0x` followed by `2 * BYTES`
-//! digits), while omitting numeric arithmetic.
+//! [`FixedBits`] holds `Bits` bits in any storage `Repr` of [`Uint`], with a `const fn` bridge and
+//! zero-copy views with [`Uint`], bitwise operations, shifts that move bits out without
+//! overflowing, bit and byte accessors, compile-time literals through [`n!`](crate::n), and
+//! fixed-width hexadecimal text (`0x` followed by `2 * BYTES` digits), while omitting numeric
+//! arithmetic.
 
 use core::{
   borrow::{Borrow, BorrowMut},
@@ -37,16 +38,35 @@ use crate::{
 /// [`b1`](crate::b1) through [`b256`](crate::b256) to [`b4096`](crate::b4096), including the native
 /// widths `b8` to `b128`.
 ///
-/// # Bridge with `Uint`
+/// # Bridge and views with `Uint`
 ///
-/// The inner [`Uint`] is private and adds no invariant beyond `Bits` bits. [`from_uint`],
-/// [`as_uint`] and [`as_uint_mut`] cross between `FixedBits` and `Uint` in `const` contexts as well
-/// as at run time, [`into_uint`] moves the inner `Uint` out at run time, and `From`, [`Borrow`],
-/// [`BorrowMut`], [`AsRef`] and [`AsMut`] convert and borrow in generic code (`Deref` is not
-/// implemented). [`Eq`], [`Ord`] and [`Hash`] delegate directly to the inner `Uint`: `Ord` compares
-/// from the most significant bit down — the lexicographical order of the big-endian bytes, suitable
-/// for sorted maps and sets — and `Hash` depends only on the bits and `Bits`, whatever the storage.
-/// Raw limb access goes through `bits.as_uint().as_limbs()`.
+/// The inner [`Uint`] is private and `FixedBits` adds no invariant or destructor beyond `Uint`, so
+/// both types have the exact same layout and valid values. [`from_uint`], [`as_uint`] and
+/// [`as_uint_mut`] cross between `FixedBits` and `Uint` by value and by reference in `const`
+/// contexts as well as at run time, [`into_uint`] moves the inner `Uint` out at run time, and
+/// `From`, [`Borrow`], [`BorrowMut`], [`AsRef`] and [`AsMut`] convert and borrow in generic code
+/// (`Deref` is not implemented).
+///
+/// In the other direction, [`from_ref`](Self::from_ref) and [`from_mut`](Self::from_mut) view a
+/// `&Uint<Bits, Repr>` or `&mut Uint<Bits, Repr>` directly as `&FixedBits<Bits, Repr>` or
+/// `&mut FixedBits<Bits, Repr>` without copying or cloning (including when `Repr` is a `Box`, `Rc`
+/// or `Arc` heap storage), [`from_slice`](Self::from_slice),
+/// [`from_slice_mut`](Self::from_slice_mut), [`from_array_ref`](Self::from_array_ref),
+/// [`from_array_mut`](Self::from_array_mut), [`as_inner_slice`](Self::as_inner_slice),
+/// [`as_inner_slice_mut`](Self::as_inner_slice_mut), [`as_inner_array`](Self::as_inner_array) and
+/// [`as_inner_array_mut`](Self::as_inner_array_mut) view slices and arrays both ways as
+/// `const fn`s, and under `std` or `alloc` [`from_vec`](Self::from_vec),
+/// [`into_inner_vec`](Self::into_inner_vec), [`from_boxed_slice`](Self::from_boxed_slice),
+/// [`into_inner_boxed_slice`](Self::into_inner_boxed_slice),
+/// [`from_rc_slice`](Self::from_rc_slice) and [`into_inner_rc_slice`](Self::into_inner_rc_slice) —
+/// plus [`from_arc_slice`](Self::from_arc_slice) and
+/// [`into_inner_arc_slice`](Self::into_inner_arc_slice) on targets with atomic pointers — convert
+/// heap collections in place without reallocating.
+///
+/// [`Eq`], [`Ord`] and [`Hash`] delegate directly to the inner `Uint`: `Ord` compares from the most
+/// significant bit down — the lexicographical order of the big-endian bytes, suitable for sorted
+/// maps and sets — and `Hash` depends only on the bits and `Bits`, whatever the storage. Raw limb
+/// access goes through `bits.as_uint().as_limbs()`.
 ///
 /// # Operators and shifts
 ///
@@ -105,6 +125,7 @@ use crate::{
 /// // Three shift semantics on 12 bits:
 /// let raw = Uint::<U12>::MAX;
 /// assert_eq!(Wrapping(raw) << 12u32, Wrapping(raw));
+/// assert_eq!(FixedBits::from_ref(&raw).to_string(), "0x0fff");
 /// assert_eq!(FixedBits::from_uint(raw) << 12u32, FixedBits::<U12>::ZERO);
 ///
 /// let word: b32 = "0xdeadbeef".parse().unwrap();

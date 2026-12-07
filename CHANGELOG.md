@@ -816,6 +816,17 @@ FEATURES
     fixed-width `0x` hexadecimal string in every format (human-readable and binary alike, rejecting
     non-string inputs with `"expected a hexadecimal string"`), and `FixedBits` support in
     `numo::serde::{fixed_hex, be_bytes, le_bytes}` (`required` and `optional`).
+- Zero-copy transparent views on `Wrapping<T>`, `Saturating<T>` (over `T`) and
+  `FixedBits<Bits, Repr>` (over `Uint<Bits, Repr>`), with no public bounds on their type
+  parameters:
+  - `const fn` reference, slice and array views available in every build: `from_ref`, `from_mut`,
+    `from_slice`, `from_slice_mut`, `from_array_ref`, `from_array_mut`, `as_inner_slice`,
+    `as_inner_slice_mut`, `as_inner_array` and `as_inner_array_mut`.
+  - In-place heap collection conversions with the `std` or `alloc` feature, preserving pointer
+    address, length, capacity and shared reference/weak counts without reallocating or copying:
+    `from_vec`, `into_inner_vec`, `from_boxed_slice`, `into_inner_boxed_slice`, `from_rc_slice`
+    and `into_inner_rc_slice`, and on targets with atomic pointers (`target_has_atomic = "ptr"`)
+    `from_arc_slice` and `into_inner_arc_slice`.
 - The arithmetic methods of `Decimal`, `Uint` and `Int`, inherent and in the traits, take the
   receiver and the operands by reference, as in `a.checked_add(&b)`, so that a call does not copy a
   wide value, while the operators keep the signatures of their standard traits. The casts, between
