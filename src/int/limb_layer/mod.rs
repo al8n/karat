@@ -7066,6 +7066,1264 @@ macro_rules! limb_layer {
       square_redc_bits(value, modulus, inv, bits)
     }
 
+    /// The remainder of `limbs` divided by a nonzero single limb `divisor`, without writing a
+    /// quotient: short slices below `RECIPROCAL_LIMBS` divide from the top limb down, and longer
+    /// slices divide by the shifted divisor's reciprocal.
+    const fn remainder_by_limb(limbs: &[Limb], divisor: Limb) -> Limb {
+      debug_assert!(divisor != 0, "attempt to divide by zero");
+      let len = slice_significant(limbs);
+      if len < RECIPROCAL_LIMBS {
+        let mut remainder: Limb = 0;
+        let mut i = len;
+        if i > 0 {
+          i -= 1;
+          remainder = limbs[i] % divisor;
+        }
+        while i > 0 {
+          i -= 1;
+          remainder = $div_rem_wide(remainder, limbs[i], divisor).1;
+        }
+        return remainder;
+      }
+      let shift = divisor.leading_zeros();
+      let d = divisor << shift;
+      let v = $reciprocal(d);
+      let mut remainder = if shift == 0 {
+        0
+      } else {
+        limbs[len - 1] >> (Limb::BITS - shift)
+      };
+      let mut i = len;
+      while i > 0 {
+        i -= 1;
+        let mut limb = limbs[i] << shift;
+        if shift > 0 && i > 0 {
+          limb |= limbs[i - 1] >> (Limb::BITS - shift);
+        }
+        if remainder == 0 {
+          remainder = if limb >= d { limb - d } else { limb };
+        } else {
+          remainder = div_2by1(remainder, limb, d, v).1;
+        }
+      }
+      remainder >> shift
+    }
+
+    /// Returns `true` when reducing the trimmed slice `value` modulo the trimmed slice `modulus`
+    /// requires working space: a modulus of at least two limbs and a dividend either longer than
+    /// the modulus or at least `B / 2` bits wider at the same limb length.
+    const fn rem_slice_takes_work(value: &[Limb], modulus: &[Limb]) -> bool {
+      let (vn, mn) = (value.len(), modulus.len());
+      mn >= 2
+        && (vn > mn
+          || (vn == mn
+            && modulus[mn - 1].leading_zeros() >= value[vn - 1].leading_zeros() + Limb::BITS / 2))
+    }
+
+    /// Exact limbs of working space that `residue_into` uses for a dividend of `vn` significant
+    /// limbs and a modulus of `mn` significant limbs when `rem_slice_takes_work` holds.
+    const fn rem_slice_need(vn: usize, mn: usize, t: Thresholds) -> usize {
+      if mn < 2 || vn < mn {
+        return 0;
+      }
+      let halves = if mn >= t.division_halves && vn >= mn + t.division_halves {
+        (vn + 1 - mn)
+          + larger(
+            divide_by_halves_need(vn, mn, t),
+            divide_by_halves_need(vn + 1, mn, t),
+          )
+      } else {
+        0
+      };
+      vn + 1 + mn + halves
+    }
+
+    /// Writes `value % modulus` into `out` (of length `modulus.len() >= 1`), for trimmed `value`
+    /// and nonzero trimmed `modulus`, using `work` only when `rem_slice_takes_work` holds.
+    const fn residue_into(
+      out: &mut [Limb],
+      value: &[Limb],
+      modulus: &[Limb],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (vn, mn) = (value.len(), modulus.len());
+      debug_assert!(mn >= 1 && out.len() == mn, "invalid residue_into lengths");
+      if matches!(cmp_slices(value, modulus), Ordering::Less) {
+        let mut i = 0;
+        while i < vn {
+          out[i] = value[i];
+          i += 1;
+        }
+        while i < mn {
+          out[i] = 0;
+          i += 1;
+        }
+        return;
+      }
+      if mn == 1 {
+        out[0] = remainder_by_limb(value, modulus[0]);
+        return;
+      }
+      if vn == mn
+        && modulus[mn - 1].leading_zeros() < value[vn - 1].leading_zeros() + Limb::BITS / 2
+      {
+        let vz = value[vn - 1].leading_zeros();
+        let mz = modulus[mn - 1].leading_zeros();
+        let mut i = 0;
+        while i < mn {
+          out[i] = value[i];
+          i += 1;
+        }
+        if vz == mz {
+          let borrow = sub_assign(out, modulus);
+          debug_assert!(!borrow, "same-bit-length remainder borrowed");
+        } else {
+          let est = top_bits(value[vn - 1], value[vn - 2], vz)
+            / top_bits(modulus[mn - 1], modulus[mn - 2], vz);
+          if submul_limb(out, 0, modulus, mn, est) != 0 {
+            let carry = add_n(out, modulus);
+            debug_assert!(carry, "the add-back cancels the borrow");
+          }
+        }
+        return;
+      }
+      debug_assert!(
+        work.len() >= rem_slice_need(vn, mn, t),
+        "the working space is short"
+      );
+      let (np, rest) = work.split_at_mut(vn + 1);
+      let (dp, rest) = rest.split_at_mut(mn);
+      let shift = modulus[mn - 1].leading_zeros();
+      let lost = shift_left_into(dp, modulus, mn, shift);
+      debug_assert!(lost == 0, "normalization dropped divisor bits");
+      let top = shift_left_into(np, value, vn, shift);
+      np[vn] = top;
+      let nn = if top != 0 { vn + 1 } else { vn };
+      let (np, _) = np.split_at_mut(nn);
+      let v = reciprocal_pair(dp[mn - 1], dp[mn - 2]);
+      if mn >= t.division_halves && vn >= mn + t.division_halves {
+        let qn = nn - mn;
+        let (qp, scratch) = rest.split_at_mut(qn);
+        let _ = divide_by_halves(qp, np, dp, v, scratch, t);
+      } else {
+        let _ = divide_schoolbook(np, dp, v);
+      }
+      let mut i = 0;
+      while i < mn {
+        let mut limb = np[i] >> shift;
+        if shift > 0 && i + 1 < mn {
+          limb |= np[i + 1] << (Limb::BITS - shift);
+        }
+        out[i] = limb;
+        i += 1;
+      }
+    }
+
+    /// Total limbs of `work` that `rem_wide_in` touches when `work[..pn]` holds the dividend and
+    /// `divisor` has `mn` significant limbs.
+    const fn rem_wide_total_need(pn: usize, mn: usize, t: Thresholds) -> usize {
+      if mn < 2 || pn < mn {
+        return pn;
+      }
+      let halves = if mn >= t.division_halves && pn >= mn + t.division_halves {
+        (pn + 1 - mn)
+          + larger(
+            divide_by_halves_need(pn, mn, t),
+            divide_by_halves_need(pn + 1, mn, t),
+          )
+      } else {
+        0
+      };
+      pn + 1 + mn + halves
+    }
+
+    /// Reduces the dividend in `work[..pn]` modulo the nonzero trimmed `divisor` in place, writing
+    /// `divisor.len()` remainder limbs into `out`. Requires `work` to hold at least
+    /// `rem_wide_total_need(pn_sig, divisor.len(), t)` limbs, where `pn_sig` is the significant
+    /// length of `work[..pn]`.
+    const fn rem_wide_in(
+      out: &mut [Limb],
+      work: &mut [Limb],
+      pn: usize,
+      divisor: &[Limb],
+      t: Thresholds,
+    ) {
+      let mn = divisor.len();
+      debug_assert!(
+        mn >= 1 && out.len() == mn && work.len() >= pn,
+        "invalid rem_wide_in lengths"
+      );
+      let pn_sig = slice_significant(work.split_at(pn).0);
+      if pn_sig < mn {
+        let mut i = 0;
+        while i < pn_sig {
+          out[i] = work[i];
+          i += 1;
+        }
+        while i < mn {
+          out[i] = 0;
+          i += 1;
+        }
+        return;
+      }
+      if mn == 1 {
+        out[0] = remainder_by_limb(work.split_at(pn_sig).0, divisor[0]);
+        return;
+      }
+      debug_assert!(
+        work.len() >= rem_wide_total_need(pn_sig, mn, t),
+        "the working space is short"
+      );
+      let (dividend, rest) = work.split_at_mut(pn_sig + 1);
+      let (dp, after_dp) = rest.split_at_mut(mn);
+      let shift = divisor[mn - 1].leading_zeros();
+      let lost = shift_left_into(dp, divisor, mn, shift);
+      debug_assert!(lost == 0, "normalization dropped divisor bits");
+      let top = if shift == 0 {
+        0
+      } else {
+        shl_assign(dividend.split_at_mut(pn_sig).0, shift)
+      };
+      dividend[pn_sig] = top;
+      let nn = if top != 0 { pn_sig + 1 } else { pn_sig };
+      let (np, _) = dividend.split_at_mut(nn);
+      let v = reciprocal_pair(dp[mn - 1], dp[mn - 2]);
+      if mn >= t.division_halves && pn_sig >= mn + t.division_halves {
+        let qn = nn - mn;
+        let (qp, scratch) = after_dp.split_at_mut(qn);
+        let _ = divide_by_halves(qp, np, dp, v, scratch, t);
+      } else {
+        let _ = divide_schoolbook(np, dp, v);
+      }
+      let mut i = 0;
+      while i < mn {
+        let mut limb = np[i] >> shift;
+        if shift > 0 && i + 1 < mn {
+          limb |= np[i + 1] << (Limb::BITS - shift);
+        }
+        out[i] = limb;
+        i += 1;
+      }
+    }
+
+    /// Exact limbs of working space that `mul_mod_in` uses for nonzero operands of `la` and `lb`
+    /// significant limbs and a modulus above one of `mn` significant limbs.
+    const fn mul_mod_need(la: usize, lb: usize, mn: usize, t: Thresholds) -> usize {
+      let pn = la + lb;
+      larger(pn + multiply_need(la, lb, t), rem_wide_total_need(pn, mn, t))
+    }
+
+    /// Closed-form bound on `mul_mod_need` for any operands of a storage of `n` limbs: zero at no
+    /// limbs, two at one limb, `3 * n + 1` below `t.karatsuba` and `t.division_halves`, `5 * n`
+    /// below `t.division_halves`, and `7 * n` from there. Saturates on overflow.
+    const fn mul_mod_bound(n: usize, t: Thresholds) -> usize {
+      if n == 0 {
+        0
+      } else if n == 1 {
+        2
+      } else if n < smaller(t.karatsuba, t.division_halves) {
+        n.saturating_mul(3).saturating_add(1)
+      } else if n < t.division_halves {
+        n.saturating_mul(5)
+      } else {
+        n.saturating_mul(7)
+      }
+    }
+
+    /// Working arrays declared by `mul_mod` for a storage of `n` limbs.
+    const fn mul_mod_arrays(n: usize) -> usize {
+      if n == 0 {
+        0
+      } else if n == 1 {
+        2
+      } else if n < smaller(THRESHOLDS.karatsuba, THRESHOLDS.division_halves) {
+        4
+      } else if n < THRESHOLDS.division_halves {
+        5
+      } else {
+        7
+      }
+    }
+
+    /// `lhs * rhs` modulo `modulus` for nonzero operands and `modulus > 1`, computed in `work` of
+    /// at least `mul_mod_need(la, lb, mn, t)` limbs: multiplies `lhs[..la]` and `rhs[..lb]` into
+    /// `work[..la + lb]` and reduces the wide product in place.
+    const fn mul_mod_in<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let (la, lb, mn) = (
+        significant_limbs(lhs),
+        significant_limbs(rhs),
+        significant_limbs(modulus),
+      );
+      debug_assert!(
+        la >= 1 && lb >= 1 && mn >= 1 && work.len() >= mul_mod_need(la, lb, mn, t),
+        "the working space is short"
+      );
+      let pn = la + lb;
+      let (prod, scratch) = work.split_at_mut(pn);
+      multiply(prod, lhs.split_at(la).0, rhs.split_at(lb).0, scratch, t);
+      let mut out = [0; N];
+      rem_wide_in(
+        out.split_at_mut(mn).0,
+        work,
+        pn,
+        modulus.split_at(mn).0,
+        t,
+      );
+      out
+    }
+
+    /// `mul_mod_in` with `K` arrays of the storage as its working space, or with the local buffer
+    /// when `K * N > LOCAL_LIMBS` and the operands' need fits in `LOCAL_LIMBS`.
+    const fn mul_mod_on<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+    ) -> [Limb; N] {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
+        let (la, lb, mn) = (
+          significant_limbs(lhs),
+          significant_limbs(rhs),
+          significant_limbs(modulus),
+        );
+        let need = mul_mod_need(la, lb, mn, THRESHOLDS);
+        if need <= LOCAL_LIMBS {
+          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+          return mul_mod_in(lhs, rhs, modulus, local.split_at_mut(need).0, THRESHOLDS);
+        }
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      mul_mod_in(lhs, rhs, modulus, work.as_flattened_mut(), THRESHOLDS)
+    }
+
+    /// `lhs * rhs` modulo `modulus`, or `None` if `modulus` is zero.
+    pub(crate) const fn mul_mod<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+    ) -> Option<[Limb; N]> {
+      let mn = significant_limbs(modulus);
+      if mn == 0 {
+        return None;
+      }
+      if is_one(modulus) {
+        return Some([0; N]);
+      }
+      if significant_limbs(lhs) == 0 || significant_limbs(rhs) == 0 {
+        return Some([0; N]);
+      }
+      const {
+        assert!(mul_mod_bound(N, THRESHOLDS) <= mul_mod_arrays(N).saturating_mul(N))
+      };
+      Some(if const { mul_mod_arrays(N) == 7 } {
+        mul_mod_on::<N, 7>(lhs, rhs, modulus)
+      } else if const { mul_mod_arrays(N) == 5 } {
+        mul_mod_on::<N, 5>(lhs, rhs, modulus)
+      } else if const { mul_mod_arrays(N) == 4 } {
+        mul_mod_on::<N, 4>(lhs, rhs, modulus)
+      } else {
+        mul_mod_on::<N, 2>(lhs, rhs, modulus)
+      })
+    }
+
+    /// `lhs * rhs` modulo `modulus`, placing working space according to `place`.
+    pub(crate) fn mul_mod_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      let mn = significant_limbs(modulus);
+      if mn == 0 {
+        return None;
+      }
+      if is_one(modulus) {
+        return Some([0; N]);
+      }
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      if la == 0 || lb == 0 {
+        return Some([0; N]);
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(mul_mod_arrays(N), N) } {
+        const {
+          assert!(mul_mod_bound(N, THRESHOLDS) <= mul_mod_arrays(N).saturating_mul(N))
+        };
+        let need = mul_mod_need(la, lb, mn, THRESHOLDS);
+        return Some(with_work(need, |work| {
+          mul_mod_in(lhs, rhs, modulus, work, THRESHOLDS)
+        }));
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      mul_mod(lhs, rhs, modulus)
+    }
+
+    /// Exact limbs of working space that `add_mod_in` and `sub_mod_in` use for trimmed slices
+    /// `lhs`, `rhs` and nonzero `modulus`: zero whenever at most one multi-limb residue is needed
+    /// and it takes no division working space, and otherwise the larger of the first residue's
+    /// working space and the second residue's buffer plus its working space.
+    const fn add_mod_need(
+      lhs: &[Limb],
+      rhs: &[Limb],
+      modulus: &[Limb],
+      t: Thresholds,
+    ) -> usize {
+      let mn = modulus.len();
+      if mn < 2 {
+        return 0;
+      }
+      let lhs_below = matches!(cmp_slices(lhs, modulus), Ordering::Less);
+      let rhs_below = matches!(cmp_slices(rhs, modulus), Ordering::Less);
+      let lhs_work = rem_slice_takes_work(lhs, modulus);
+      let rhs_work = rem_slice_takes_work(rhs, modulus);
+      if rhs_below {
+        if lhs_work {
+          rem_slice_need(lhs.len(), mn, t)
+        } else {
+          0
+        }
+      } else if lhs_below {
+        if rhs_work {
+          rem_slice_need(rhs.len(), mn, t)
+        } else {
+          0
+        }
+      } else {
+        let first = if lhs_work {
+          rem_slice_need(lhs.len(), mn, t)
+        } else {
+          0
+        };
+        let second = mn + if rhs_work {
+          rem_slice_need(rhs.len(), mn, t)
+        } else {
+          0
+        };
+        larger(first, second)
+      }
+    }
+
+    /// Closed-form bound on `add_mod_need` for any operands of a storage of `n` limbs: zero below
+    /// two limbs, `3 * n + 1` below the storages where the division by halves runs, and `5 * n`
+    /// from there. Saturates on overflow.
+    const fn add_mod_bound(n: usize, t: Thresholds) -> usize {
+      if n < 2 {
+        0
+      } else if n < 2 * t.division_halves {
+        n.saturating_mul(3).saturating_add(1)
+      } else {
+        n.saturating_mul(5)
+      }
+    }
+
+    /// Working arrays declared by `add_mod` and `sub_mod` for a storage of `n` limbs.
+    const fn add_mod_arrays(n: usize) -> usize {
+      if n < 2 {
+        0
+      } else if n < 2 * THRESHOLDS.division_halves {
+        4
+      } else {
+        5
+      }
+    }
+
+    /// `lhs + rhs` modulo `modulus` for trimmed slices when `add_mod_need` is zero (`modulus` of
+    /// one limb, or at least one operand below `modulus` while the other takes no working space).
+    const fn add_mod_short<const N: usize>(
+      lhs: &[Limb],
+      rhs: &[Limb],
+      modulus: &[Limb],
+    ) -> [Limb; N] {
+      let mn = modulus.len();
+      let mut out = [0; N];
+      if mn == 1 {
+        let m0 = modulus[0];
+        if m0 > 1 {
+          let l0 = if lhs.is_empty() {
+            0
+          } else if lhs.len() == 1 && lhs[0] < m0 {
+            lhs[0]
+          } else {
+            remainder_by_limb(lhs, m0)
+          };
+          let r0 = if rhs.is_empty() {
+            0
+          } else if rhs.len() == 1 && rhs[0] < m0 {
+            rhs[0]
+          } else {
+            remainder_by_limb(rhs, m0)
+          };
+          let (sum, carry) = l0.overflowing_add(r0);
+          out[0] = if carry || sum >= m0 {
+            sum.wrapping_sub(m0)
+          } else {
+            sum
+          };
+        }
+        return out;
+      }
+      let out_mn = out.split_at_mut(mn).0;
+      let carry = if matches!(cmp_slices(rhs, modulus), Ordering::Less) {
+        residue_into(out_mn, lhs, modulus, &mut [], THRESHOLDS);
+        add_assign(out_mn, rhs)
+      } else {
+        residue_into(out_mn, rhs, modulus, &mut [], THRESHOLDS);
+        add_assign(out_mn, lhs)
+      };
+      if carry || !is_below(out_mn, 0, modulus) {
+        let borrow = sub_assign(out_mn, modulus);
+        debug_assert!(borrow == carry, "modular addition adjustment mismatched");
+      }
+      out
+    }
+
+    /// `lhs + rhs` modulo `modulus` when `add_mod_need` is positive, computed in `out` and `work`.
+    const fn add_mod_in<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let (la, lb, mn) = (
+        significant_limbs(lhs),
+        significant_limbs(rhs),
+        significant_limbs(modulus),
+      );
+      let (lhs_s, rhs_s, mod_s) = (
+        lhs.split_at(la).0,
+        rhs.split_at(lb).0,
+        modulus.split_at(mn).0,
+      );
+      debug_assert!(
+        mn >= 2 && work.len() >= add_mod_need(lhs_s, rhs_s, mod_s, t),
+        "the working space is short"
+      );
+      let mut out = [0; N];
+      let out_mn = out.split_at_mut(mn).0;
+      let carry = if matches!(cmp_slices(rhs_s, mod_s), Ordering::Less) {
+        residue_into(out_mn, lhs_s, mod_s, work, t);
+        add_assign(out_mn, rhs_s)
+      } else if matches!(cmp_slices(lhs_s, mod_s), Ordering::Less) {
+        residue_into(out_mn, rhs_s, mod_s, work, t);
+        add_assign(out_mn, lhs_s)
+      } else {
+        residue_into(out_mn, lhs_s, mod_s, work, t);
+        let (rhs_r, rest) = work.split_at_mut(mn);
+        residue_into(rhs_r, rhs_s, mod_s, rest, t);
+        add_n(out_mn, rhs_r)
+      };
+      if carry || !is_below(out_mn, 0, mod_s) {
+        let borrow = sub_assign(out_mn, mod_s);
+        debug_assert!(borrow == carry, "modular addition adjustment mismatched");
+      }
+      out
+    }
+
+    /// `add_mod_in` with `K` arrays of the storage as its working space, or with the local buffer
+    /// for short operands of a wide storage.
+    const fn add_mod_on<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      need: usize,
+    ) -> [Limb; N] {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } && need <= LOCAL_LIMBS {
+        let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+        return add_mod_in(lhs, rhs, modulus, local.split_at_mut(need).0, THRESHOLDS);
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      add_mod_in(lhs, rhs, modulus, work.as_flattened_mut(), THRESHOLDS)
+    }
+
+    /// `lhs + rhs` modulo `modulus`, or `None` if `modulus` is zero.
+    pub(crate) const fn add_mod<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+    ) -> Option<[Limb; N]> {
+      let mn = significant_limbs(modulus);
+      if mn == 0 {
+        return None;
+      }
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      let (lhs_s, rhs_s, mod_s) = (
+        lhs.split_at(la).0,
+        rhs.split_at(lb).0,
+        modulus.split_at(mn).0,
+      );
+      let need = add_mod_need(lhs_s, rhs_s, mod_s, THRESHOLDS);
+      if need == 0 {
+        return Some(add_mod_short(lhs_s, rhs_s, mod_s));
+      }
+      const {
+        assert!(add_mod_bound(N, THRESHOLDS) <= add_mod_arrays(N).saturating_mul(N))
+      };
+      Some(if const { add_mod_arrays(N) == 5 } {
+        add_mod_on::<N, 5>(lhs, rhs, modulus, need)
+      } else {
+        add_mod_on::<N, 4>(lhs, rhs, modulus, need)
+      })
+    }
+
+    /// `lhs + rhs` modulo `modulus`, placing working space according to `place`.
+    pub(crate) fn add_mod_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      let mn = significant_limbs(modulus);
+      if mn == 0 {
+        return None;
+      }
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      let (lhs_s, rhs_s, mod_s) = (
+        lhs.split_at(la).0,
+        rhs.split_at(lb).0,
+        modulus.split_at(mn).0,
+      );
+      let need = add_mod_need(lhs_s, rhs_s, mod_s, THRESHOLDS);
+      if need == 0 {
+        return Some(add_mod_short(lhs_s, rhs_s, mod_s));
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(add_mod_arrays(N), N) } {
+        const {
+          assert!(add_mod_bound(N, THRESHOLDS) <= add_mod_arrays(N).saturating_mul(N))
+        };
+        return Some(with_work(need, |work| {
+          add_mod_in(lhs, rhs, modulus, work, THRESHOLDS)
+        }));
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      add_mod(lhs, rhs, modulus)
+    }
+
+    /// Subtracts `acc` from `lhs` (padded with zeros to `acc.len()`) in place in `acc`, returning
+    /// whether the subtraction borrowed.
+    const fn sub_from_padded(acc: &mut [Limb], lhs: &[Limb]) -> bool {
+      let mut borrow = false;
+      let mut i = 0;
+      while i < acc.len() {
+        let l = if i < lhs.len() { lhs[i] } else { 0 };
+        let (partial, first) = l.overflowing_sub(acc[i]);
+        let (limb, second) = partial.overflowing_sub(borrow as Limb);
+        acc[i] = limb;
+        borrow = first || second;
+        i += 1;
+      }
+      borrow
+    }
+
+    /// `lhs - rhs` modulo `modulus` for trimmed slices when `add_mod_need` is zero.
+    const fn sub_mod_short<const N: usize>(
+      lhs: &[Limb],
+      rhs: &[Limb],
+      modulus: &[Limb],
+    ) -> [Limb; N] {
+      let mn = modulus.len();
+      let mut out = [0; N];
+      if mn == 1 {
+        let m0 = modulus[0];
+        if m0 > 1 {
+          let l0 = if lhs.is_empty() {
+            0
+          } else if lhs.len() == 1 && lhs[0] < m0 {
+            lhs[0]
+          } else {
+            remainder_by_limb(lhs, m0)
+          };
+          let r0 = if rhs.is_empty() {
+            0
+          } else if rhs.len() == 1 && rhs[0] < m0 {
+            rhs[0]
+          } else {
+            remainder_by_limb(rhs, m0)
+          };
+          let (diff, borrow) = l0.overflowing_sub(r0);
+          out[0] = if borrow { diff.wrapping_add(m0) } else { diff };
+        }
+        return out;
+      }
+      let out_mn = out.split_at_mut(mn).0;
+      let borrow = if matches!(cmp_slices(rhs, modulus), Ordering::Less) {
+        residue_into(out_mn, lhs, modulus, &mut [], THRESHOLDS);
+        sub_assign(out_mn, rhs)
+      } else {
+        residue_into(out_mn, rhs, modulus, &mut [], THRESHOLDS);
+        sub_from_padded(out_mn, lhs)
+      };
+      if borrow {
+        let carry = add_n(out_mn, modulus);
+        debug_assert!(carry, "modular subtraction add-back did not carry");
+      }
+      out
+    }
+
+    /// `lhs - rhs` modulo `modulus` when `add_mod_need` is positive, computed in `out` and `work`.
+    const fn sub_mod_in<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let (la, lb, mn) = (
+        significant_limbs(lhs),
+        significant_limbs(rhs),
+        significant_limbs(modulus),
+      );
+      let (lhs_s, rhs_s, mod_s) = (
+        lhs.split_at(la).0,
+        rhs.split_at(lb).0,
+        modulus.split_at(mn).0,
+      );
+      debug_assert!(
+        mn >= 2 && work.len() >= add_mod_need(lhs_s, rhs_s, mod_s, t),
+        "the working space is short"
+      );
+      let mut out = [0; N];
+      let out_mn = out.split_at_mut(mn).0;
+      let borrow = if matches!(cmp_slices(rhs_s, mod_s), Ordering::Less) {
+        residue_into(out_mn, lhs_s, mod_s, work, t);
+        sub_assign(out_mn, rhs_s)
+      } else if matches!(cmp_slices(lhs_s, mod_s), Ordering::Less) {
+        residue_into(out_mn, rhs_s, mod_s, work, t);
+        sub_from_padded(out_mn, lhs_s)
+      } else {
+        residue_into(out_mn, lhs_s, mod_s, work, t);
+        let (rhs_r, rest) = work.split_at_mut(mn);
+        residue_into(rhs_r, rhs_s, mod_s, rest, t);
+        sub_assign(out_mn, rhs_r)
+      };
+      if borrow {
+        let carry = add_n(out_mn, mod_s);
+        debug_assert!(carry, "modular subtraction add-back did not carry");
+      }
+      out
+    }
+
+    /// `sub_mod_in` with `K` arrays of the storage as its working space, or with the local buffer
+    /// for short operands of a wide storage.
+    const fn sub_mod_on<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      need: usize,
+    ) -> [Limb; N] {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } && need <= LOCAL_LIMBS {
+        let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+        return sub_mod_in(lhs, rhs, modulus, local.split_at_mut(need).0, THRESHOLDS);
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      sub_mod_in(lhs, rhs, modulus, work.as_flattened_mut(), THRESHOLDS)
+    }
+
+    /// `lhs - rhs` modulo `modulus`, or `None` if `modulus` is zero.
+    pub(crate) const fn sub_mod<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+    ) -> Option<[Limb; N]> {
+      let mn = significant_limbs(modulus);
+      if mn == 0 {
+        return None;
+      }
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      let (lhs_s, rhs_s, mod_s) = (
+        lhs.split_at(la).0,
+        rhs.split_at(lb).0,
+        modulus.split_at(mn).0,
+      );
+      let need = add_mod_need(lhs_s, rhs_s, mod_s, THRESHOLDS);
+      if need == 0 {
+        return Some(sub_mod_short(lhs_s, rhs_s, mod_s));
+      }
+      const {
+        assert!(add_mod_bound(N, THRESHOLDS) <= add_mod_arrays(N).saturating_mul(N))
+      };
+      Some(if const { add_mod_arrays(N) == 5 } {
+        sub_mod_on::<N, 5>(lhs, rhs, modulus, need)
+      } else {
+        sub_mod_on::<N, 4>(lhs, rhs, modulus, need)
+      })
+    }
+
+    /// `lhs - rhs` modulo `modulus`, placing working space according to `place`.
+    pub(crate) fn sub_mod_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      let mn = significant_limbs(modulus);
+      if mn == 0 {
+        return None;
+      }
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      let (lhs_s, rhs_s, mod_s) = (
+        lhs.split_at(la).0,
+        rhs.split_at(lb).0,
+        modulus.split_at(mn).0,
+      );
+      let need = add_mod_need(lhs_s, rhs_s, mod_s, THRESHOLDS);
+      if need == 0 {
+        return Some(sub_mod_short(lhs_s, rhs_s, mod_s));
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(add_mod_arrays(N), N) } {
+        const {
+          assert!(add_mod_bound(N, THRESHOLDS) <= add_mod_arrays(N).saturating_mul(N))
+        };
+        return Some(with_work(need, |work| {
+          sub_mod_in(lhs, rhs, modulus, work, THRESHOLDS)
+        }));
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      sub_mod(lhs, rhs, modulus)
+    }
+
+    /// Closed-form bound on `neg_mod`'s working space for any operands of a storage of `n` limbs:
+    /// zero below two limbs, `2 * n + 1` below the storages where the division by halves runs, and
+    /// `4 * n` from there. Saturates on overflow.
+    const fn neg_mod_bound(n: usize, t: Thresholds) -> usize {
+      div_rem_bound(n, t)
+    }
+
+    /// Working arrays declared by `neg_mod` for a storage of `n` limbs.
+    const fn neg_mod_arrays(n: usize) -> usize {
+      if n < 2 {
+        0
+      } else if n < 2 * THRESHOLDS.division_halves {
+        3
+      } else {
+        4
+      }
+    }
+
+    /// `-value` modulo `modulus` for trimmed slices when `!rem_slice_takes_work(value, modulus)`.
+    const fn neg_mod_short<const N: usize>(value: &[Limb], modulus: &[Limb]) -> [Limb; N] {
+      let mn = modulus.len();
+      let mut out = [0; N];
+      let out_mn = out.split_at_mut(mn).0;
+      residue_into(out_mn, value, modulus, &mut [], THRESHOLDS);
+      if slice_significant(out_mn) > 0 {
+        let borrow = rsub_assign(out_mn, modulus);
+        debug_assert!(!borrow, "residue exceeded modulus");
+      }
+      out
+    }
+
+    /// `-value` modulo `modulus` when `rem_slice_takes_work` holds, computed in `out` and `work`.
+    const fn neg_mod_in<const N: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let (vn, mn) = (significant_limbs(value), significant_limbs(modulus));
+      debug_assert!(
+        mn >= 2 && work.len() >= rem_slice_need(vn, mn, t),
+        "the working space is short"
+      );
+      let mut out = [0; N];
+      let out_mn = out.split_at_mut(mn).0;
+      residue_into(out_mn, value.split_at(vn).0, modulus.split_at(mn).0, work, t);
+      if slice_significant(out_mn) > 0 {
+        let borrow = rsub_assign(out_mn, modulus.split_at(mn).0);
+        debug_assert!(!borrow, "residue exceeded modulus");
+      }
+      out
+    }
+
+    /// `neg_mod_in` with `K` arrays of the storage as its working space, or with the local buffer
+    /// for short operands of a wide storage.
+    const fn neg_mod_on<const N: usize, const K: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      need: usize,
+    ) -> [Limb; N] {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } && need <= LOCAL_LIMBS {
+        let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+        return neg_mod_in(value, modulus, local.split_at_mut(need).0, THRESHOLDS);
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      neg_mod_in(value, modulus, work.as_flattened_mut(), THRESHOLDS)
+    }
+
+    /// `-value` modulo `modulus`, or `None` if `modulus` is zero.
+    pub(crate) const fn neg_mod<const N: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+    ) -> Option<[Limb; N]> {
+      let mn = significant_limbs(modulus);
+      if mn == 0 {
+        return None;
+      }
+      let vn = significant_limbs(value);
+      let (val_s, mod_s) = (value.split_at(vn).0, modulus.split_at(mn).0);
+      if !rem_slice_takes_work(val_s, mod_s) {
+        return Some(neg_mod_short(val_s, mod_s));
+      }
+      let need = rem_slice_need(vn, mn, THRESHOLDS);
+      const {
+        assert!(neg_mod_bound(N, THRESHOLDS) <= neg_mod_arrays(N).saturating_mul(N))
+      };
+      Some(if const { neg_mod_arrays(N) == 4 } {
+        neg_mod_on::<N, 4>(value, modulus, need)
+      } else {
+        neg_mod_on::<N, 3>(value, modulus, need)
+      })
+    }
+
+    /// `-value` modulo `modulus`, placing working space according to `place`.
+    pub(crate) fn neg_mod_at<const N: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      let mn = significant_limbs(modulus);
+      if mn == 0 {
+        return None;
+      }
+      let vn = significant_limbs(value);
+      let (val_s, mod_s) = (value.split_at(vn).0, modulus.split_at(mn).0);
+      if !rem_slice_takes_work(val_s, mod_s) {
+        return Some(neg_mod_short(val_s, mod_s));
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(neg_mod_arrays(N), N) } {
+        const {
+          assert!(neg_mod_bound(N, THRESHOLDS) <= neg_mod_arrays(N).saturating_mul(N))
+        };
+        let need = rem_slice_need(vn, mn, THRESHOLDS);
+        return Some(with_work(need, |work| {
+          neg_mod_in(value, modulus, work, THRESHOLDS)
+        }));
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      neg_mod(value, modulus)
+    }
+
+    /// Multiplicative inverse of `v` modulo `m` (`m >= 2`) in `u128`, without working space.
+    const fn inv_mod_u128<const N: usize>(v: u128, m: u128) -> Option<[Limb; N]> {
+      let mut r0 = m;
+      let mut r1 = if v < m { v } else { v % m };
+      let (mut t0, mut t1): (u128, u128) = (0, 1);
+      let mut odd = false;
+      while r1 != 0 {
+        let mut r = r0 - r1;
+        let mut q: u128 = 1;
+        if r >= r1 {
+          r -= r1;
+          q = 2;
+          if r >= r1 {
+            r -= r1;
+            q = 3;
+            if r >= r1 {
+              q = r0 / r1;
+              r = r0 % r1;
+            }
+          }
+        }
+        (r0, r1) = (r1, r);
+        (t0, t1) = (t1, t0 + q * t1);
+        odd = !odd;
+      }
+      if r0 != 1 {
+        return None;
+      }
+      Some(from_u128(if odd { t0 } else { m - t0 }))
+    }
+
+    /// Exact limbs of working space that `inv_mod_in` reserves for nonzero operands of `lv` and
+    /// `lm` significant limbs (`lm >= 1`): the initial reduction into the result array, followed
+    /// by Lehmer's cosequence reduction over `s1` (`lm`), `a` (`lm + 1`), `b` (`lm`), and step
+    /// scratch.
+    const fn inv_mod_need(lv: usize, lm: usize, t: Thresholds) -> usize {
+      let phase_a = if lm >= 2 && lv >= lm {
+        rem_slice_need(lv, lm, t)
+      } else {
+        0
+      };
+      let phase_b = if lm < smaller(t.karatsuba, 2 * t.division_halves) {
+        lm.saturating_mul(5).saturating_add(2)
+      } else {
+        lm.saturating_mul(7)
+      };
+      larger(phase_a, phase_b)
+    }
+
+    /// Closed-form bound on `inv_mod_need` for any operands of a storage of `n` limbs: zero up to
+    /// 128 bits, `5 * n + 2` below the product and halves thresholds, and `7 * n` from there.
+    const fn inv_mod_bound(n: usize, t: Thresholds) -> usize {
+      if (Limb::BITS as usize).saturating_mul(n) <= 128 {
+        0
+      } else if n < smaller(t.karatsuba, 2 * t.division_halves) {
+        n.saturating_mul(5).saturating_add(2)
+      } else {
+        n.saturating_mul(7)
+      }
+    }
+
+    /// Working arrays declared by `inv_mod` for a storage of `n` limbs: none up to 128 bits, six
+    /// below the product and halves thresholds (`n >= 2` holds there, so `5 * n + 2 <= 6 * n`), and
+    /// seven from there.
+    const fn inv_mod_arrays(n: usize) -> usize {
+      if (Limb::BITS as usize).saturating_mul(n) <= 128 {
+        0
+      } else if n < smaller(THRESHOLDS.karatsuba, 2 * THRESHOLDS.division_halves) {
+        6
+      } else {
+        7
+      }
+    }
+
+    /// Multiplicative inverse of `value` modulo `modulus` (`modulus > 1`, `value > 0`), computed
+    /// in the return array `s0` and `work` of at least `inv_mod_need(lv, lm, t)` limbs: reduces
+    /// `value` modulo `modulus`, then runs Lehmer's Euclidean loop on `(modulus, value % modulus)`
+    /// tracking the cosequence of `value`.
+    const fn inv_mod_in<const N: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> Option<[Limb; N]> {
+      let (lv, lm) = (significant_limbs(value), significant_limbs(modulus));
+      debug_assert!(
+        lv >= 1 && lm >= 1 && work.len() >= inv_mod_need(lv, lm, t),
+        "the working space is short"
+      );
+      let mut s0 = [0; N];
+      residue_into(
+        s0.split_at_mut(lm).0,
+        value.split_at(lv).0,
+        modulus.split_at(lm).0,
+        work,
+        t,
+      );
+      let mut bn = slice_significant(s0.split_at(lm).0);
+      if bn == 0 {
+        return None;
+      }
+      let (s1, rest) = work.split_at_mut(lm);
+      let (a, rest) = rest.split_at_mut(lm + 1);
+      let (b, step_work) = rest.split_at_mut(lm);
+      let mut i = 0;
+      while i < bn {
+        b[i] = s0[i];
+        s0[i] = 0;
+        i += 1;
+      }
+      while i < lm {
+        b[i] = 0;
+        i += 1;
+      }
+      s1[0] = 1;
+      let mut i = 1;
+      while i < lm {
+        s1[i] = 0;
+        i += 1;
+      }
+      let mut i = 0;
+      while i < lm {
+        a[i] = modulus[i];
+        i += 1;
+      }
+      a[lm] = 0;
+      let mut an = lm;
+      let mut odd = false;
+
+      while bn > 0 {
+        let top_a = Limb::BITS * (an as u32 - 1) + (Limb::BITS - 1 - a[an - 1].leading_zeros());
+        let m = if top_a < 128 {
+          simulate(
+            slice_to_u128(a.split_at(an).0),
+            slice_to_u128(b.split_at(bn).0),
+            true,
+          )
+        } else {
+          let offset = top_a - 127;
+          simulate(
+            window(a.split_at(an).0, offset),
+            window(b.split_at(bn).0, offset),
+            false,
+          )
+        };
+        if m.steps > 0 {
+          let mut k = bn;
+          while k < an {
+            b[k] = 0;
+            k += 1;
+          }
+          let step_even = m.steps & 1 == 0;
+          apply_matrix(a.split_at_mut(an).0, b.split_at_mut(an).0, m, step_even);
+          let prev_len = an;
+          an = slice_significant(a.split_at(prev_len).0);
+          bn = slice_significant(b.split_at(prev_len).0);
+          apply_cosequence(s0.split_at_mut(lm).0, s1, m);
+          if !step_even {
+            odd = !odd;
+          }
+          if bn > 0 && matches!(cmp_slices(a.split_at(an).0, b.split_at(bn).0), Ordering::Less) {
+            let mut k = 0;
+            while k < bn {
+              let ai = if k < an { a[k] } else { 0 };
+              a[k] = b[k];
+              b[k] = ai;
+              k += 1;
+            }
+            (an, bn) = (bn, an);
+            let mut k = 0;
+            while k < lm {
+              (s0[k], s1[k]) = (s1[k], s0[k]);
+              k += 1;
+            }
+            odd = !odd;
+          }
+        } else {
+          let qn_max = an - bn + 1;
+          let (qp, div_rest) = step_work.split_at_mut(qn_max);
+          let qn;
+          (an, bn, qn) = div_rem_step_into_qp(qp, a, an, b, bn, div_rest, t);
+          let sn = slice_significant(s1);
+          if sn == 0 {
+            let mut k = 0;
+            while k < lm {
+              (s0[k], s1[k]) = (s1[k], s0[k]);
+              k += 1;
+            }
+          } else {
+            debug_assert!(qn + sn <= lm + 1, "cosequence product exceeds lm + 1 limbs");
+            let (prod, mul_scratch) = div_rest.split_at_mut(qn + sn);
+            multiply(prod, qp.split_at(qn).0, s1.split_at(sn).0, mul_scratch, t);
+            if qn + sn == lm + 1 {
+              debug_assert!(prod[lm] == 0, "cosequence product overflowed lm limbs");
+            }
+            let prod_len = smaller(qn + sn, lm);
+            let carry = add_assign(s0.split_at_mut(lm).0, prod.split_at(prod_len).0);
+            debug_assert!(!carry, "cosequence addition overflowed lm limbs");
+            let mut k = 0;
+            while k < lm {
+              (s0[k], s1[k]) = (s1[k], s0[k]);
+              k += 1;
+            }
+          }
+          odd = !odd;
+        }
+      }
+
+      if !(an == 1 && a[0] == 1) {
+        return None;
+      }
+      if !odd {
+        let borrow = rsub_assign(s0.split_at_mut(lm).0, modulus.split_at(lm).0);
+        debug_assert!(!borrow, "cosequence exceeded modulus");
+      }
+      Some(s0)
+    }
+
+    /// `inv_mod_in` with `K` arrays of the storage as its working space, or with the local buffer
+    /// for short operands of a wide storage.
+    const fn inv_mod_on<const N: usize, const K: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+    ) -> Option<[Limb; N]> {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
+        let (lv, lm) = (significant_limbs(value), significant_limbs(modulus));
+        let need = inv_mod_need(lv, lm, THRESHOLDS);
+        if need <= LOCAL_LIMBS {
+          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+          return inv_mod_in(value, modulus, local.split_at_mut(need).0, THRESHOLDS);
+        }
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      inv_mod_in(value, modulus, work.as_flattened_mut(), THRESHOLDS)
+    }
+
+    /// Multiplicative inverse of `value` modulo `modulus`: `None` if `modulus` is zero,
+    /// `Some(None)` if `gcd(value, modulus) != 1`, and `Some(Some(inverse))` otherwise (`Some(0)`
+    /// when `modulus` is one).
+    pub(crate) const fn inv_mod<const N: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+    ) -> Option<Option<[Limb; N]>> {
+      let lm = significant_limbs(modulus);
+      if lm == 0 {
+        return None;
+      }
+      if is_one(modulus) {
+        return Some(Some([0; N]));
+      }
+      let lv = significant_limbs(value);
+      if lv == 0 {
+        return Some(None);
+      }
+      if let ((v, true), (m, true)) = (low_u128(value, 0), low_u128(modulus, 0)) {
+        return Some(inv_mod_u128(v, m));
+      }
+      const {
+        assert!(inv_mod_bound(N, THRESHOLDS) <= inv_mod_arrays(N).saturating_mul(N))
+      };
+      Some(if const { inv_mod_arrays(N) == 7 } {
+        inv_mod_on::<N, 7>(value, modulus)
+      } else {
+        inv_mod_on::<N, 6>(value, modulus)
+      })
+    }
+
+    /// Multiplicative inverse of `value` modulo `modulus`, placing working space according to
+    /// `place`.
+    pub(crate) fn inv_mod_at<const N: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) -> Option<Option<[Limb; N]>> {
+      let lm = significant_limbs(modulus);
+      if lm == 0 {
+        return None;
+      }
+      if is_one(modulus) {
+        return Some(Some([0; N]));
+      }
+      let lv = significant_limbs(value);
+      if lv == 0 {
+        return Some(None);
+      }
+      if let ((v, true), (m, true)) = (low_u128(value, 0), low_u128(modulus, 0)) {
+        return Some(inv_mod_u128(v, m));
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(inv_mod_arrays(N), N) } {
+        const {
+          assert!(inv_mod_bound(N, THRESHOLDS) <= inv_mod_arrays(N).saturating_mul(N))
+        };
+        let need = inv_mod_need(lv, lm, THRESHOLDS);
+        return Some(with_work(need, |work| {
+          inv_mod_in(value, modulus, work, THRESHOLDS)
+        }));
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      inv_mod(value, modulus)
+    }
+
     /// Zero-extends or truncates `value` to `M` limbs.
     pub(crate) const fn resize<const N: usize, const M: usize>(value: &[Limb; N]) -> [Limb; M] {
       let mut resized = [0; M];
