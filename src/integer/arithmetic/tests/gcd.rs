@@ -150,13 +150,25 @@ where
   B: FitsBits<u8> + FitsBits<i8> + FitsBits<[u8; 1]> + FitsBits<[u8; 2]> + FitsBits<[u64; 1]>,
   B: IsNotEqual<U1, Output = True>,
 {
-  sweep_gcd_lcm!(Uint<B, u8>, bits, false, |v| Uint::new(v as u8), |x| x.value() as i128);
-  sweep_gcd_lcm!(Int<B, i8>, bits, true, |v| Int::new(v as i8), |x| x.value() as i128);
+  sweep_gcd_lcm!(
+    Uint<B, u8>,
+    bits,
+    false,
+    |v| <Uint<B, u8>>::new(v as u8),
+    |x| x.value() as i128
+  );
+  sweep_gcd_lcm!(
+    Int<B, i8>,
+    bits,
+    true,
+    |v| <Int<B, i8>>::new(v as i8),
+    |x| x.value() as i128
+  );
   sweep_extended_gcd!(
     Uint<B, u8>,
     bits,
     false,
-    |v| Uint::new(v as u8),
+    |v| <Uint<B, u8>>::new(v as u8),
     |x| x.value() as i128,
     |c| c.value() as i128
   );
@@ -164,7 +176,7 @@ where
     Int<B, i8>,
     bits,
     true,
-    |v| Int::new(v as i8),
+    |v| <Int<B, i8>>::new(v as i8),
     |x| x.value() as i128,
     |c| c.value() as i128
   );
@@ -175,21 +187,21 @@ where
         Uint<B, [$limb; $n]>,
         bits,
         false,
-        |v| Uint::checked_from_limbs(limbs_of(v)).expect("in range"),
+        |v| <Uint<B, [$limb; $n]>>::checked_from_limbs(limbs_of(v)).expect("in range"),
         |x| value_of_limbs(x.as_limbs(), false)
       );
       sweep_gcd_lcm!(
         Int<B, [$limb; $n]>,
         bits,
         true,
-        |v| Int::checked_from_limbs(limbs_of(v)).expect("in range"),
+        |v| <Int<B, [$limb; $n]>>::checked_from_limbs(limbs_of(v)).expect("in range"),
         |x| value_of_limbs(x.as_limbs(), false)
       );
       sweep_extended_gcd!(
         Uint<B, [$limb; $n]>,
         bits,
         false,
-        |v| Uint::checked_from_limbs(limbs_of(v)).expect("in range"),
+        |v| <Uint<B, [$limb; $n]>>::checked_from_limbs(limbs_of(v)).expect("in range"),
         |x| value_of_limbs(x.as_limbs(), false),
         |c| value_of_limbs(c.as_limbs(), true)
       );
@@ -197,7 +209,7 @@ where
         Int<B, [$limb; $n]>,
         bits,
         true,
-        |v| Int::checked_from_limbs(limbs_of(v)).expect("in range"),
+        |v| <Int<B, [$limb; $n]>>::checked_from_limbs(limbs_of(v)).expect("in range"),
         |x| value_of_limbs(x.as_limbs(), false),
         |c| value_of_limbs(c.as_limbs(), true)
       );
@@ -212,13 +224,25 @@ where
 /// Checks every pair at one bit: `gcd`, `checked_lcm` and `lcm` for both `Uint<U1, ..>` and
 /// `Int<U1, ..>`, and `extended_gcd` for `Int<U1, ..>`.
 fn small_width_one() {
-  sweep_gcd_lcm!(Uint<U1, u8>, 1, false, |v| Uint::new(v as u8), |x| x.value() as i128);
-  sweep_gcd_lcm!(Int<U1, i8>, 1, true, |v| Int::new(v as i8), |x| x.value() as i128);
+  sweep_gcd_lcm!(
+    Uint<U1, u8>,
+    1,
+    false,
+    |v| <Uint<U1, u8>>::new(v as u8),
+    |x| x.value() as i128
+  );
+  sweep_gcd_lcm!(
+    Int<U1, i8>,
+    1,
+    true,
+    |v| <Int<U1, i8>>::new(v as i8),
+    |x| x.value() as i128
+  );
   sweep_extended_gcd!(
     Int<U1, i8>,
     1,
     true,
-    |v| Int::new(v as i8),
+    |v| <Int<U1, i8>>::new(v as i8),
     |x| x.value() as i128,
     |c| c.value() as i128
   );
@@ -229,21 +253,21 @@ fn small_width_one() {
         Uint<U1, [$limb; $n]>,
         1,
         false,
-        |v| Uint::checked_from_limbs(limbs_of(v)).expect("in range"),
+        |v| <Uint<U1, [$limb; $n]>>::checked_from_limbs(limbs_of(v)).expect("in range"),
         |x| value_of_limbs(x.as_limbs(), false)
       );
       sweep_gcd_lcm!(
         Int<U1, [$limb; $n]>,
         1,
         true,
-        |v| Int::checked_from_limbs(limbs_of(v)).expect("in range"),
+        |v| <Int<U1, [$limb; $n]>>::checked_from_limbs(limbs_of(v)).expect("in range"),
         |x| value_of_limbs(x.as_limbs(), false)
       );
       sweep_extended_gcd!(
         Int<U1, [$limb; $n]>,
         1,
         true,
-        |v| Int::checked_from_limbs(limbs_of(v)).expect("in range"),
+        |v| <Int<U1, [$limb; $n]>>::checked_from_limbs(limbs_of(v)).expect("in range"),
         |x| value_of_limbs(x.as_limbs(), false),
         |c| value_of_limbs(c.as_limbs(), true)
       );

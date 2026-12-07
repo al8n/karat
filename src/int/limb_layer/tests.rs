@@ -3592,9 +3592,10 @@ macro_rules! limb_layer_tests {
       assert_eq!(gcd_bound(0, THRESHOLDS), 0);
       assert_eq!(checked_lcm_bound(0, THRESHOLDS), 0);
       assert_eq!(extended_gcd_bound(0, THRESHOLDS), 0);
-      assert_eq!(gcd::<0>(&[], &[]), []);
-      assert_eq!(checked_lcm_bits::<0>(&[], &[], 0), Some([]));
-      assert_eq!(extended_gcd::<0>(&[], &[]), ([], [], []));
+      let empty: [Limb; 0] = [];
+      assert_eq!(gcd::<0>(&empty, &empty), empty);
+      assert_eq!(checked_lcm_bits::<0>(&empty, &empty, 0), Some(empty));
+      assert_eq!(extended_gcd::<0>(&empty, &empty), (empty, empty, empty));
       let widest = if cfg!(miri) { 64 } else { 1024 };
       for n in 0..=widest {
         let g_bound = gcd_bound(n, THRESHOLDS);

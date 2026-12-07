@@ -4512,12 +4512,12 @@ macro_rules! limb_layer {
       let n = larger(la, lb);
       let g_need = gcd_need(la, lb, t);
       let p_need = if n < t.karatsuba {
-        if la + lb >= n_storage + 1 {
+        if la + lb > n_storage {
           n_storage.saturating_mul(2).saturating_add(1)
         } else {
           la
         }
-      } else if la + lb >= n_storage + 1 {
+      } else if la + lb > n_storage {
         n_storage.saturating_mul(4)
       } else {
         la.saturating_add(n.saturating_mul(3))
@@ -5013,7 +5013,7 @@ macro_rules! limb_layer {
       }
       let mut even = true;
 
-      let (mut an, mut bn) = {
+      let (an, bn) = {
         let (a, rest) = work.split_at_mut(n + 1);
         let (b, step_work) = rest.split_at_mut(n);
         let mut i = 0;
