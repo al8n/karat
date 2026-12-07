@@ -18,6 +18,9 @@ harness = false
 default = ["std"]
 alloc = []
 std = ["thiserror/default", "triomphe?/std"]
+# Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the
+# heap when `std` or `alloc` is also enabled.
+small-stack = []
 
 # Only `serde_core`, without default features: turns on no feature of any other crate in a build.
 serde = ["dep:serde_core"]

@@ -74,7 +74,14 @@ mod sealed {
     }
 
     pub(crate) const fn place(&self) -> Work {
-      self.0
+      if cfg!(all(
+        feature = "small-stack",
+        any(feature = "std", feature = "alloc")
+      )) {
+        Work::Heap
+      } else {
+        self.0
+      }
     }
   }
 
