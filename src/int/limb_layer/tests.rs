@@ -6667,6 +6667,403 @@ macro_rules! limb_layer_tests {
         );
       }
     }
+
+    /// Thresholds lowered so that the products, the divisions and the powers of a few limbs take
+    /// their recursive and whole-inverse paths.
+    const LOWERED_MODULAR: super::$unsigned::Thresholds = super::$unsigned::Thresholds {
+      karatsuba: 2,
+      square_karatsuba: 2,
+      low_product: 2,
+      toom4: 4,
+      square_toom4: 10,
+      toom3: 3,
+      square_toom3: 5,
+      division_halves: 4,
+      hensel_halves: 2,
+      whole_inverse: 2,
+    };
+
+    /// `value` modulo `modulus`, from zero to `|modulus| - 1`.
+    fn big_residue(value: &BigInt, modulus: &BigInt) -> BigInt {
+      bigint::div_rem_euclid(value, modulus).1
+    }
+
+    /// The inverse of `value` modulo the positive `modulus`, zero at the modulus one.
+    fn big_inverse(value: &BigInt, modulus: &BigInt) -> Option<BigInt> {
+      if *modulus == BigInt::from(1u8) {
+        Some(BigInt::ZERO)
+      } else {
+        big_residue(value, modulus).modinv(modulus)
+      }
+    }
+
+    /// `base^exp` modulo the positive `modulus`, a negative `exp` raising the inverse of `base`.
+    fn big_power(base: &BigInt, exp: &BigInt, modulus: &BigInt) -> Option<BigInt> {
+      if *modulus == BigInt::from(1u8) {
+        return Some(BigInt::ZERO);
+      }
+      if *exp < BigInt::ZERO {
+        Some(big_inverse(base, modulus)?.modpow(&-exp, modulus))
+      } else {
+        Some(big_residue(base, modulus).modpow(exp, modulus))
+      }
+    }
+
+    /// `base^exp` modulo `|modulus|` for small integers, a negative `exp` raising the inverse.
+    fn small_power(base: i64, exp: i64, modulus: i64) -> Option<i64> {
+      let modulus = modulus.abs();
+      if modulus == 1 {
+        return Some(0);
+      }
+      let mut base = base.rem_euclid(modulus);
+      if exp < 0 {
+        base = (1..modulus).find(|x| (base * x) % modulus == 1)?;
+      }
+      let (mut power, mut exp) = (1, exp.unsigned_abs());
+      while exp > 0 {
+        if exp & 1 == 1 {
+          power = power * base % modulus;
+        }
+        base = base * base % modulus;
+        exp >>= 1;
+      }
+      Some(power)
+    }
+
+    /// Checks the arithmetic modulo a modulus, its heap twins and its bodies on exact-need dirty
+    /// working space, for operands and moduli of either sign at width `N >= 1`, against
+    /// `num-bigint` on `|modulus|`.
+    fn signed_modular_family_at<const N: usize>(seed: u64) {
+      let mut rng = Rng(seed);
+      let heap = crate::layout::Work::Heap;
+      let thresholds = [LOWERED_MODULAR, super::$unsigned::THRESHOLDS];
+      let (zero, one, minus_one) = ([0; N], limbs::<N>(1), limbs::<N>(-1));
+      let (min, max) = (min::<N>(), max::<N>());
+      let mut min_plus_one = min;
+      min_plus_one[0] |= 1;
+
+      assert_eq!(add_mod(&one, &one, &zero), None);
+      assert_eq!(sub_mod(&one, &one, &zero), None);
+      assert_eq!(neg_mod(&one, &zero), None);
+      assert_eq!(mul_mod(&one, &one, &zero), None);
+      assert_eq!(inv_mod(&one, &zero), None);
+      assert_eq!(pow_mod(&one, &minus_one, &zero), None);
+      assert_eq!(add_mod_at(&one, &one, &zero, heap), None);
+      assert_eq!(sub_mod_at(&one, &one, &zero, heap), None);
+      assert_eq!(neg_mod_at(&one, &zero, heap), None);
+      assert_eq!(mul_mod_at(&one, &one, &zero, heap), None);
+      assert_eq!(inv_mod_at(&one, &zero, heap), None);
+      assert_eq!(pow_mod_at(&one, &minus_one, &zero, heap), None);
+
+      // `MIN` as the modulus counts by its magnitude, and as an operand by its value.
+      assert_eq!(neg_mod(&one, &min), Some(max));
+      assert_eq!(add_mod(&minus_one, &zero, &min), Some(max));
+      assert_eq!(inv_mod(&minus_one, &min), Some(Some(max)));
+      assert_eq!(add_mod(&min, &zero, &minus_one), Some(zero));
+      assert_eq!(add_mod(&min, &zero, &min), Some(zero));
+      assert_eq!(mul_mod(&min, &minus_one, &min), Some(zero));
+      assert_eq!(pow_mod(&minus_one, &min, &min), Some(Some(one)));
+      assert_eq!(inv_mod(&zero, &minus_one), Some(Some(zero)));
+      assert_eq!(pow_mod(&zero, &minus_one, &minus_one), Some(Some(zero)));
+      if B * N as u32 >= 4 {
+        let (two, four) = (limbs::<N>(2), limbs::<N>(4));
+        assert_eq!(pow_mod(&two, &minus_one, &four), Some(None));
+        assert_eq!(pow_mod_at(&two, &minus_one, &four, heap), Some(None));
+        assert_eq!(pow_mod(&zero, &minus_one, &four), Some(None));
+      }
+
+      let mut values = vec![zero, one, minus_one, min, max, min_plus_one];
+      if B * N as u32 >= 3 {
+        values.extend([limbs::<N>(2), limbs::<N>(-2)]);
+      }
+      let draws = if cfg!(miri) { 1 } else { 3 };
+      for _ in 0..draws * N {
+        values.push(rng.signed::<N>());
+      }
+      let exps: Vec<[Limb; N]> = values.iter().copied().take(10).collect();
+      let mut moduli: Vec<[Limb; N]> = values.iter().copied().filter(|m| !is_zero(m)).collect();
+      for bits in [1, B - 1, B, 2 * B - 1, 2 * B] {
+        if bits + 1 < B * N as u32 {
+          let power = super::$unsigned::pow2::<N>(bits);
+          moduli.extend([power, neg(&power)]);
+        }
+      }
+
+      for m in &moduli {
+        let big_m = bigint::from_limbs(m, true);
+        let m_abs = if big_m < BigInt::ZERO { -&big_m } else { big_m.clone() };
+        let mm = mag_slice(m);
+        for a in &values {
+          let big_a = bigint::from_limbs(a, true);
+          let ma = mag_slice(a);
+
+          let got_neg = neg_mod(a, m).expect("nonzero modulus");
+          assert_eq!(neg_mod_at(a, m, heap), Some(got_neg));
+          assert_eq!(bigint::from_limbs(&got_neg, true), big_residue(&-&big_a, &m_abs));
+          if super::$unsigned::rem_mag_takes_work(ma, mm) {
+            for t in thresholds {
+              let need = super::$unsigned::rem_slice_need(ma.len, mm.len, t);
+              for fill in [Limb::MAX, 0] {
+                let mut work = vec![fill; need];
+                assert_eq!(neg_mod_in(a, m, &mut work, t), got_neg);
+              }
+            }
+          }
+
+          let got_inv = inv_mod(a, m).expect("nonzero modulus");
+          assert_eq!(inv_mod_at(a, m, heap), Some(got_inv));
+          let expected_inv = big_inverse(&big_a, &m_abs);
+          assert_eq!(got_inv.map(|v| bigint::from_limbs(&v, true)), expected_inv);
+          if ma.len >= 1 && !mm.is_one() {
+            for t in thresholds {
+              let need = super::$unsigned::inv_mod_need(ma.len, mm.len, t);
+              for fill in [Limb::MAX, 0] {
+                let mut work = vec![fill; need];
+                assert_eq!(inv_mod_in(a, m, &mut work, t), got_inv);
+              }
+            }
+          }
+
+          for b in &values {
+            let big_b = bigint::from_limbs(b, true);
+            let mb = mag_slice(b);
+
+            let got_add = add_mod(a, b, m).expect("nonzero modulus");
+            assert_eq!(add_mod_at(a, b, m, heap), Some(got_add));
+            let expected_add = big_residue(&(&big_a + &big_b), &m_abs);
+            assert_eq!(bigint::from_limbs(&got_add, true), expected_add);
+            let got_sub = sub_mod(a, b, m).expect("nonzero modulus");
+            assert_eq!(sub_mod_at(a, b, m, heap), Some(got_sub));
+            let expected_sub = big_residue(&(&big_a - &big_b), &m_abs);
+            assert_eq!(bigint::from_limbs(&got_sub, true), expected_sub);
+            for t in thresholds {
+              let need = add_mod_need(ma, mb, mm, t);
+              if need > 0 {
+                for fill in [Limb::MAX, 0] {
+                  let mut work = vec![fill; need];
+                  assert_eq!(add_mod_in(a, b, m, &mut work, t), got_add);
+                  let mut work = vec![fill; need];
+                  assert_eq!(sub_mod_in(a, b, m, &mut work, t), got_sub);
+                }
+              }
+            }
+
+            let got_mul = mul_mod(a, b, m).expect("nonzero modulus");
+            assert_eq!(mul_mod_at(a, b, m, heap), Some(got_mul));
+            let expected_mul = big_residue(&(&big_a * &big_b), &m_abs);
+            assert_eq!(bigint::from_limbs(&got_mul, true), expected_mul);
+            if ma.len >= 1 && mb.len >= 1 && mm.len >= 2 {
+              for t in thresholds {
+                let need = mul_mod_need(ma, mb, mm.len, N, t);
+                for fill in [Limb::MAX, 0] {
+                  let mut work = vec![fill; need];
+                  assert_eq!(mul_mod_in(a, b, m, &mut work, t), got_mul);
+                }
+              }
+            }
+          }
+
+          for e in &exps {
+            let big_e = bigint::from_limbs(e, true);
+            let me = mag_slice(e);
+            let got_pow = pow_mod(a, e, m).expect("nonzero modulus");
+            assert_eq!(pow_mod_at(a, e, m, heap), Some(got_pow));
+            let expected_pow = big_power(&big_a, &big_e, &m_abs);
+            assert_eq!(got_pow.map(|v| bigint::from_limbs(&v, true)), expected_pow);
+            if me.len >= 1 && !mm.is_one() {
+              let t_bits = lowest_one(m).unwrap_or(0);
+              let caps = [1, super::$unsigned::table_arrays(N) * N];
+              for (t, cap) in thresholds.into_iter().zip(caps) {
+                let need = pow_mod_need(ma, me, mm, t_bits, cap, t);
+                for fill in [Limb::MAX, 0] {
+                  let mut work = vec![fill; need];
+                  assert_eq!(pow_mod_in(a, e, m, cap, &mut work, t), got_pow);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn signed_modular_family() {
+      let empty: [Limb; 0] = [];
+      let heap = crate::layout::Work::Heap;
+      assert_eq!(add_mod(&empty, &empty, &empty), None);
+      assert_eq!(sub_mod(&empty, &empty, &empty), None);
+      assert_eq!(neg_mod(&empty, &empty), None);
+      assert_eq!(mul_mod(&empty, &empty, &empty), None);
+      assert_eq!(inv_mod(&empty, &empty), None);
+      assert_eq!(pow_mod(&empty, &empty, &empty), None);
+      assert_eq!(add_mod_at(&empty, &empty, &empty, heap), None);
+      assert_eq!(sub_mod_at(&empty, &empty, &empty, heap), None);
+      assert_eq!(neg_mod_at(&empty, &empty, heap), None);
+      assert_eq!(mul_mod_at(&empty, &empty, &empty, heap), None);
+      assert_eq!(inv_mod_at(&empty, &empty, heap), None);
+      assert_eq!(pow_mod_at(&empty, &empty, &empty, heap), None);
+
+      // Every modulus of one 8-bit limb, against the arithmetic of `i64`.
+      if B == 8 && !cfg!(miri) {
+        for m in (-128..=127_i64).filter(|&m| m != 0) {
+          let (ma, mu) = ([m as Limb], m.abs());
+          for a in (-128..=127_i64).step_by(9) {
+            let aa = [a as Limb];
+            let negation = (-a).rem_euclid(mu);
+            assert_eq!(neg_mod(&aa, &ma), Some([negation as Limb]));
+            let inverse = small_power(a, -1, m).map(|x| [x as Limb]);
+            assert_eq!(inv_mod(&aa, &ma), Some(inverse));
+            for b in (-128..=127_i64).step_by(11) {
+              let ba = [b as Limb];
+              let sum = (a + b).rem_euclid(mu);
+              assert_eq!(add_mod(&aa, &ba, &ma), Some([sum as Limb]));
+              let difference = (a - b).rem_euclid(mu);
+              assert_eq!(sub_mod(&aa, &ba, &ma), Some([difference as Limb]));
+              let product = (a * b).rem_euclid(mu);
+              assert_eq!(mul_mod(&aa, &ba, &ma), Some([product as Limb]));
+              let power = small_power(a, b, m).map(|x| [x as Limb]);
+              assert_eq!(pow_mod(&aa, &ba, &ma), Some(power), "{a}^{b} mod {m}");
+            }
+          }
+        }
+      }
+
+      signed_modular_family_at::<1>(0x4840_0201);
+      signed_modular_family_at::<2>(0x4840_0202);
+      signed_modular_family_at::<3>(0x4840_0203);
+      if bigint::tier().is_full() {
+        signed_modular_family_at::<4>(0x4840_0204);
+      }
+    }
+
+    /// Two's complement of `magnitude` in one more limb, which `mag_slice` reads back as a
+    /// negative value of that magnitude.
+    fn negated(magnitude: &[Limb]) -> Vec<Limb> {
+      let mut limbs: Vec<Limb> = magnitude.iter().map(|&limb| !limb).collect();
+      limbs.push(Limb::MAX);
+      for limb in &mut limbs {
+        let (sum, carry) = limb.overflowing_add(1);
+        *limb = sum;
+        if !carry {
+          break;
+        }
+      }
+      limbs
+    }
+
+    /// The view of `limbs` as a magnitude of `len` limbs, read through two's complement if
+    /// `negative`.
+    fn view(limbs: &[Limb], negative: bool, len: usize) -> super::$unsigned::MagSlice<'_> {
+      let first_nz = if negative {
+        limbs.iter().position(|&limb| limb != 0).unwrap_or(0)
+      } else {
+        0
+      };
+      super::$unsigned::MagSlice {
+        limbs,
+        neg: negative,
+        first_nz,
+        len,
+      }
+    }
+
+    /// Checks the working space of the arithmetic modulo a modulus of either sign against the
+    /// closed-form bounds and the arrays of the storage up to 1024 limbs (64 under Miri), and
+    /// strided to 8192 limbs.
+    #[test]
+    fn signed_modular_within_its_bound() {
+      let t = super::$unsigned::THRESHOLDS;
+      assert_eq!(mul_mod_bound(0, t), 0);
+      assert_eq!(mul_mod_arrays(0), 0);
+      let widest = if cfg!(miri) { 64 } else { 1024 };
+      let mut widths: Vec<usize> = (1..=widest).collect();
+      if bigint::tier().is_full() {
+        widths.extend((1024..=8192).step_by(37));
+      }
+      for n in widths {
+        let mm_bound = mul_mod_bound(n, t);
+        let am_bound = super::$unsigned::add_mod_bound(n, t);
+        let pm_bound = super::$unsigned::pow_mod_bound(n, t);
+        assert!(mm_bound <= mul_mod_arrays(n) * n, "mul_mod arrays {n}");
+        let cap = super::$unsigned::table_arrays(n) * n;
+        let ones = vec![1 as Limb; n];
+        let minus_ones = negated(&ones);
+        let operand = |negative: bool| {
+          if negative {
+            view(&minus_ones, true, n)
+          } else {
+            view(&ones, false, n)
+          }
+        };
+        for mn in [1, 2, n / 2, n.saturating_sub(t.division_halves), n] {
+          if mn == 0 || mn > n {
+            continue;
+          }
+          let mod_bits = B * mn as u32;
+          for t_bits in [0, 1, mod_bits / 2, mod_bits - 2, mod_bits - 1] {
+            // All ones from bit `t_bits` up.
+            let modulus: Vec<Limb> = (0..mn as u32)
+              .map(|i| {
+                let low = i * B;
+                if low + B <= t_bits {
+                  0
+                } else if low < t_bits {
+                  Limb::MAX << (t_bits - low)
+                } else {
+                  Limb::MAX
+                }
+              })
+              .collect();
+            let minus_modulus = negated(&modulus);
+            for negative_modulus in [false, true] {
+              let mm = if negative_modulus {
+                view(&minus_modulus, true, mn)
+              } else {
+                view(&modulus, false, mn)
+              };
+              for (lhs_negative, rhs_negative) in [(false, false), (true, false), (true, true)] {
+                let (ml, mr) = (operand(lhs_negative), operand(rhs_negative));
+                if mn >= 2 {
+                  let need = mul_mod_need(ml, mr, mn, n, t);
+                  assert!(need <= mm_bound, "mul_mod need n={n} mn={mn}");
+                }
+                let need = add_mod_need(ml, mr, mm, t);
+                assert!(need <= am_bound, "add_mod need n={n} mn={mn}");
+              }
+              for exp_bits in [1, 2, 3, 17, B * n as u32] {
+                let exp: Vec<Limb> = (0..exp_bits.div_ceil(B))
+                  .map(|i| {
+                    let left = exp_bits - i * B;
+                    if left >= B { Limb::MAX } else { Limb::MAX >> (B - left) }
+                  })
+                  .collect();
+                let minus_exp = negated(&exp);
+                let exp_len = exp.len();
+                for negative_exp in [false, true] {
+                  let me = if negative_exp {
+                    view(&minus_exp, true, exp_len)
+                  } else {
+                    view(&exp, false, exp_len)
+                  };
+                  for negative_base in [false, true] {
+                    let mb = operand(negative_base);
+                    let need = pow_mod_need(mb, me, mm, t_bits, cap, t);
+                    assert!(
+                      need <= pm_bound,
+                      "pow_mod need n={n} mn={mn} t_bits={t_bits} exp_bits={exp_bits}"
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   };
   // The tests of the bit operations, which every instance shares, after the imports of its arm:
   // `$signed` is whether the layer reads the limbs in two's complement, and `$cast` the function
