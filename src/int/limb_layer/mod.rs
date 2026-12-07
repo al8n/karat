@@ -94,6 +94,9 @@ macro_rules! limb_layer {
       /// Prefix length, in limbs, from which `hgcd` splits recursively rather than looping on
       /// 128-bit prefix steps.
       pub(crate) hgcd: usize,
+      /// Matrix entry length, in limbs, from which `2x2` cofactor matrix products use Strassen's
+      /// seven-product schedule.
+      pub(crate) matrix_strassen: usize,
     }
 
     /// The thresholds of this limb type: a limb of 128 bits costs four products of 64-bit limbs,
@@ -114,6 +117,7 @@ macro_rules! limb_layer {
         gcd_long: 329,
         gcdext_long: 283,
         hgcd: 74,
+        matrix_strassen: 10,
       }
     } else {
       Thresholds {
@@ -130,6 +134,7 @@ macro_rules! limb_layer {
         gcd_long: 658,
         gcdext_long: 566,
         hgcd: 148,
+        matrix_strassen: 19,
       }
     };
 
@@ -148,6 +153,7 @@ macro_rules! limb_layer {
       gcd_long: usize::MAX,
       gcdext_long: usize::MAX,
       hgcd: usize::MAX,
+      matrix_strassen: usize::MAX,
     };
 
     /// One.
@@ -4423,7 +4429,8 @@ macro_rules! limb_layer {
     }
 
     /// Applies positive-determinant slot-preserving half-GCD cofactors `(fa0, fb0, fa1, fb1)` in
-    /// place to `ap` and `bp` of equal length: `(ap, bp) <- (fa0 * ap - fb0 * bp, fb1 * bp - fa1 * ap)`.
+    /// place to `ap` and `bp` of equal length:
+    /// `(ap, bp) <- (fa0 * ap - fb0 * bp, fb1 * bp - fa1 * ap)`.
     const fn apply_hgcd_cofactors(
       ap: &mut [Limb],
       bp: &mut [Limb],
@@ -4739,8 +4746,9 @@ macro_rules! limb_layer {
     }
 
     /// Applies `mat^-1 = [[m11, -m01], [-m10, m00]]` to the low `p` limbs of `(ap, bp)` and adds
-    /// the already-reduced top parts `(ap[p..p + nn], bp[p..p + nn]) * 2^(B * p)` in place, using a
-    /// single saved `p`-limb copy of `ap[..p]` plus one `(p + mat.n)`-limb product buffer in `work`.
+    /// the already-reduced top parts `(ap[p..p + nn], bp[p..p + nn]) * 2^(B * p)` in place, using
+    /// a single saved `p`-limb copy of `ap[..p]` and one `(p + mat.n)`-limb product buffer in
+    /// `work`.
     const fn hgcd_adjust(
       mat: &Matrix<'_>,
       nn: usize,
@@ -4920,13 +4928,300 @@ macro_rules! limb_layer {
       larger(slice_significant(row0), slice_significant(row1))
     }
 
-    /// Multiplies `r_mat <- r_mat * m_mat` in place using `work`.
+    /// Sign-magnitude sum `(-1)^a_neg * a + (-1)^b_neg * b` into `out`, returning whether the
+    /// result is negative (`false` for zero).
+    const fn sm_add(
+      a: &[Limb],
+      a_neg: bool,
+      b: &[Limb],
+      b_neg: bool,
+      out: &mut [Limb],
+    ) -> bool {
+      let an = slice_significant(a);
+      let bn = slice_significant(b);
+      if a_neg == b_neg {
+        let mut carry = false;
+        let mut i = 0;
+        while i < out.len() {
+          let ai = if i < an { a[i] } else { 0 };
+          let bi = if i < bn { b[i] } else { 0 };
+          let (part, f0) = ai.overflowing_add(bi);
+          let (sum, f1) = part.overflowing_add(carry as Limb);
+          out[i] = sum;
+          carry = f0 || f1;
+          i += 1;
+        }
+        debug_assert!(!carry, "sm_add overflowed output buffer");
+        return if slice_significant(out) > 0 { a_neg } else { false };
+      }
+      let (big, big_n, small, small_n, neg) = match cmp_slices(a.split_at(an).0, b.split_at(bn).0) {
+        Ordering::Equal => {
+          let mut i = 0;
+          while i < out.len() {
+            out[i] = 0;
+            i += 1;
+          }
+          return false;
+        }
+        Ordering::Greater => (a, an, b, bn, a_neg),
+        Ordering::Less => (b, bn, a, an, b_neg),
+      };
+      let mut borrow = false;
+      let mut i = 0;
+      while i < out.len() {
+        let bi = if i < big_n { big[i] } else { 0 };
+        let si = if i < small_n { small[i] } else { 0 };
+        (out[i], borrow) = sub_with_borrow(bi, si, borrow);
+        i += 1;
+      }
+      debug_assert!(!borrow, "sm_add subtraction borrowed");
+      neg
+    }
+
+    /// In-place sign-magnitude update `acc <- (-1)^acc_neg * acc + (-1)^rhs_neg * rhs`, returning
+    /// whether the updated accumulator is negative (`false` for zero).
+    const fn sm_add_assign(
+      acc: &mut [Limb],
+      acc_neg: bool,
+      rhs: &[Limb],
+      rhs_neg: bool,
+    ) -> bool {
+      let an = slice_significant(acc);
+      let bn = slice_significant(rhs);
+      if acc_neg == rhs_neg {
+        let mut carry = false;
+        let mut i = 0;
+        while i < acc.len() {
+          let ai = if i < an { acc[i] } else { 0 };
+          let bi = if i < bn { rhs[i] } else { 0 };
+          let (part, f0) = ai.overflowing_add(bi);
+          let (sum, f1) = part.overflowing_add(carry as Limb);
+          acc[i] = sum;
+          carry = f0 || f1;
+          i += 1;
+        }
+        debug_assert!(!carry, "sm_add_assign overflowed accumulator");
+        return if slice_significant(acc) > 0 { acc_neg } else { false };
+      }
+      match cmp_slices(acc.split_at(an).0, rhs.split_at(bn).0) {
+        Ordering::Equal => {
+          let mut i = 0;
+          while i < acc.len() {
+            acc[i] = 0;
+            i += 1;
+          }
+          false
+        }
+        Ordering::Greater => {
+          let mut borrow = false;
+          let mut i = 0;
+          while i < acc.len() {
+            let ai = if i < an { acc[i] } else { 0 };
+            let bi = if i < bn { rhs[i] } else { 0 };
+            (acc[i], borrow) = sub_with_borrow(ai, bi, borrow);
+            i += 1;
+          }
+          debug_assert!(!borrow, "sm_add_assign borrowed");
+          acc_neg
+        }
+        Ordering::Less => {
+          let mut borrow = false;
+          let mut i = 0;
+          while i < acc.len() {
+            let ai = if i < an { acc[i] } else { 0 };
+            let bi = if i < bn { rhs[i] } else { 0 };
+            (acc[i], borrow) = sub_with_borrow(bi, ai, borrow);
+            i += 1;
+          }
+          debug_assert!(!borrow, "sm_add_assign reverse borrowed");
+          rhs_neg
+        }
+      }
+    }
+
+    /// Sign-magnitude product `((-1)^a_neg * a) * ((-1)^b_neg * b)` into `out`, zero-extending
+    /// above the product and returning whether the result is negative (`false` for zero).
+    const fn sm_mul(
+      a: &[Limb],
+      a_neg: bool,
+      b: &[Limb],
+      b_neg: bool,
+      out: &mut [Limb],
+      mul_ws: &mut [Limb],
+      t: Thresholds,
+    ) -> bool {
+      let an = slice_significant(a);
+      let bn = slice_significant(b);
+      if an == 0 || bn == 0 {
+        let mut i = 0;
+        while i < out.len() {
+          out[i] = 0;
+          i += 1;
+        }
+        return false;
+      }
+      let plen = an + bn;
+      multiply(
+        out.split_at_mut(plen).0,
+        a.split_at(an).0,
+        b.split_at(bn).0,
+        mul_ws,
+        t,
+      );
+      let mut i = plen;
+      while i < out.len() {
+        out[i] = 0;
+        i += 1;
+      }
+      if slice_significant(out) > 0 {
+        a_neg != b_neg
+      } else {
+        false
+      }
+    }
+
+    /// Multiplies `r_mat <- r_mat * m_mat` in place using Winograd's seven-product Strassen
+    /// schedule over sign-magnitude buffers in `work`.
+    const fn matrix_mul_strassen(
+      r_mat: &mut Matrix<'_>,
+      m_mat: &Matrix<'_>,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (rn, mn, cap) = (r_mat.n, m_mat.n, r_mat.m00.len());
+      let slen = rn + 1;
+      let tlen = mn + 1;
+      let plen = rn + mn + 2;
+
+      let (s0, rest) = work.split_at_mut(slen);
+      let (s1, rest) = rest.split_at_mut(slen);
+      let (s2, rest) = rest.split_at_mut(slen);
+      let (s3, rest) = rest.split_at_mut(slen);
+      let (t0, rest) = rest.split_at_mut(tlen);
+      let (t1, rest) = rest.split_at_mut(tlen);
+      let (acc1, rest) = rest.split_at_mut(plen);
+      let (acc2, rest) = rest.split_at_mut(plen);
+      let (acc3, mul_ws) = rest.split_at_mut(plen);
+
+      let s0_neg = sm_add(
+        r_mat.m10.split_at(rn).0,
+        false,
+        r_mat.m11.split_at(rn).0,
+        false,
+        s0,
+      );
+      let s1_neg = sm_add(s0, s0_neg, r_mat.m00.split_at(rn).0, true, s1);
+      let s2_neg = sm_add(
+        r_mat.m00.split_at(rn).0,
+        false,
+        r_mat.m10.split_at(rn).0,
+        true,
+        s2,
+      );
+      let s3_neg = sm_add(r_mat.m01.split_at(rn).0, false, s1, !s1_neg, s3);
+
+      let p0_neg = sm_mul(
+        r_mat.m00.split_at(rn).0,
+        false,
+        m_mat.m00.split_at(mn).0,
+        false,
+        acc1,
+        mul_ws,
+        t,
+      );
+      let p1_neg = sm_mul(
+        r_mat.m01.split_at(rn).0,
+        false,
+        m_mat.m10.split_at(mn).0,
+        false,
+        acc2,
+        mul_ws,
+        t,
+      );
+
+      let c00_neg = sm_add(acc1, p0_neg, acc2, p1_neg, acc3);
+      debug_assert!(!c00_neg, "Strassen C00 went negative");
+      let c00_len = slice_significant(acc3);
+      let mut i = 0;
+      while i < cap {
+        r_mat.m00[i] = if i < c00_len { acc3[i] } else { 0 };
+        i += 1;
+      }
+
+      let t0_neg = sm_add(
+        m_mat.m01.split_at(mn).0,
+        false,
+        m_mat.m00.split_at(mn).0,
+        true,
+        t0,
+      );
+      let t1_neg = sm_add(m_mat.m11.split_at(mn).0, false, t0, !t0_neg, t1);
+
+      let p3_neg = sm_mul(s1, s1_neg, t1, t1_neg, acc2, mul_ws, t);
+      let u2_neg = sm_add_assign(acc1, p0_neg, acc2, p3_neg);
+
+      let p2_neg = sm_mul(s0, s0_neg, t0, t0_neg, acc2, mul_ws, t);
+      copy_limbs(s0.split_at_mut(rn).0, r_mat.m11.split_at(rn).0);
+      s0[rn] = 0;
+
+      let t2_neg = sm_add(
+        m_mat.m11.split_at(mn).0,
+        false,
+        m_mat.m01.split_at(mn).0,
+        true,
+        t0,
+      );
+      let p4_neg = sm_mul(s2, s2_neg, t0, t2_neg, acc3, mul_ws, t);
+      let u3_neg = sm_add_assign(acc3, p4_neg, acc1, u2_neg);
+
+      let u2_p2_neg = sm_add_assign(acc1, u2_neg, acc2, p2_neg);
+      let c11_neg = sm_add_assign(acc2, p2_neg, acc3, u3_neg);
+      debug_assert!(!c11_neg, "Strassen C11 went negative");
+      let c11_len = slice_significant(acc2);
+      let mut j = 0;
+      while j < cap {
+        r_mat.m11[j] = if j < c11_len { acc2[j] } else { 0 };
+        j += 1;
+      }
+
+      let t3_neg = sm_add(t1, t1_neg, m_mat.m10.split_at(mn).0, true, t0);
+      let p6_neg = sm_mul(s0.split_at(rn).0, false, t0, t3_neg, acc2, mul_ws, t);
+      let c10_neg = sm_add_assign(acc3, u3_neg, acc2, !p6_neg);
+      debug_assert!(!c10_neg, "Strassen C10 went negative");
+      let c10_len = slice_significant(acc3);
+      let mut k = 0;
+      while k < cap {
+        r_mat.m10[k] = if k < c10_len { acc3[k] } else { 0 };
+        k += 1;
+      }
+
+      let p5_neg = sm_mul(s3, s3_neg, m_mat.m11.split_at(mn).0, false, acc2, mul_ws, t);
+      let c01_neg = sm_add_assign(acc1, u2_p2_neg, acc2, p5_neg);
+      debug_assert!(!c01_neg, "Strassen C01 went negative");
+      let c01_len = slice_significant(acc1);
+      let mut z = 0;
+      while z < cap {
+        r_mat.m01[z] = if z < c01_len { acc1[z] } else { 0 };
+        z += 1;
+      }
+
+      r_mat.n = larger(1, larger(larger(c00_len, c01_len), larger(c10_len, c11_len)));
+      debug_assert!(r_mat.n <= cap, "Strassen matrix product overflowed capacity");
+    }
+
+    /// Multiplies `r_mat <- r_mat * m_mat` in place using `work`, switching from eight unsigned
+    /// multiplications to Strassen's seven-product schedule when both matrix bounds reach
+    /// `t.matrix_strassen`.
     const fn matrix_mul(
       r_mat: &mut Matrix<'_>,
       m_mat: &Matrix<'_>,
       work: &mut [Limb],
       t: Thresholds,
     ) {
+      if r_mat.n >= t.matrix_strassen && m_mat.n >= t.matrix_strassen {
+        matrix_mul_strassen(r_mat, m_mat, work, t);
+        return;
+      }
       let rn = r_mat.n;
       let n0 = matrix_mul_row_8(r_mat.m00, r_mat.m01, rn, m_mat, work, t);
       let n1 = matrix_mul_row_8(r_mat.m10, r_mat.m11, rn, m_mat, work, t);
@@ -5177,12 +5472,26 @@ macro_rules! limb_layer {
     }
 
     /// Monotone upper bound on the working space of `matrix_mul` for matrices with entry capacities
-    /// `<= rn_cap` and `<= mn_cap`.
+    /// `<= rn_cap` and `<= mn_cap`, covering both the eight-product and Strassen schedules.
     const fn matrix_mul_need_upto(rn_cap: usize, mn_cap: usize, t: Thresholds) -> usize {
-      rn_cap
+      let base = rn_cap
         .saturating_mul(3)
         .saturating_add(mn_cap.saturating_mul(2))
-        .saturating_add(multiply_need_upto(rn_cap, mn_cap, t))
+        .saturating_add(multiply_need_upto(rn_cap, mn_cap, t));
+      if rn_cap >= t.matrix_strassen && mn_cap >= t.matrix_strassen {
+        let strassen = rn_cap
+          .saturating_mul(7)
+          .saturating_add(mn_cap.saturating_mul(5))
+          .saturating_add(12)
+          .saturating_add(multiply_need_upto(
+            rn_cap.saturating_add(1),
+            mn_cap.saturating_add(1),
+            t,
+          ));
+        larger(base, strassen)
+      } else {
+        base
+      }
     }
 
     /// Iterative `O(log n)` monotone upper bound on the working space of `hgcd` for any input slice
