@@ -14,6 +14,7 @@ pub use cast::{BoundedCastFrom, CheckedCastFrom, TruncateFrom, WidenFrom};
 pub use digits::UnsignedDigits;
 pub use error::{FromFloatError, TryNewError};
 pub use float::IntegerFloat;
+pub use literal::IntegerLiteral;
 pub use traits::{
   ArrayInteger, CheckedOps, ConstFixedInteger, ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd,
   FixedInteger, FixedNonZero, FromLimbs, IntegerAssign, IntegerBits, IntegerMath, IntegerNonZero,
@@ -59,6 +60,7 @@ mod convert;
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
 mod heap;
+mod literal;
 #[cfg(feature = "serde")]
 mod serde;
 mod text;

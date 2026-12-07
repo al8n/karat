@@ -794,16 +794,19 @@ mod sample;
 pub mod serde;
 mod width;
 
-/// The items that the expansion of [`dec!`] names from the crate that calls it. They are not part
-/// of the API, and may change in any release.
+/// The items that the expansions of [`dec!`] and [`n!`] name from the crate that calls them. They
+/// are not part of the API, and may change in any release.
 #[doc(hidden)]
 pub mod __private {
   pub use core::{concat, primitive::str, stringify};
 
-  pub use crate::decimal::{DecimalLiteral, LiteralText};
+  pub use crate::{
+    decimal::{DecimalLiteral, LiteralText},
+    integer::IntegerLiteral,
+  };
 
-  /// A value of type `T`. The expansion of `dec!` with `as Type` gives its value the type through
-  /// this struct, outside the block whose items would shadow a name in the type.
+  /// A value of type `T`. The expansions of `dec!` and `n!` with `as Type` give their value the
+  /// type through this struct, outside the block whose items would shadow a name in the type.
   pub struct Typed<T> {
     /// The value.
     pub value: T,
