@@ -737,9 +737,11 @@ where
 /// Checks every row of `IntCore` on the heap storage `P` of `[L; N]` against the row of the same
 /// name on `[L; N]`, as [`uint_rows`] does for `UintCore`, at the signed [`Samples`] of `bits`
 /// bits: the rows of [`common_rows!`], then those of `Int`, with the addition with a carry, the
-/// subtraction with a borrow and the products with a carry and an addend, the casts to the unsigned
-/// storage, the saturating one among them, which store their result in the allocation that they
-/// consume, or for a shared pointer in a new one, and the lent non-zero integer.
+/// subtraction with a borrow and the products with a carry and an addend, the arithmetic modulo a
+/// modulus of either sign (`add_mod`, `sub_mod`, `mul_mod`, `neg_mod`, `pow_mod` and `inv_mod`),
+/// the casts to the unsigned storage, the saturating one among them, which store their result in
+/// the allocation that they consume, or for a shared pointer in a new one, and the lent non-zero
+/// integer.
 #[inline(never)]
 pub(super) fn int_rows<P, L, const N: usize, const K: usize>(bits: u32)
 where
@@ -762,6 +764,16 @@ where
     row!(IntCore::is_positive(&x => a));
     row!(IntCore::signum(&x => a));
     row!(IntCore::unsigned_abs(&x => a));
+    // The first values and the last, of either sign, as the moduli, and the first as the exponents.
+    for c in samples.values.iter().take(3).chain(samples.values.last()) {
+      let z = P::new(*c);
+      row!(IntCore::neg_mod(&x => a, &z => c));
+      row!(IntCore::inv_mod(&x => a, &z => c));
+      for d in samples.values.iter().take(3) {
+        let w = P::new(*d);
+        row!(IntCore::pow_mod(&x => a, &w => d, &z => c));
+      }
+    }
     let (before, other) = (address(x.array()), witness(&x));
     let cast = IntCore::cast_unsigned_bits(x, bits, Token::new());
     let expected = IntCore::cast_unsigned_bits(*a, bits, Token::new());
@@ -796,10 +808,14 @@ where
       row!(IntCore::carrying_add_bits(&x => a, &y => b; carry, bits));
       row!(IntCore::borrowing_sub_bits(&x => a, &y => b; carry, bits));
     }
-    // The first values as the carry and as the addend of the products.
+    // The first values as the carry and as the addend of the products, and as the modulus of the
+    // arithmetic modulo a modulus.
     for c in samples.values.iter().take(3) {
       let z = P::new(*c);
       row!(IntCore::carrying_mul_bits(&x => a, &y => b, &z => c; bits));
+      row!(IntCore::add_mod(&x => a, &y => b, &z => c));
+      row!(IntCore::sub_mod(&x => a, &y => b, &z => c));
+      row!(IntCore::mul_mod(&x => a, &y => b, &z => c));
       for d in samples.values.iter().take(3) {
         let w = P::new(*d);
         row!(IntCore::carrying_mul_add_bits(&x => a, &y => b, &z => c, &w => d; bits));
