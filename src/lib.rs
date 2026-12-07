@@ -459,15 +459,15 @@
 //! | `carrying_mul`, `carrying_mul_add`, non-`const` `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
 //! | `pow`, `overflowing_pow`, `checked_pow` | 7 arrays (plain fallback: 4) | 1 | never (up to 65536 bits) | from 2048 bits |
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `reduce_mod`, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
-//! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
-//! | `extended_gcd` | 5 arrays (6 from 32 limbs; 0 up to 128 bits) | 3 | never (up to 65536 bits) | above 1600 bits |
+//! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs, 6 from 658; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
+//! | `extended_gcd` | 5 arrays (6 from 32 limbs, 9 from 566; 0 up to 128 bits) | 3 | above 58240 bits | above 1600 bits |
 //! | `inv_ring` | 5 arrays (1 below 41 limbs; 0 up to 1 limb; plain fallback: 1) | 1 | never (up to 65536 bits) | above 2560 bits |
 //! | `mul_redc`, `checked_mul_redc` | 5 arrays (0 below 32 limbs; plain fallback: 0) | 1 | never (up to 65536 bits) | above 1984 bits |
 //! | `square_redc`, `checked_square_redc` | 5 arrays (2 below 43 limbs; plain fallback: 2) | 1 | never (up to 65536 bits) | above 2688 bits |
 //! | `neg_mod`, `checked_neg_mod` | 3 arrays (4 from 128 limbs; 0 below 2 limbs) | 1 | never (up to 65536 bits) | above 2688 bits |
 //! | `add_mod`, `sub_mod` (and checked forms) | 4 arrays (5 from 128 limbs; 0 below 2 limbs) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `mul_mod`, `checked_mul_mod` | 4 arrays (5 from 32 limbs, 7 from 64; 2 at 1 limb) | 1 | never (up to 65536 bits) | above 1984 bits |
-//! | `inv_mod`, `checked_inv_mod` | 6 arrays (7 from 32 limbs; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 1344 bits |
+//! | `inv_mod`, `checked_inv_mod` | 6 arrays (7 from 32 limbs, 10 from 566; 0 up to 128 bits) | 1 | above 52416 bits | above 1344 bits |
 //! | `pow_mod`, `checked_pow_mod` | `K + 10` arrays (`K` in `1..=64` by budget; 0 at 0 limbs) | 1 | above 7040 bits | above 256 bits |
 //!
 //! The arithmetic modulo a modulus takes the same working space on `Int` as on `Uint`, except that

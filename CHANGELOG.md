@@ -410,9 +410,10 @@ FEATURES
     the decimal digits of an array divide by. A dividend of as many limbs as its divisor divides by
     one division of its top limbs, and from a divisor and a quotient of 64 limbs each (32 for limbs
     of 128 bits) an array divides by halves, after Burnikel and Ziegler. `gcd`, `lcm`,
-    `checked_lcm` and `extended_gcd` run in variable time (binary reduction up to 128 bits and
-    Lehmer's cosequence step above, moving working space above `WORK_STACK` to the heap like
-    products and divisions).
+    `checked_lcm` and `extended_gcd` run in variable time (binary reduction up to 128 bits,
+    Lehmer's cosequence step above, and recursive subquadratic half-GCD reduction from 658 limbs
+    for `gcd` and `lcm` and from 566 limbs for `extended_gcd`—329 and 283 for limbs of 128
+    bits—moving working space above `WORK_STACK` to the heap like products and divisions).
   - `inv_ring`, the inverse modulo `2^Bits`, and Montgomery's product and square, `mul_redc` and
     `square_redc`, with `checked_mul_redc` and `checked_square_redc`, for `Uint` in every storage,
     as `const fn`s of the inline ones and in `UnsignedMath`. `R` is `2^Bits` whatever the storage,
@@ -427,10 +428,11 @@ FEATURES
     of the native remainder, and the checked forms return `None`; on `Int`, a negative `exp` in
     `pow_mod` raises the modular inverse of `self` to `|exp|`, panicking when no inverse exists
     while `checked_pow_mod` returns `None`; at `|modulus| == 1` every result is zero, and `inv_mod`
-    returns `Some(0)`. `pow_mod` takes Montgomery's reduction with a sliding window for an odd
-    modulus and the power modulo each part for an even one, moving working space above `WORK_STACK`
-    to the heap (with its heap window table capped at sixteen times the table budget). Their time
-    depends on the values.
+    returns `Some(0)`. `inv_mod` reduces by Lehmer's cosequence step and from 566 limbs (283 for
+    limbs of 128 bits) by subquadratic half-GCD, and `pow_mod` takes Montgomery's reduction with a
+    sliding window for an odd modulus and the power modulo each part for an even one, moving
+    working space above `WORK_STACK` to the heap (with its heap window table capped at sixteen
+    times the table budget). Their time depends on the values.
   - `unchecked_add`, `unchecked_sub`, `unchecked_mul`, `unchecked_div_exact`, `unchecked_shl` and
     `unchecked_shr`, and `unchecked_neg` for `Int`, as `const unsafe fn`s of every storage: the
     caller guarantees that the `checked_*` method of the same operation would return `Some`, and the
