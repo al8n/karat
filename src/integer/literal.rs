@@ -12,7 +12,7 @@ use core::num::{IntErrorKind, NonZero, ParseIntError};
 
 use typenum::{U8, U16, U32, U64, U128};
 
-use super::{Int, NonZeroInt, NonZeroUint, Uint};
+use super::{Int, NonZeroInt, NonZeroUint, Saturating, Uint, Wrapping};
 use crate::{decimal::LiteralText, int, width::FitsBits};
 
 /// The value of the literal `T` of [`n!`](crate::n) in this type, implemented by
@@ -335,6 +335,14 @@ array_literals!(
   u32, b32: parse_array_u32, parse_array_i32;
   u128, b128: parse_array_u128, parse_array_i128;
 );
+
+impl<T: IntegerLiteral<L>, L> IntegerLiteral<L> for Wrapping<T> {
+  const VALUE: Self = Self(T::VALUE);
+}
+
+impl<T: IntegerLiteral<L>, L> IntegerLiteral<L> for Saturating<T> {
+  const VALUE: Self = Self(T::VALUE);
+}
 
 /// An integer literal, read and checked when the crate is compiled.
 ///

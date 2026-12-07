@@ -22,6 +22,7 @@ pub use traits::{
   SignedBits, SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, UncheckedOps, UnsignedBits,
   UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WrappingOps,
 };
+pub use wrappers::{Saturating, Wrapping};
 
 use typenum::{IsGreater, IsNotEqual, NonZero, True, U1};
 
@@ -65,6 +66,7 @@ mod literal;
 mod serde;
 mod text;
 mod traits;
+mod wrappers;
 
 /// An unsigned integer of `Bits` bits, stored in `Repr`.
 ///

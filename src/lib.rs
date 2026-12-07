@@ -667,10 +667,10 @@ pub use integer::{
   ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FieldOf, FixedInteger, FixedNonZero,
   FromByteArray, FromFloatError, FromLimbs, Int, IntegerAssign, IntegerBits, IntegerByteOrder,
   IntegerBytes, IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, NativeInteger,
-  NonZeroInt, NonZeroLimits, NonZeroOf, NonZeroUint, OverflowingOps, SaturatingOps, SignedBits,
-  SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, TruncateFrom, TryNewError, Uint,
-  UncheckedOps, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero,
-  WidenFrom, WrappingOps,
+  NonZeroInt, NonZeroLimits, NonZeroOf, NonZeroUint, OverflowingOps, Saturating, SaturatingOps,
+  SignedBits, SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, TruncateFrom, TryNewError,
+  Uint, UncheckedOps, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath,
+  UnsignedNonZero, WidenFrom, Wrapping, WrappingOps,
 };
 pub use layout::{
   DigitCount, DivIntermediate, FitsDigits, InlineStorage, Layout, MutableStorage, Pick, Storage,
