@@ -2570,11 +2570,7 @@ macro_rules! limb_layer_tests {
         divisor_g,
         "gcd_at({a}, {b})"
       );
-      let exact_lcm = if *a == zero || *b == zero {
-        BigInt::ZERO
-      } else {
-        (a / &divisor_g) * b
-      };
+      let exact_lcm = big_lcm(a, b);
       let expected_lcm = (exact_lcm <= max).then_some(exact_lcm);
       assert_eq!(
         checked_lcm_bits(x, y, bits).map(|lcm| big(&lcm)),
@@ -3547,46 +3543,29 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// Euclidean greatest common divisor of two non-negative `BigInt`s.
+    /// Greatest common divisor of two non-negative `BigInt`s via `num-integer` on `BigUint`.
     fn big_gcd(a: &BigInt, b: &BigInt) -> BigInt {
-      let (mut x, mut y) = (a.clone(), b.clone());
-      while y != BigInt::ZERO {
-        let r = &x % &y;
-        x = y;
-        y = r;
-      }
-      x
+      use num_integer::Integer;
+      BigInt::from(a.magnitude().gcd(b.magnitude()))
     }
 
-    /// Euclidean extended greatest common divisor of two `BigInt`s, returning `(0, 0, 0)` when
-    /// both are zero and `(|a|, 0, signum(b))` when non-zero magnitudes are equal.
+    /// Least common multiple of two non-negative `BigInt`s via `num-integer` on `BigUint`.
+    fn big_lcm(a: &BigInt, b: &BigInt) -> BigInt {
+      use num_integer::Integer;
+      BigInt::from(a.magnitude().lcm(b.magnitude()))
+    }
+
+    /// Extended greatest common divisor of two `BigInt`s via `num-integer` on `BigInt`, except at
+    /// `(0, 0)` where `num-integer` returns `(0, 1, 0)` and this crate returns `(0, 0, 0)`.
     fn big_extended_gcd(a: &BigInt, b: &BigInt) -> (BigInt, BigInt, BigInt) {
+      use num_integer::Integer;
       let zero = BigInt::ZERO;
       if *a == zero && *b == zero {
         return (zero.clone(), zero.clone(), zero);
       }
-      let (neg_a, neg_b) = (*a < zero, *b < zero);
-      let (mut r0, mut r1) = (
-        if neg_a { -a } else { a.clone() },
-        if neg_b { -b } else { b.clone() },
-      );
-      let (mut s0, mut s1) = (BigInt::from(1u8), BigInt::ZERO);
-      let (mut t0, mut t1) = (BigInt::ZERO, BigInt::from(1u8));
-      while r1 != zero {
-        let q = &r0 / &r1;
-        let r = &r0 - &q * &r1;
-        r0 = r1;
-        r1 = r;
-        let ns = &s0 - &q * &s1;
-        s0 = s1;
-        s1 = ns;
-        let nt = &t0 - &q * &t1;
-        t0 = t1;
-        t1 = nt;
-      }
-      let x = if neg_a { -s0 } else { s0 };
-      let y = if neg_b { -t0 } else { t0 };
-      (r0, x, y)
+      let bezout = a.extended_gcd(b);
+      assert_eq!(a * &bezout.x + b * &bezout.y, bezout.gcd);
+      (bezout.gcd, bezout.x, bezout.y)
     }
 
     /// Lowered thresholds for multi-step `gcd_in`, `checked_lcm_bits_in` and `extended_gcd_in`
@@ -3802,11 +3781,7 @@ macro_rules! limb_layer_tests {
                 "gcd {la} and {lb}"
               );
             }
-            let exact_l = if la_cur == 0 || lb_cur == 0 {
-              BigInt::ZERO
-            } else {
-              (&big_a / &expected_g) * &big_b
-            };
+            let exact_l = big_lcm(&big_a, &big_b);
             let expected_l = (exact_l <= max).then_some(exact_l);
             let need_l = checked_lcm_need(la_cur, lb_cur, 20, t);
             for mut work in [vec![Limb::MAX; need_l], vec![0; need_l]] {
@@ -5001,31 +4976,24 @@ macro_rules! limb_layer_tests {
         difference,
         "|{a} - {b}|"
       );
-      let (mut mag_a, mut mag_b) = (
-        if *a < zero { -a } else { a.clone() },
-        if *b < zero { -b } else { b.clone() },
-      );
-      let (abs_a, abs_b) = (mag_a.clone(), mag_b.clone());
-      while mag_b != zero {
-        let r = &mag_a % &mag_b;
-        mag_a = mag_b;
-        mag_b = r;
-      }
+      let divisor_g = {
+        use num_integer::Integer;
+        BigInt::from(a.magnitude().gcd(b.magnitude()))
+      };
       let unsigned_max = bigint::max(bits, false);
       assert_eq!(
         bigint::from_limbs(&gcd(x, y), false),
-        mag_a,
+        divisor_g,
         "gcd({a}, {b})"
       );
       assert_eq!(
         bigint::from_limbs(&gcd_at(x, y, crate::layout::Work::Heap), false),
-        mag_a,
+        divisor_g,
         "gcd_at({a}, {b})"
       );
-      let exact_lcm = if abs_a == zero || abs_b == zero {
-        BigInt::ZERO
-      } else {
-        (&abs_a / &mag_a) * &abs_b
+      let exact_lcm = {
+        use num_integer::Integer;
+        BigInt::from(a.magnitude().lcm(b.magnitude()))
       };
       let expected_lcm = (exact_lcm <= unsigned_max).then_some(exact_lcm);
       assert_eq!(
@@ -5040,29 +5008,13 @@ macro_rules! limb_layer_tests {
         "lcm_at({a}, {b}) in {bits} bits"
       );
       let expected_ext = {
+        use num_integer::Integer;
         if *a == zero && *b == zero {
           (zero.clone(), zero.clone(), zero.clone())
         } else {
-          let (mut r0, mut r1) = (abs_a.clone(), abs_b.clone());
-          let (mut s0, mut s1) = (BigInt::from(1u8), BigInt::ZERO);
-          let (mut t0, mut t1) = (BigInt::ZERO, BigInt::from(1u8));
-          while r1 != zero {
-            let q = &r0 / &r1;
-            let r = &r0 - &q * &r1;
-            r0 = r1;
-            r1 = r;
-            let ns = &s0 - &q * &s1;
-            s0 = s1;
-            s1 = ns;
-            let nt = &t0 - &q * &t1;
-            t0 = t1;
-            t1 = nt;
-          }
-          (
-            r0,
-            if *a < zero { -s0 } else { s0 },
-            if *b < zero { -t0 } else { t0 },
-          )
+          let bezout = a.extended_gcd(b);
+          assert_eq!(a * &bezout.x + b * &bezout.y, bezout.gcd);
+          (bezout.gcd, bezout.x, bezout.y)
         }
       };
       let (eg, ex, ey) = extended_gcd(x, y);

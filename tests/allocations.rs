@@ -42,10 +42,11 @@ use std::{
 };
 
 use numo::{
-  ArrayInteger, CheckedCastFrom, CheckedOps, FixedInteger, FixedNonZero, FromLimbs, Int,
-  IntegerBits, IntegerByteOrder, IntegerFloat, IntegerMath, IntegerOne, NonZeroInt, NonZeroLimits,
-  NonZeroUint, SaturatingOps, SignedBits, SignedFixedInteger, SignedNonZero, Uint, UnsignedBits,
-  UnsignedDigits, UnsignedFixedInteger, UnsignedNonZero, WidenFrom, WrappingOps, typenum::U256,
+  ArrayInteger, CheckedCastFrom, CheckedOps, ExtendedGcd, FixedInteger, FixedNonZero, FromLimbs,
+  Int, IntegerBits, IntegerByteOrder, IntegerFloat, IntegerMath, IntegerOne, NonZeroInt,
+  NonZeroLimits, NonZeroUint, SaturatingOps, SignedBits, SignedFixedInteger, SignedNonZero, Uint,
+  UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedNonZero, WidenFrom, WrappingOps,
+  typenum::U256,
 };
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
@@ -393,6 +394,9 @@ mod boxed {
     allocates!(1, 0; &a << 7u32);
     allocates!(1, 0; &a >> 7u32);
     allocates!(1, 0; a.isqrt());
+    allocates!(1, 0; a.gcd(&b));
+    allocates!(1, 0; a.lcm(&b));
+    allocates!(3, 0; a.extended_gcd(&b));
     allocates!(1 + WORK, WORK; a.wrapping_pow(3));
     allocates!(1, 0; a.checked_add(&b));
     allocates!(1, 0; a.wrapping_mul(&b));
@@ -597,7 +601,15 @@ mod boxed {
     assert!(allocates!(0, 0; a.checked_shl(256)).is_none());
     assert!(allocates!(0, 0; a.checked_shr(256)).is_none());
     assert!(allocates!(1, 0; a.checked_sub(&b)).is_some());
+    assert!(allocates!(1, 0; a.checked_lcm(&b)).is_some());
+    assert!(allocates!(WORK, WORK; most.checked_lcm(&b)).is_none());
+    let (c, d) = (boxed_int(-1_000_000), boxed_int(7));
+    allocates!(1, 0; c.gcd(&d));
+    allocates!(1, 0; c.lcm(&d));
+    assert!(allocates!(1, 0; c.checked_lcm(&d)).is_some());
+    allocates!(3, 0; c.extended_gcd(&d));
     let least = smallest();
+    assert!(allocates!(WORK, WORK; least.checked_lcm(&d)).is_none());
     assert!(allocates!(0, 0; least.checked_abs()).is_none());
     assert!(allocates!(0, 0; least.checked_neg()).is_none());
   }
@@ -1088,7 +1100,18 @@ macro_rules! shared_storage {
         assert!(allocates!(0, 0; a.checked_shl(256)).is_none());
         assert!(allocates!(0, 0; a.checked_shr(256)).is_none());
         assert!(allocates!(1, 0; a.checked_sub(&b)).is_some());
+        assert!(allocates!(1, 0; a.checked_lcm(&b)).is_some());
+        assert!(allocates!(WORK, WORK; most.checked_lcm(&b)).is_none());
+        allocates!(1, 0; a.gcd(&b));
+        allocates!(1, 0; a.lcm(&b));
+        allocates!(3, 0; a.extended_gcd(&b));
+        let (c, d) = (shared_int(-1_000_000), shared_int(7));
+        allocates!(1, 0; c.gcd(&d));
+        allocates!(1, 0; c.lcm(&d));
+        assert!(allocates!(1, 0; c.checked_lcm(&d)).is_some());
+        allocates!(3, 0; c.extended_gcd(&d));
         let least = smallest();
+        assert!(allocates!(WORK, WORK; least.checked_lcm(&d)).is_none());
         assert!(allocates!(0, 0; least.checked_abs()).is_none());
         assert!(allocates!(0, 0; least.checked_neg()).is_none());
 
@@ -1940,6 +1963,38 @@ mod working_space {
     allocates!(WORK, WORK; sa4096.widening_mul(&sb4096));
   }
 
+  /// `gcd`, `lcm`, `checked_lcm` and `extended_gcd` on `Box`: zero operands and operands of at
+  /// most 128 bits allocate no working space, while operands above 128 bits allocate one block
+  /// under `numo_work_stack = "0"`, freed before returning `Some`, `None`, or the Bézout triple.
+  #[test]
+  fn boxed_gcd_working_space() {
+    let zero256 = black_box(<Boxed256 as FixedInteger>::zero());
+    let short_a = boxed256([1_000_000, 1, 0, 0]);
+    let short_b = boxed256([7, 1, 0, 0]);
+    allocates!(1, 0; short_a.gcd(&short_b));
+    allocates!(3, 0; short_a.extended_gcd(&short_b));
+
+    let wide_a = boxed256([0, 0, 6, 0]);
+    let wide_b = boxed256([0, 0, 10, 0]);
+    allocates!(1, 0; wide_a.gcd(&zero256));
+    allocates!(1, 0; zero256.gcd(&wide_a));
+    allocates!(1 + WORK, WORK; wide_a.gcd(&wide_b));
+    allocates!(1 + WORK, WORK; wide_a.lcm(&wide_b));
+    assert!(allocates!(1 + WORK, WORK; wide_a.checked_lcm(&wide_b)).is_some());
+    allocates!(3 + WORK, WORK; wide_a.extended_gcd(&wide_b));
+
+    let over_a = boxed256([3, 0, 0, 1]);
+    let over_b = boxed256([5, 0, 0, 1]);
+    assert!(allocates!(WORK, WORK; over_a.checked_lcm(&over_b)).is_none());
+
+    let sa = black_box(-Boxed4096Int::from_limbs(limbs_at(32, 3)));
+    let sb = black_box(Boxed4096Int::from_limbs(limbs_at(32, 5)));
+    allocates!(1 + WORK, WORK; sa.gcd(&sb));
+    allocates!(1 + WORK, WORK; sa.lcm(&sb));
+    assert!(allocates!(1 + WORK, WORK; sa.checked_lcm(&sb)).is_some());
+    allocates!(3 + WORK, WORK; sa.extended_gcd(&sb));
+  }
+
   /// Inline integers' operators, trait methods, and inherent non-`const` `widening_mul` use heap
   /// working space under `small-stack`, while inherent `const fn` methods always keep working
   /// space on the stack.
@@ -1953,6 +2008,10 @@ mod working_space {
       allocates!(INLINE_WORK, INLINE_WORK; CheckedOps::checked_div(&inline_a, &inline_b));
     assert!(checked.is_some());
     assert!(allocates!(0, 0; inline_a.checked_div(&inline_b)).is_some());
+    allocates!(INLINE_WORK, INLINE_WORK; IntegerMath::gcd(&inline_a, &inline_b));
+    allocates!(0, 0; inline_a.gcd(&inline_b));
+    allocates!(INLINE_WORK, INLINE_WORK; ExtendedGcd::extended_gcd(&inline_a, &inline_b));
+    allocates!(0, 0; inline_a.extended_gcd(&inline_b));
 
     let inline32_a = black_box(Inline4096::from_limbs(limbs_at(32, 3)));
     let inline32_b = black_box(Inline4096::from_limbs(limbs_at(32, 5)));

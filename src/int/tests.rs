@@ -170,41 +170,25 @@ macro_rules! core_tests {
 
       #[test]
       fn gcd_and_lcm() {
+        use num_integer::Integer;
+
         let samples = bigint::thin(samples());
         for &a in &samples {
-          let mag_a = core_tests!(@magnitude $sign a) as u128;
           let big_a = BigInt::from(a);
           for &b in &samples {
-            let mag_b = core_tests!(@magnitude $sign b) as u128;
             let big_b = BigInt::from(b);
-            let (mut x, mut y) = (mag_a, mag_b);
-            while y != 0 {
-              (x, y) = (y, x % y);
-            }
-            assert_eq!(native::gcd(a, b) as u128, x, "gcd({a}, {b})");
-            let expected_ext = if mag_a == 0 && mag_b == 0 {
+            let expected_gcd = big_a.magnitude().gcd(big_b.magnitude());
+            assert_eq!(
+              BigInt::from(native::gcd(a, b)),
+              BigInt::from(expected_gcd.clone()),
+              "gcd({a}, {b})"
+            );
+            let expected_ext = if big_a == BigInt::ZERO && big_b == BigInt::ZERO {
               (BigInt::ZERO, BigInt::ZERO, BigInt::ZERO)
             } else {
-              let (mut r0, mut r1) = (BigInt::from(mag_a), BigInt::from(mag_b));
-              let (mut s0, mut s1) = (BigInt::from(1u8), BigInt::ZERO);
-              let (mut t0, mut t1) = (BigInt::ZERO, BigInt::from(1u8));
-              while r1 != BigInt::ZERO {
-                let q = &r0 / &r1;
-                let r = &r0 - &q * &r1;
-                r0 = r1;
-                r1 = r;
-                let ns = &s0 - &q * &s1;
-                s0 = s1;
-                s1 = ns;
-                let nt = &t0 - &q * &t1;
-                t0 = t1;
-                t1 = nt;
-              }
-              (
-                r0,
-                if big_a < BigInt::ZERO { -s0 } else { s0 },
-                if big_b < BigInt::ZERO { -t0 } else { t0 },
-              )
+              let bezout = big_a.extended_gcd(&big_b);
+              assert_eq!(&big_a * &bezout.x + &big_b * &bezout.y, bezout.gcd);
+              (bezout.gcd, bezout.x, bezout.y)
             };
             let (eg, ex, ey) = native::extended_gcd(a, b);
             assert_eq!(
@@ -212,27 +196,17 @@ macro_rules! core_tests {
               expected_ext,
               "extended_gcd({a}, {b})"
             );
-            let exact_lcm = if mag_a == 0 || mag_b == 0 {
-              Some(0u128)
-            } else {
-              (mag_a / x).checked_mul(mag_b)
-            };
+            let exact_lcm = BigInt::from(big_a.magnitude().lcm(big_b.magnitude()));
             for bits in [0, 1, <$int>::BITS - 1, <$int>::BITS] {
               let fits = core_tests!(@fits_width $sign a, bits)
                 && core_tests!(@fits_width $sign b, bits);
               if !fits {
                 continue;
               }
-              let max = if bits == 0 {
-                0
-              } else if bits == 128 {
-                u128::MAX
-              } else {
-                (1u128 << bits) - 1
-              };
-              let expected = exact_lcm.filter(|&lcm| lcm <= max);
+              let max = bigint::max(bits, false);
+              let expected = (exact_lcm <= max).then_some(exact_lcm.clone());
               assert_eq!(
-                native::checked_lcm_bits(a, b, bits).map(|v| v as u128),
+                native::checked_lcm_bits(a, b, bits).map(BigInt::from),
                 expected,
                 "lcm({a}, {b}) in {bits} bits"
               );
@@ -1357,26 +1331,26 @@ mod arithmetic_bits {
       let exact =
         division.and_then(|(quotient, remainder)| (remainder == 0).then_some(quotient as $uint));
       assert_eq!(int::$uint::checked_div_exact_bits(x, y, bits), exact);
-      let euclid = |lhs: i128, rhs: i128| {
+      let bezout_oracle = |lhs: i128, rhs: i128| {
+        use num_integer::Integer;
         if lhs == 0 && rhs == 0 {
           return (0i128, 0i128, 0i128);
         }
-        let (mut r0, mut r1) = (lhs.abs(), rhs.abs());
-        let (mut s0, mut s1) = (1i128, 0i128);
-        let (mut t0, mut t1) = (0i128, 1i128);
-        while r1 != 0 {
-          let q = r0 / r1;
-          (r0, r1) = (r1, r0 - q * r1);
-          (s0, s1) = (s1, s0 - q * s1);
-          (t0, t1) = (t1, t0 - q * t1);
+        if bits <= 8 {
+          let m = lhs.abs().max(rhs.abs());
+          let trial_g = (1..=m)
+            .rev()
+            .find(|&d| lhs % d == 0 && rhs % d == 0)
+            .expect("1 divides");
+          let ext = lhs.extended_gcd(&rhs);
+          assert_eq!(ext.gcd, trial_g);
+          assert_eq!(lhs * ext.x + rhs * ext.y, trial_g);
+          return (ext.gcd, ext.x, ext.y);
         }
-        (
-          r0,
-          if lhs < 0 { -s0 } else { s0 },
-          if rhs < 0 { -t0 } else { t0 },
-        )
+        let ext = lhs.extended_gcd(&rhs);
+        (ext.gcd, ext.x, ext.y)
       };
-      let (ug, ux, uy) = euclid(a, b);
+      let (ug, ux, uy) = bezout_oracle(a, b);
       assert_eq!(int::$uint::gcd(x, y), ug as $uint);
       let max_u = (1u128 << bits) - 1;
       let exact_ulcm = if a == 0 || b == 0 {
@@ -1411,7 +1385,7 @@ mod arithmetic_bits {
         a.checked_ilog(b),
         "log({a}) to the base {b}"
       );
-      let (sg, sx, sy) = euclid(a, b);
+      let (sg, sx, sy) = bezout_oracle(a, b);
       assert_eq!(int::$int::gcd(x, y), sg as $uint);
       let exact_slcm = if a == 0 || b == 0 {
         0

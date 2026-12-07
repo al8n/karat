@@ -55,6 +55,7 @@ triomphe = { version = "0.1", default-features = false, optional = true }
 bigdecimal = "0.4"
 criterion = "0.8"
 num-bigint = "0.5"
+num-integer = "0.1"
 postcard = { version = "1", features = ["use-std"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 # `serde` with its derive, renamed because the crate has a feature named `serde`.
