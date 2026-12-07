@@ -46,7 +46,8 @@ use numo::{
   Int, IntegerBits, IntegerByteOrder, IntegerFloat, IntegerMath, IntegerOne, ModularOps,
   NonZeroInt, NonZeroLimits, NonZeroUint, SaturatingOps, SignedBits, SignedFixedInteger,
   SignedNonZero, Uint, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath,
-  UnsignedNonZero, WidenFrom, WrappingOps, typenum::U256,
+  UnsignedNonZero, WidenFrom, WrappingOps,
+  typenum::{U0, U7, U100, U128, U256},
 };
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
@@ -280,6 +281,68 @@ macro_rules! mixed_arithmetic_allocations {
     assert_panics_without_allocating(|| zero.strict_sub_signed(&sb));
     assert_panics_without_allocating(|| greatest.strict_add_unsigned(&b));
     assert_panics_without_allocating(|| least.strict_sub_unsigned(&b));
+  }};
+}
+
+/// Asserts the allocation contract of `extract_u8` through `extract_i128` on heap storages over
+/// `$pointer`: one allocation for the integer returned, and zero allocations before a panic when
+/// `start_bit + Bits` exceeds the bits of the source (including at `u32::MAX`).
+macro_rules! bit_field_allocations {
+  ($pointer:ident) => {{
+    type U0Heap = Uint<U0, $pointer<[u64; 1]>>;
+    type I0Heap = Int<U0, $pointer<[u64; 1]>>;
+    type U7Heap = Uint<U7, $pointer<[u64; 1]>>;
+    type I7Heap = Int<U7, $pointer<[u64; 1]>>;
+    type U100Heap = Uint<U100, $pointer<[u64; 2]>>;
+    type I100Heap = Int<U100, $pointer<[u64; 2]>>;
+    type U128Heap = Uint<U128, $pointer<[u64; 2]>>;
+    type I128Heap = Int<U128, $pointer<[u64; 4]>>;
+
+    allocates!(1, 0; U0Heap::extract_u8(black_box(0xff), black_box(8)));
+    allocates!(1, 0; I0Heap::extract_i128(black_box(-1), black_box(128)));
+
+    allocates!(1, 0; U7Heap::extract_u8(black_box(0xa5), black_box(1)));
+    allocates!(1, 0; U7Heap::extract_u16(black_box(0x1234), black_box(9)));
+    allocates!(1, 0; U7Heap::extract_u32(black_box(0xdead_beef), black_box(25)));
+    allocates!(1, 0; U7Heap::extract_u64(black_box(u64::MAX), black_box(57)));
+    allocates!(1, 0; U7Heap::extract_u128(black_box(u128::MAX), black_box(121)));
+    allocates!(1, 0; U7Heap::extract_i8(black_box(-5), black_box(1)));
+    allocates!(1, 0; U7Heap::extract_i16(black_box(-5), black_box(9)));
+    allocates!(1, 0; U7Heap::extract_i32(black_box(-5), black_box(25)));
+    allocates!(1, 0; U7Heap::extract_i64(black_box(-5), black_box(57)));
+    allocates!(1, 0; U7Heap::extract_i128(black_box(-5), black_box(121)));
+
+    allocates!(1, 0; I7Heap::extract_u8(black_box(0xff), black_box(1)));
+    allocates!(1, 0; I7Heap::extract_u16(black_box(0xffff), black_box(9)));
+    allocates!(1, 0; I7Heap::extract_u32(black_box(u32::MAX), black_box(25)));
+    allocates!(1, 0; I7Heap::extract_u64(black_box(u64::MAX), black_box(57)));
+    allocates!(1, 0; I7Heap::extract_u128(black_box(u128::MAX), black_box(121)));
+    allocates!(1, 0; I7Heap::extract_i8(black_box(-1), black_box(1)));
+    allocates!(1, 0; I7Heap::extract_i16(black_box(-1), black_box(9)));
+    allocates!(1, 0; I7Heap::extract_i32(black_box(-1), black_box(25)));
+    allocates!(1, 0; I7Heap::extract_i64(black_box(-1), black_box(57)));
+    allocates!(1, 0; I7Heap::extract_i128(black_box(-1), black_box(121)));
+
+    allocates!(1, 0; U100Heap::extract_u128(black_box(u128::MAX), black_box(28)));
+    allocates!(1, 0; I100Heap::extract_i128(black_box(-1), black_box(28)));
+    allocates!(1, 0; U128Heap::extract_u128(black_box(u128::MAX), black_box(0)));
+    allocates!(1, 0; I128Heap::extract_i128(black_box(i128::MIN), black_box(0)));
+
+    assert_panics_without_allocating(|| U0Heap::extract_u8(black_box(0), black_box(9)));
+    assert_panics_without_allocating(|| I0Heap::extract_i8(black_box(0), black_box(u32::MAX)));
+    assert_panics_without_allocating(|| U7Heap::extract_u8(black_box(0), black_box(2)));
+    assert_panics_without_allocating(|| I7Heap::extract_i8(black_box(-1), black_box(2)));
+    assert_panics_without_allocating(|| U7Heap::extract_u16(black_box(0), black_box(10)));
+    assert_panics_without_allocating(|| I7Heap::extract_i16(black_box(-1), black_box(10)));
+    assert_panics_without_allocating(|| U7Heap::extract_u32(black_box(0), black_box(26)));
+    assert_panics_without_allocating(|| I7Heap::extract_i32(black_box(-1), black_box(26)));
+    assert_panics_without_allocating(|| U7Heap::extract_u64(black_box(0), black_box(58)));
+    assert_panics_without_allocating(|| I7Heap::extract_i64(black_box(-1), black_box(58)));
+    assert_panics_without_allocating(|| U7Heap::extract_u128(black_box(0), black_box(122)));
+    assert_panics_without_allocating(|| I7Heap::extract_i128(black_box(-1), black_box(122)));
+    assert_panics_without_allocating(|| U7Heap::extract_u128(black_box(0), black_box(u32::MAX)));
+    assert_panics_without_allocating(|| U128Heap::extract_u128(black_box(0), black_box(1)));
+    assert_panics_without_allocating(|| I128Heap::extract_i128(black_box(0), black_box(u32::MAX)));
   }};
 }
 
@@ -955,6 +1018,13 @@ mod boxed {
     mixed_arithmetic_allocations!(Boxed, BoxedInt, pair(), boxed_int, largest(), smallest());
   }
 
+  /// Bit-field extraction builds the one integer that it returns, and allocates nothing before an
+  /// out-of-range panic.
+  #[test]
+  fn bit_fields_build_only_what_they_return() {
+    bit_field_allocations!(Box);
+  }
+
   /// The exact division builds its quotient, and nothing for a division that leaves a remainder.
   #[test]
   fn exact_division_builds_only_a_quotient() {
@@ -1566,6 +1636,13 @@ macro_rules! shared_storage {
           largest(),
           smallest()
         );
+      }
+
+      /// Bit-field extraction builds the one integer that it returns, and allocates nothing before
+      /// an out-of-range panic.
+      #[test]
+      fn bit_fields_build_only_what_they_return() {
+        bit_field_allocations!($pointer);
       }
 
       /// The exact division builds its quotient, and nothing for a division that leaves a
