@@ -198,7 +198,9 @@
 //! `is_positive`. Values compare, hash and format by their numeric value, alike in every storage.
 //! Their text is that of the native integers at the width: `from_str_radix`, a `const fn` for the
 //! radixes 2 to 36, and `FromStr` parse it with the native error, [`core::num::ParseIntError`],
-//! `Display` writes decimal, the radix formats `{:b}`, `{:o}`, `{:x}` and `{:X}` write a negative
+//! [`n!`] writes an integer literal in decimal, `0x`, `0o` or `0b` with `_` separators in the
+//! source, checked at compile time and typed by its context or `as Type`, `Display` writes
+//! decimal, the radix formats `{:b}`, `{:o}`, `{:x}` and `{:X}` write a negative
 //! `Int` in the two's complement of its `Bits` bits, and the exponent formats `{:e}` and `{:E}`
 //! round half to even at a precision (see [Text](Uint#text)). Their bytes are the low `BYTES` bytes
 //! of the storage, in two's complement for `Int`: `to_le_bytes`, `to_be_bytes` and `to_ne_bytes`
@@ -293,7 +295,7 @@
 //!
 //! ```
 //! use numo::{
-//!   BitWidth, CheckedCastFrom, CheckedOps, FixedInteger, Int, RoundingMode, Uint, i7, i256,
+//!   BitWidth, CheckedCastFrom, CheckedOps, FixedInteger, Int, RoundingMode, Uint, i7, i256, n,
 //!   typenum::{U7, U24, U200},
 //!   u7,
 //! };
@@ -342,6 +344,8 @@
 //! // The text of 7 bits, in which 128 overflows.
 //! assert_eq!(format!("{SMALL:#b} {SMALL:x} {SMALL:e}"), "0b1100100 64 1e2");
 //! assert_eq!(u7::from_str_radix("64", 16), Ok(SMALL));
+//! assert_eq!(n!(0x64 as u7), SMALL);
+//! assert_eq!(SMALL.checked_add(&n!(27)), Some(u7::MAX));
 //! assert!("128".parse::<u7>().is_err());
 //!
 //! // The bytes of 7 bits, and of 24, a whole number of bytes, in reverse order.
@@ -384,7 +388,8 @@
 //! in `NonZeroOf<u7>`. In each storage, `new` makes a value of the integer of the same width and
 //! storage, returning `None` for zero, `new_unchecked`, a `const unsafe fn`, leaves that check to
 //! the caller, and `get` returns it; `from_str_radix` and `FromStr` parse a value as the integer
-//! does, with the error of the kind `Zero` for zero, as the native `NonZero` integers do, the
+//! does, with the error of the kind `Zero` for zero, as the native `NonZero` integers do, [`n!`]
+//! writes a non-zero literal at compile time (rejecting zero), the
 //! formats write what the integer writes, and at a width of whole bytes the byte order is that of
 //! the integer. The non-zero integers have the methods of the native `NonZero` integers at the
 //! width as `const fn`s, such as `checked_mul`, `ilog2` and `cast_signed`, the division and the
@@ -401,9 +406,11 @@
 //! [`IntegerByteOrder`] gives them the byte order, as it gives the integers.
 //!
 //! ```
-//! use numo::{NonZeroOf, NonZeroUint, typenum::U7, u7};
+//! use numo::{NonZeroOf, NonZeroUint, n, typenum::U7, u7};
 //!
 //! let parts = NonZeroUint::<U7>::new(u7::new(4)).unwrap();
+//! const PARTS: NonZeroUint<U7> = n!(4);
+//! assert_eq!(PARTS, parts);
 //! assert_eq!(u7::new(100) / parts, u7::new(25));
 //! assert_eq!(parts.checked_mul(&parts).map(|square| square.get()), Some(u7::new(16)));
 //! assert_eq!(NonZeroOf::<u7>::new(u7::ZERO), None);

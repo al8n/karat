@@ -145,14 +145,19 @@ mod traits;
 /// construction names the alias, the width for the default storage, or the full type, for example
 /// `u7::new(100)`, `u256::from_limbs(limbs)`, `Uint::<U7>::new(100)`,
 /// `Uint::<U200, [u64; 4]>::checked_from_limbs(limbs)` or `u7::from_str_radix("7f", 16)`.
+/// [`n!`](crate::n) writes an integer literal in decimal, `0x`, `0o` or `0b` with `_` separators,
+/// checked at compile time and taking its type from the context or after `as`, as in
+/// `let x: u256 = n!(0xffff_ffff);` or `n!(100 as u7)`.
 ///
 /// # Heap storages
 ///
 /// With the `std` or the `alloc` feature, `Repr` can also be an array of limbs in a `Box`,
 /// `Box<[L; N]>` for limbs `L` from `u8` to `u128`, at every width that the array holds, such as
 /// `Uint<U4096, Box<[u64; 64]>>`. The integer has the size of a pointer, and so has its `Option`.
-/// It is not `Copy`, and has none of the constants and the `const fn`s of the inline storages: its
-/// API is the traits, and a method call needs its trait in scope. [`FixedInteger`] gives zero and
+/// It is not `Copy`, and has none of the constants and the `const fn`s of the inline storages, nor
+/// a literal of [`n!`](crate::n), which converts from an inline one as in `n!(5 as u256).widen()`:
+/// its API is the traits, and a method call needs its trait in scope. [`FixedInteger`] gives zero
+/// and
 /// the limits, through `zero`, `min_value` and `max_value`, [`IntegerOne`] gives one, and the
 /// traits of the arithmetic, the bits, the bytes, the text and the conversions, and the operators,
 /// work as for an inline storage, as do `BITS`, `BYTES` and the casts, which are inherent for every
@@ -500,6 +505,14 @@ mod traits;
 /// an evaluation runs far beyond that limit, the compiler still prints a warning that it is taking
 /// a long time, whatever the level of the lint, as it does for a text that fills 65536 bits.
 ///
+/// [`n!`](crate::n) reads one Rust integer token in decimal, `0x`, `0o` or `0b` with `_` separators
+/// when the crate is compiled, for [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`] over every
+/// inline storage and for `u8` to `u128` and `i8` to `i128`, so a literal outside the range of
+/// `Bits` bits (or with `-` on an unsigned type, `-0` included) fails to compile. Its type comes
+/// from the context, including `&Self` method operands such as `x.checked_add(&n!(5))`, or is
+/// written after `as`, as in `x + n!(5 as u256)` or `x < n!(5 as u256)` beside an operator or a
+/// comparison; `n!(1.5)` is not a decimal ([`dec!`](crate::dec) writes decimals).
+///
 /// `Display` and `Debug` write decimal, `Debug` also under `{:x?}` and `{:X?}`, whose flags the
 /// standard library does not expose. The radix formats `Binary`, `Octal`, `LowerHex` and
 /// `UpperHex` write the digits of the value, and the exponent formats `LowerExp` and `UpperExp` its
@@ -521,7 +534,7 @@ mod traits;
 /// use core::num::IntErrorKind;
 ///
 /// use numo::{
-///   Uint,
+///   Uint, n,
 ///   typenum::{U12, U200},
 ///   u7,
 /// };
@@ -539,6 +552,8 @@ mod traits;
 ///   Err(_) => panic!("100 has 7 bits"),
 /// };
 /// assert_eq!(HEX, u7::new(100));
+/// const LIT: u7 = n!(0x_64);
+/// assert_eq!(LIT, HEX);
 ///
 /// assert_eq!(format!("{:#x} {:o} {:010b}", HEX, HEX, u7::new(5)), "0x64 144 0000000101");
 /// assert_eq!(format!("{:e} {:.0e}", HEX, u7::new(125)), "1e2 1e2");
@@ -1073,7 +1088,9 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// The width cannot be inferred from the limbs, nor the storage from the expected type, so
 /// construction names the alias, the width for the default storage, or the full type, for example
 /// `i7::new(-5)`, `i256::from_limbs(limbs)`, `Int::<U7>::new(-5)`,
-/// `Int::<U200, [u64; 4]>::checked_from_limbs(limbs)` or `i7::from_str_radix("-40", 16)`.
+/// `Int::<U200, [u64; 4]>::checked_from_limbs(limbs)` or `i7::from_str_radix("-40", 16)`, while
+/// [`n!`](crate::n) writes an integer literal typed by its context or `as`, as in
+/// `let x: i256 = n!(-0x80);` or `n!(-5 as i7)`.
 ///
 /// # Arithmetic
 ///
@@ -1216,8 +1233,10 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// width: -1 of 7 bits writes `1111111` and `7f`, whatever the storage holds above the width, so
 /// `Int<U7, i8>` and `Int<U7, [u64; 1]>` write the same text. That text reads back as the [`Uint`]
 /// of the same width, through [`cast_unsigned`](Self::cast_unsigned); `from_str_radix` of `Int`
-/// reads `-` and the digits of the magnitude. The exponent formats write `-` before a negative
-/// value.
+/// reads `-` and the digits of the magnitude, and [`n!`](crate::n) reads an optional `-` and a
+/// decimal, `0x`, `0o` or `0b` literal with `_` separators at compile time (`n!(-0x40 as i7)` is
+/// `i7::MIN`, while `0xff` is 255 and out of range of `i7` and `Int<U8>`). The exponent formats
+/// write `-` before a negative value.
 ///
 /// With the `std` or the `alloc` feature, [`to_str_radix`](Self::to_str_radix) writes what
 /// `from_str_radix` reads: `-` and the digits of the magnitude, where the radix formats write the
@@ -1230,9 +1249,10 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// ```
 /// use core::num::IntErrorKind;
 ///
-/// use numo::{Int, i7, typenum::U7, u7};
+/// use numo::{Int, i7, n, typenum::U7, u7};
 ///
 /// assert_eq!(i7::from_str_radix("-40", 16), Ok(i7::MIN));
+/// assert_eq!(n!(-0x40 as i7), i7::MIN);
 /// assert_eq!("-0".parse::<i7>(), Ok(i7::ZERO));
 /// assert_eq!(*"-65".parse::<i7>().unwrap_err().kind(), IntErrorKind::NegOverflow);
 ///
@@ -1449,7 +1469,8 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
 /// [`from_str_radix`](Self::from_str_radix), a `const fn` of each storage, and `FromStr` parse a
 /// value as the native `NonZero` integers do: as the [`Uint`] of the same width and storage parses
 /// it (see [Text](Uint#text)), then the error of the kind `Zero` for zero, after every error of the
-/// integer, so that at zero bits every text is an error.
+/// integer, so that at zero bits every text is an error. [`n!`](crate::n) writes a non-zero literal
+/// over any inline storage at compile time, failing to compile on zero.
 ///
 /// At a width of whole bytes, [`swap_bytes`](Self::swap_bytes), [`to_be`](Self::to_be),
 /// [`to_le`](Self::to_le), [`from_be`](Self::from_be) and [`from_le`](Self::from_le) give the byte
@@ -1462,12 +1483,13 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
 /// use core::num::NonZero;
 ///
 /// use numo::{
-///   NonZeroUint, Uint,
+///   NonZeroUint, Uint, n,
 ///   typenum::{U7, U200},
 ///   u7,
 /// };
 ///
 /// let five = NonZeroUint::<U7>::new(u7::new(5)).unwrap();
+/// assert_eq!(n!(5 as NonZeroUint<U7>), five);
 /// assert_eq!(five.get(), u7::new(5));
 /// assert_eq!(NonZeroUint::<U7>::new(u7::ZERO), None);
 /// // SAFETY: 5 is not zero.
@@ -1629,8 +1651,10 @@ pub struct NonZeroUint<Bits, Repr = <Bits as BitWidth>::NonZeroUnsigned> {
 /// creates it without the check, and [`get`](Self::get) returns it. The constants are `BITS`, and
 /// from one bit `MIN` and `MAX`. One bit holds -1 and 0, of which only -1 is not zero, so `MIN` and
 /// `MAX` of one bit are both -1; zero bits hold no value but zero. Values compare, hash and format
-/// as the integers of the same values, and [`from_str_radix`](Self::from_str_radix) and `FromStr`
-/// parse as for [`NonZeroUint`], with `-` as well as `+`: `-0` is the error of the kind `Zero`.
+/// as the integers of the same values, [`from_str_radix`](Self::from_str_radix) and `FromStr` parse
+/// as for [`NonZeroUint`], with `-` as well as `+` (`-0` is the error of the kind `Zero`), and
+/// [`n!`](crate::n) writes a non-zero literal over any inline storage at compile time, rejecting
+/// zero and `-0`.
 /// The byte order, [`swap_bytes`](Self::swap_bytes), [`to_be`](Self::to_be),
 /// [`to_le`](Self::to_le), [`from_be`](Self::from_be) and [`from_le`](Self::from_le), is that of
 /// the [`Int`] of the same value at a width of whole bytes, as for [`NonZeroUint`]: a conversion of

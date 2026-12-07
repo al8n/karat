@@ -31,8 +31,8 @@ do.
 | Family | Status |
 |---|---|
 | `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers | Available |
-| `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any bit width | Any width in a native integer of up to 128 bits or in limbs of 8, 16, 32, 64 or 128 bits, and with the `std` or the `alloc` feature in a `Box`, updated in place, or shared in an `Rc`, an `Arc` or a `triomphe::Arc`, with a default storage, the aliases `u0`–`u1024` and `i0`–`i1024`, constants, checked construction, also from slices of limbs, comparison, also with the native integers both ways, hashing, the text of the native integers, parsed in every radix and written in decimal, binary, octal, hexadecimal and scientific notation, the bytes in either order, in arrays whose length is part of the type or in slices and buffers, with the byte order of whole bytes, the arithmetic of the native integers in every overflow form with the operators, division, powers, roots, logarithms, greatest common divisor, least common multiple, extended greatest common divisor, modular arithmetic (`reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod`, `inv_mod`), inverse modulo `2^Bits` and Montgomery's product included, the bit operations and shifts with their operators, the casts between any widths and signs and with the native integers, with `From` and `TryFrom` by direction, the conversions with `f64` and `f32`, truncating, saturating, rounded by a mode or exact, with `From` where lossless, serde, as numbers up to 128 bits and decimal strings above, with helpers for decimal strings, Ethereum quantities, fixed-width hexadecimal, reading by type, bytes in either order and ruint's form, and generic traits |
-| `NonZeroUint<Bits, Repr>` and `NonZeroInt<Bits, Repr>`: non-zero integers of any bit width | Any width in the native `NonZero` of a native integer, whose niche makes `Option` free, or in limbs, or over a heap storage, whose pointer keeps `Option` free, with the aliases `NonZeroU1`–`NonZeroU1024` and `NonZeroI1`–`NonZeroI1024`, the methods of the native `NonZero` integers, the byte order of whole bytes, the division of `Uint` by `NonZeroUint`, which cannot panic, `TryFrom` of the integer, the conversions with the native `NonZero` integers by direction, the casts into any integer and, checking for zero, from any integer, serde as their integers, and generic traits |
+| `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any bit width | Any width in a native integer of up to 128 bits or in limbs of 8, 16, 32, 64 or 128 bits, and with the `std` or the `alloc` feature in a `Box`, updated in place, or shared in an `Rc`, an `Arc` or a `triomphe::Arc`, with a default storage, the aliases `u0`–`u1024` and `i0`–`i1024`, constants, checked construction, also from slices of limbs, compile-time literals via `n!`, comparison, also with the native integers both ways, hashing, the text of the native integers, parsed in every radix and written in decimal, binary, octal, hexadecimal and scientific notation, the bytes in either order, in arrays whose length is part of the type or in slices and buffers, with the byte order of whole bytes, the arithmetic of the native integers in every overflow form with the operators, division, powers, roots, logarithms, greatest common divisor, least common multiple, extended greatest common divisor, modular arithmetic (`reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod`, `inv_mod`), inverse modulo `2^Bits` and Montgomery's product included, the bit operations and shifts with their operators, the casts between any widths and signs and with the native integers, with `From` and `TryFrom` by direction, the conversions with `f64` and `f32`, truncating, saturating, rounded by a mode or exact, with `From` where lossless, serde, as numbers up to 128 bits and decimal strings above, with helpers for decimal strings, Ethereum quantities, fixed-width hexadecimal, reading by type, bytes in either order and ruint's form, and generic traits |
+| `NonZeroUint<Bits, Repr>` and `NonZeroInt<Bits, Repr>`: non-zero integers of any bit width | Any width in the native `NonZero` of a native integer, whose niche makes `Option` free, or in limbs, or over a heap storage, whose pointer keeps `Option` free, with the aliases `NonZeroU1`–`NonZeroU1024` and `NonZeroI1`–`NonZeroI1024`, compile-time literals via `n!`, the methods of the native `NonZero` integers, the byte order of whole bytes, the division of `Uint` by `NonZeroUint`, which cannot panic, `TryFrom` of the integer, the conversions with the native `NonZero` integers by direction, the casts into any integer and, checking for zero, from any integer, serde as their integers, and generic traits |
 | Floating-point types for standard formats such as `f16`, `bf16` and `f128` | Planned |
 | Atomic versions of the integer types | Planned |
 
@@ -498,6 +498,35 @@ assert_eq!(sum.to_string(), "8");
   returns the text that `from_str_radix` reads back, in the radixes 2 to 36, with `-` and the
   digits of the magnitude of a negative `Int`, where `{:x}` writes its bits: `-1` and `7f` for
   `i7` -1.
+- `n!` writes an integer literal in decimal, `0x`, `0o` or `0b` with `_` separators (and an
+  optional `-`), read and checked when the crate is compiled, for `Uint`, `Int`, `NonZeroUint` and
+  `NonZeroInt` over every inline storage and for `u8` to `u128` and `i8` to `i128` (a heap integer
+  converts from an inline one, as in `n!(5 as u256).widen()`). Its type comes from the context or is
+  written after `as`, as in `n!(0xffff_ffff as u256)` — no suffix on the token names a type, and
+  `n!(1.5)` is not a decimal (`dec!` writes decimals). An `&Self` method operand such as
+  `x.checked_add(&n!(5))` infers directly, while an operand beside an operator or a comparison
+  writes `as Type`, as in `x + n!(5 as u256)` or `x < n!(5 as u256)`. A literal that its type does
+  not hold fails to compile: in a `const` or a `static` item and with `as` when the code is checked,
+  and elsewhere when the code is generated.
+
+  ```rust
+  use numo::{NonZeroU7, i7, i24, n, u7, u256};
+
+  const P: u256 =
+    n!(0xffff_ffff_0000_0001_0000_0000_0000_0000_0000_0000_ffff_ffff_ffff_ffff_ffff_ffff);
+  assert!(P > u128::MAX);
+
+  let step: i24 = n!(-1_000);
+  assert_eq!(step.to_string(), "-1000");
+
+  let x: u7 = n!(100);
+  assert_eq!(x.checked_add(&n!(5)), Some(n!(105 as u7)));
+  assert_eq!(x + n!(0b1010 as u7), n!(110 as u7));
+
+  const MIN_7: i7 = n!(-0x40);
+  const FIVE: NonZeroU7 = n!(5);
+  assert_eq!((MIN_7, x / FIVE, n!(0o77 as u64)), (i7::MIN, n!(20 as u7), 63u64));
+  ```
 - The bytes of the native integers at the width `Bits`, the low `BYTES` bytes of the storage, in
   two's complement for `Int`: `to_le_bytes`, `to_be_bytes` and `to_ne_bytes` return an array whose
   length is part of its type, up to 8192 bits, and `checked_from_le_bytes` and the other orders read
@@ -528,7 +557,8 @@ assert_eq!(sum.to_string(), "8");
   into a numo integer whose width holds every value of it, as in `u256::from(5u64)`, `TryFrom`
   converts a `usize` or an `isize` into any width and a numo integer into each native integer, with
   the error of the native conversions, and `bool` converts both ways. A literal without a suffix is
-  an `i32`, so `u256::from(5)` fails to compile, while `i256::from(5)` compiles.
+  an `i32`, so `u256::from(5)` fails to compile, while `i256::from(5)` compiles and `n!(5)` writes
+  a `u256` literal directly.
 - The conversions with the floats: `to_f64` and `to_f32` round to the nearest float, ties to even,
   as `as` converts the native integers, and `From` converts a width whose every value the float
   holds, at most 53 bits of `Uint` and 54 of `Int` into `f64`, and 24 and 25 bits into `f32`. From
@@ -600,7 +630,8 @@ assert_eq!(
   storage is that of the default storage, and `NonZeroOf<T>` names the non-zero integer of an
   integer `T`, as in `NonZeroOf<u7>`. `new` and `get` convert from and to the integer,
   `new_unchecked` converts without the check of zero, `from_str_radix` and `FromStr` parse as the
-  integer does, with the error of the native `NonZero` integers for zero, the formats and
+  integer does, with the error of the native `NonZero` integers for zero, `n!` writes a non-zero
+  literal over any inline storage at compile time (rejecting zero), the formats and
   `to_str_radix` write what the integer writes, and the methods of the native `NonZero`
   integers at the width are `const fn`s: the bit counts, the highest and the lowest one, the
   rotations, the byte order of whole bytes, the checked and saturating multiplication, powers and
