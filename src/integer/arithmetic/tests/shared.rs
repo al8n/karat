@@ -606,10 +606,11 @@ macro_rules! common_rows {
 /// Checks every row of `UintCore` on the heap storage `P` of `[L; N]` against the row of the same
 /// name on `[L; N]`, at the unsigned [`Samples`] of `bits` bits, with the patterns in `K` words of
 /// 64 bits: the rows of [`common_rows!`], then those of `Uint`, with the addition with a carry, the
-/// subtraction with a borrow and the products with a carry and an addend, the casts to the signed
-/// storage, the saturating one among them, which store their result in the allocation that they
-/// consume, or for a shared pointer in a new one, and the lent non-zero integer. The function is
-/// `#[inline(never)]`, so that its frame holds the values of this storage alone.
+/// subtraction with a borrow, the products with a carry and an addend, `inv_ring_bits`,
+/// `mul_redc_bits` and `square_redc_bits`, the casts to the signed storage, the saturating one
+/// among them, which store their result in the allocation that they consume, or for a shared
+/// pointer in a new one, and the lent non-zero integer. The function is `#[inline(never)]`, so that
+/// its frame holds the values of this storage alone.
 #[inline(never)]
 pub(super) fn uint_rows<P, L, const N: usize, const K: usize>(bits: u32)
 where
@@ -629,6 +630,7 @@ where
       );
     }
     row!(UintCore::next_power_of_two_bits(&x => a; bits));
+    row!(UintCore::inv_ring_bits(&x => a; bits));
     for (factor, addend) in [(0, 0), (0, 1), (1, 0), (10, 9), (u64::MAX, u64::MAX)] {
       row!(UintCore::checked_mul_add_u64(&x => a; factor, addend, bits));
     }
@@ -693,10 +695,24 @@ where
       row!(UintCore::carrying_add_bits(&x => a, &y => b; carry, bits));
       row!(UintCore::borrowing_sub_bits(&x => a, &y => b; carry, bits));
     }
-    // The first values as the carry and as the addend of the products.
+    // The first values as the carry and as the addend of the products, and as the modulus of the
+    // Montgomery products.
     for c in samples.values.iter().take(3) {
       let z = P::new(*c);
       row!(UintCore::carrying_mul_bits(&x => a, &y => b, &z => c; bits));
+      let mut invs = vec![u64::MAX, 1];
+      let w0 = UintCore::word(c, 0, Token::new());
+      if w0 & 1 == 1 {
+        let mut inv = 1u64;
+        for _ in 0..6 {
+          inv = inv.wrapping_mul(2u64.wrapping_sub(w0.wrapping_mul(inv)));
+        }
+        invs.push(inv.wrapping_neg());
+      }
+      for inv in invs {
+        row!(UintCore::mul_redc_bits(&x => a, &y => b, &z => c; inv, bits));
+        row!(UintCore::square_redc_bits(&x => a, &z => c; inv, bits));
+      }
       for d in samples.values.iter().take(3) {
         let w = P::new(*d);
         row!(UintCore::carrying_mul_add_bits(&x => a, &y => b, &z => c, &w => d; bits));

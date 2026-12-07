@@ -577,6 +577,29 @@ mod sealed {
     /// bits.
     fn next_power_of_two_bits(&self, bits: u32, token: Token) -> (Self, bool);
 
+    /// The inverse of the value modulo `2^bits`, the value whose product with it modulo `2^bits` is
+    /// one, or `None` for an even value; at zero bits, where one is zero, zero. Requires `bits` to
+    /// be at most the bits of the storage and the value to have `bits` bits.
+    fn inv_ring_bits(&self, bits: u32, token: Token) -> Option<Self>;
+
+    /// `self * rhs / 2^bits` modulo `modulus`, Montgomery's product at the width `bits`, below
+    /// `modulus` when `self` is and below `self` otherwise, or `None` if the lowest `min(64, bits)`
+    /// bits of `modulus * inv` are not all ones, as for every even modulus; at zero bits, zero.
+    /// Requires `bits` to be at most the bits of the storage and the three values to have `bits`
+    /// bits.
+    fn mul_redc_bits(
+      &self,
+      rhs: &Self,
+      modulus: &Self,
+      inv: u64,
+      bits: u32,
+      token: Token,
+    ) -> Option<Self>;
+
+    /// `self * self / 2^bits` modulo `modulus`, as [`mul_redc_bits`](Self::mul_redc_bits) gives the
+    /// product of the value with itself.
+    fn square_redc_bits(&self, modulus: &Self, inv: u64, bits: u32, token: Token) -> Option<Self>;
+
     /// `self & rhs`.
     fn and(&self, rhs: &Self, token: Token) -> Self;
 
@@ -1826,6 +1849,34 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn inv_ring_bits(&self, bits: u32, token: Token) -> Option<Self> {
+        unsigned::$lower::inv_ring_bits_at(self, bits, token.place())
+      }
+
+      #[inline]
+      fn mul_redc_bits(
+        &self,
+        rhs: &Self,
+        modulus: &Self,
+        inv: u64,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        unsigned::$lower::mul_redc_bits_at(self, rhs, modulus, inv, bits, token.place())
+      }
+
+      #[inline]
+      fn square_redc_bits(
+        &self,
+        modulus: &Self,
+        inv: u64,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        unsigned::$lower::square_redc_bits_at(self, modulus, inv, bits, token.place())
+      }
+
+      #[inline]
       fn and(&self, rhs: &Self, _: Token) -> Self {
         unsigned::$lower::and(self, rhs)
       }
@@ -2922,6 +2973,28 @@ macro_rules! native_storage {
       #[inline]
       fn next_power_of_two_bits(&self, bits: u32, _: Token) -> (Self, bool) {
         int::$uint::next_power_of_two_bits(*self, bits)
+      }
+
+      #[inline]
+      fn inv_ring_bits(&self, bits: u32, _: Token) -> Option<Self> {
+        int::$uint::inv_ring_bits(*self, bits)
+      }
+
+      #[inline]
+      fn mul_redc_bits(
+        &self,
+        rhs: &Self,
+        modulus: &Self,
+        inv: u64,
+        bits: u32,
+        _: Token,
+      ) -> Option<Self> {
+        int::$uint::mul_redc_bits(*self, *rhs, *modulus, inv, bits)
+      }
+
+      #[inline]
+      fn square_redc_bits(&self, modulus: &Self, inv: u64, bits: u32, _: Token) -> Option<Self> {
+        int::$uint::square_redc_bits(*self, *modulus, inv, bits)
       }
 
       #[inline]
