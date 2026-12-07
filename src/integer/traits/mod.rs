@@ -1127,6 +1127,7 @@ pub trait ModularOps: Sealed + Sized {
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait IntegerBits: Sealed + Sized {
   integer_bits_table!(trait_items![]);
+  field_table!(trait_items![]);
 }
 
 /// The bit methods of [`Uint`] alone: the bit width, and the casts of the bits to [`Int`].
@@ -1829,6 +1830,11 @@ pub(crate) trait Rows: Sized {
 
   /// Returns `true` if `repr`, an inline storage that a row computes, holds zero.
   fn holds_zero(repr: &Self::Inline) -> bool;
+
+  /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if `start + Self::BITS`
+  /// exceeds `source_bits`.
+  #[track_caller]
+  fn field(source: u128, start: u32, source_bits: u32) -> Self;
 }
 
 // The limits come from their words, without a constant. Only `duplicate` clones, and it alone needs
@@ -1866,6 +1872,15 @@ impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
   fn holds_zero(repr: &R::Inline) -> bool {
     <R::Inline as UintCore>::is_zero(repr, Token::new())
   }
+
+  #[inline]
+  #[track_caller]
+  fn field(source: u128, start: u32, source_bits: u32) -> Self {
+    if start as u64 + Self::BITS as u64 > source_bits as u64 {
+      super::arithmetic::domain::bit_field();
+    }
+    Self::wrap(R::from_field_bits(source, start, Self::BITS, Token::new()))
+  }
 }
 
 impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
@@ -1899,6 +1914,15 @@ impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
   #[inline]
   fn holds_zero(repr: &R::Inline) -> bool {
     <R::Inline as IntCore>::is_zero(repr, Token::new())
+  }
+
+  #[inline]
+  #[track_caller]
+  fn field(source: u128, start: u32, source_bits: u32) -> Self {
+    if start as u64 + Self::BITS as u64 > source_bits as u64 {
+      super::arithmetic::domain::bit_field();
+    }
+    Self::wrap(R::from_field_bits(source, start, Self::BITS, Token::new()))
   }
 }
 
@@ -1997,10 +2021,12 @@ impl<B: FitsBits<R>, R: IntRepr> ModularOps for Int<B, R> {
 // The bit methods read no constant either, so they need only the storage trait.
 impl<B: FitsBits<R>, R: UintRepr> IntegerBits for Uint<B, R> {
   integer_bits_table!(generic_items![]);
+  field_table!(generic_items![]);
 }
 
 impl<B: FitsBits<R>, R: IntRepr> IntegerBits for Int<B, R> {
   integer_bits_table!(generic_items![]);
+  field_table!(generic_items![]);
 }
 
 // The signed storage of the size of `R` names the result on `UnsignedFixedInteger`, and needs no

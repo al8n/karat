@@ -40,12 +40,16 @@
 //!   only what the method returns.
 //!
 //! A derived body calls the inherent `const fn`s of the storage in an inherent block, and the trait
-//! methods, which must be in scope, in a generic implementation. A row writes `Self::bound(max)`
-//! for the largest value if `max` and the smallest otherwise, and `self.duplicate()` for a copy of
-//! the value: an inherent block defines these, `of`, `store` and `holds_zero` as `const fn`s that
-//! read the constants, copy the value, write the field and test a storage for zero, and the generic
+//! methods, which must be in scope, in a generic implementation; a derived row may also state a
+//! bound on `Self`, `fn name(..) -> Ret where Self: Bound { body }`, which each callback writes on
+//! the method that it emits. A row writes `Self::bound(max)` for the largest value if `max` and the
+//! smallest otherwise, `self.duplicate()` for a copy of the value, and
+//! `Self::field(source, start, source_bits)` for a bit field of a native source: an inherent block
+//! defines these, `of`, `store` and `holds_zero` as `const fn`s that read the constants, copy the
+//! value, extract the field, write the storage and test a storage for zero, and the generic
 //! implementations reach them through the helper trait `Rows` of `integer::traits`, which computes
-//! the limits from their words, clones the value and tests the inline storage.
+//! the limits from their words, clones the value, extracts into the storage and tests the inline
+//! storage.
 //!
 //! An unchecked row, `unsafe fn name(..) -> Self = unchecked method(operands), "message";`,
 //! declares an unsafe method whose caller guarantees that `method`, the overflowing method of the
@@ -375,6 +379,25 @@ macro_rules! inherent_items {
   (
     $args:tt
     $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+    where
+      Self: $bound:path
+    $body:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[must_use]
+    #[inline]
+    pub const fn $name($($param)*) -> $ret
+    where
+      Self: $bound,
+    $body
+
+    inherent_items!($args $($rest)*);
+  };
+  (
+    $args:tt
+    $(#[$meta:meta])*
     fn $name:ident($($param:tt)*) -> $ret:ty $body:block
     $($rest:tt)*
   ) => {
@@ -451,6 +474,23 @@ macro_rules! trait_items {
   ) => {
     $(#[$meta])*
     fn $name($($param)*);
+
+    trait_items!([] $($rest)*);
+  };
+  (
+    []
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+    where
+      Self: $bound:path
+    $body:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[must_use]
+    fn $name($($param)*) -> $ret
+    where
+      Self: $bound;
 
     trait_items!([] $($rest)*);
   };
@@ -742,6 +782,24 @@ macro_rules! generic_items {
       );
       $body
     }
+
+    generic_items!([] $($rest)*);
+  };
+  (
+    []
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+    where
+      Self: $bound:path
+    $body:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret
+    where
+      Self: $bound,
+    $body
 
     generic_items!([] $($rest)*);
   };

@@ -8,6 +8,7 @@ use core::{
   num::ParseIntError,
 };
 
+pub use bits::FieldOf;
 pub use bytes::{ByteArray, FromByteArray, IntegerByteOrder, IntegerBytes};
 pub use cast::{BoundedCastFrom, CheckedCastFrom, TruncateFrom, WidenFrom};
 pub use digits::UnsignedDigits;
@@ -1974,6 +1975,21 @@ macro_rules! array_integers {
         int::unsigned::$lower::is_zero(repr)
       }
 
+      /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
+      /// `start + Self::BITS` exceeds `source_bits`.
+      #[inline]
+      #[track_caller]
+      const fn field(source: u128, start: u32, source_bits: u32) -> Self {
+        if start as u64 + Self::BITS as u64 > source_bits as u64 {
+          arithmetic::domain::bit_field();
+        }
+        Self::wrap(int::unsigned::$lower::extract_bits(
+          source,
+          start,
+          Self::BITS,
+        ))
+      }
+
       overflowing_table!(inherent_items![unsigned, $lower, &]);
       checked_table!(inherent_items![unsigned, $lower, &]);
       wrapping_table!(inherent_items![unsigned, $lower, &]);
@@ -1986,6 +2002,7 @@ macro_rules! array_integers {
       uint_math_table!(inherent_items![unsigned, $lower, &]);
       modular_table!(Uint, inherent_items![unsigned, $lower, &]);
       integer_bits_table!(inherent_items![unsigned, $lower, &]);
+      field_table!(inherent_items![unsigned, $lower, &]);
       uint_bits_table!(inherent_items![unsigned, $lower, &, Int<B, [$limb; N]>]);
       bitwise_table!(inherent_items![unsigned, $lower, &]);
       byte_methods!([unsigned, $lower, &]);
@@ -2280,6 +2297,17 @@ macro_rules! array_integers {
         int::signed::$upper::is_zero(repr)
       }
 
+      /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
+      /// `start + Self::BITS` exceeds `source_bits`.
+      #[inline]
+      #[track_caller]
+      const fn field(source: u128, start: u32, source_bits: u32) -> Self {
+        if start as u64 + Self::BITS as u64 > source_bits as u64 {
+          arithmetic::domain::bit_field();
+        }
+        Self::wrap(int::signed::$upper::extract_bits(source, start, Self::BITS))
+      }
+
       overflowing_table!(inherent_items![signed, $upper, &]);
       checked_table!(inherent_items![signed, $upper, &]);
       wrapping_table!(inherent_items![signed, $upper, &]);
@@ -2293,6 +2321,7 @@ macro_rules! array_integers {
       int_math_table!(inherent_items![signed, $upper, &]);
       modular_table!(Int, inherent_items![signed, $upper, &]);
       integer_bits_table!(inherent_items![signed, $upper, &]);
+      field_table!(inherent_items![signed, $upper, &]);
       int_bits_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       bitwise_table!(inherent_items![signed, $upper, &]);
       byte_methods!([signed, $upper, &]);
@@ -2739,6 +2768,17 @@ macro_rules! native_integers {
         int::$uint::is_zero(*repr)
       }
 
+      /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
+      /// `start + Self::BITS` exceeds `source_bits`.
+      #[inline]
+      #[track_caller]
+      const fn field(source: u128, start: u32, source_bits: u32) -> Self {
+        if start as u64 + Self::BITS as u64 > source_bits as u64 {
+          arithmetic::domain::bit_field();
+        }
+        Self::wrap(int::$uint::extract_bits(source, start, Self::BITS))
+      }
+
       overflowing_table!(inherent_items![$uint]);
       checked_table!(inherent_items![$uint]);
       wrapping_table!(inherent_items![$uint]);
@@ -2751,6 +2791,7 @@ macro_rules! native_integers {
       uint_math_table!(inherent_items![$uint]);
       modular_table!(Uint, inherent_items![$uint]);
       integer_bits_table!(inherent_items![$uint]);
+      field_table!(inherent_items![$uint]);
       uint_bits_table!(inherent_items![$uint, Int<B, $int>]);
       bitwise_table!(inherent_items![$uint]);
       byte_methods!([$uint]);
@@ -2959,6 +3000,47 @@ macro_rules! native_integers {
         }
       }
 
+      /// Returns the `Bits`-bit two's-complement bit pattern of `self` in the unsigned native
+      /// integer of the size of the storage, with zeros above `Bits` (and `0` at zero bits):
+      /// `self.cast_unsigned().value()`.
+      #[must_use]
+      #[inline(always)]
+      pub const fn to_bits(&self) -> $uint {
+        self.cast_unsigned().value()
+      }
+
+      /// Creates an integer from its `Bits`-bit two's-complement bit pattern.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the value does not fit in `Bits` bits"`, as [`new`](Self::new) does, if any
+      /// bit at `Bits` or above is set (any non-zero `bits` at zero bits), so in a constant such a
+      /// pattern fails to compile. [`try_from_bits`](Self::try_from_bits) returns an error instead.
+      #[must_use]
+      #[inline(always)]
+      #[track_caller]
+      pub const fn from_bits(bits: $uint) -> Self {
+        match Self::try_from_bits(bits) {
+          Ok(integer) => integer,
+          Err(_) => panic!("the value does not fit in `Bits` bits"),
+        }
+      }
+
+      /// Creates an integer from its `Bits`-bit two's-complement bit pattern, or returns an error
+      /// if any bit at `Bits` or above is set.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`TryNewError`] if `bits` is `2^Bits` or more (any non-zero `bits` at zero bits).
+      #[inline(always)]
+      pub const fn try_from_bits(bits: $uint) -> Result<Self, TryNewError> {
+        if int::$uint::fits_bits(bits, Self::BITS) {
+          Ok(Self::wrap(int::$uint::cast_signed_bits(bits, Self::BITS)))
+        } else {
+          Err(TryNewError::new(Self::BITS))
+        }
+      }
+
       /// Parses an integer from the digits of `radix` after an optional `+` or `-`, as the native
       /// `from_str_radix` does at the width `Bits`: the ASCII digits and letters of either case
       /// below `radix`, with no whitespace, `_` or prefix.
@@ -3019,6 +3101,17 @@ macro_rules! native_integers {
         int::$int::is_zero(*repr)
       }
 
+      /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
+      /// `start + Self::BITS` exceeds `source_bits`.
+      #[inline]
+      #[track_caller]
+      const fn field(source: u128, start: u32, source_bits: u32) -> Self {
+        if start as u64 + Self::BITS as u64 > source_bits as u64 {
+          arithmetic::domain::bit_field();
+        }
+        Self::wrap(int::$int::extract_bits(source, start, Self::BITS))
+      }
+
       overflowing_table!(inherent_items![$int]);
       checked_table!(inherent_items![$int]);
       wrapping_table!(inherent_items![$int]);
@@ -3032,6 +3125,7 @@ macro_rules! native_integers {
       int_math_table!(inherent_items![$int]);
       modular_table!(Int, inherent_items![$int]);
       integer_bits_table!(inherent_items![$int]);
+      field_table!(inherent_items![$int]);
       int_bits_table!(inherent_items![$int, Uint<B, $uint>]);
       bitwise_table!(inherent_items![$int]);
       byte_methods!([$int]);
