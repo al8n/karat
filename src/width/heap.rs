@@ -235,6 +235,13 @@ macro_rules! heap_rows {
     }
 
     #[inline]
+    fn from_field_bits(source: u128, start: u32, bits: u32, token: Token) -> Self {
+      $new(<[L; N] as $core>::from_field_bits(
+        source, start, bits, token,
+      ))
+    }
+
+    #[inline]
     fn byte_at(&self, index: usize, token: Token) -> u8 {
       <[L; N] as $core>::byte_at(self.borrow(), index, token)
     }
