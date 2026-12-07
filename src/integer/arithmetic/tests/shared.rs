@@ -1313,6 +1313,22 @@ where
     format!(
       "{:?}",
       (
+        a.inv_ring().map(limbs),
+        a.checked_mul_redc(b, b, 1).map(limbs),
+        a.checked_square_redc(b, 1).map(limbs),
+        a.checked_mul_redc(b, b, u64::MAX).map(limbs),
+        a.checked_square_redc(b, u64::MAX).map(limbs),
+        a.checked_mul_redc(b, b, 1)
+          .map(|_| (limbs(a.mul_redc(b, b, 1)), limbs(a.square_redc(b, 1)))),
+        a.checked_mul_redc(b, b, u64::MAX).map(|_| (
+          limbs(a.mul_redc(b, b, u64::MAX)),
+          limbs(a.square_redc(b, u64::MAX)),
+        )),
+      )
+    ),
+    format!(
+      "{:?}",
+      (
         limbs(a.clone().cast_signed()),
         a.clone().checked_cast_signed().map(limbs),
         limbs(a.clone().saturating_cast_signed()),
@@ -2503,6 +2519,7 @@ where
   let rem = "attempt to calculate the remainder with overflow".to_string();
   let by_zero = "attempt to divide by zero".to_string();
   let rem_by_zero = "attempt to calculate the remainder with a divisor of zero".to_string();
+  let mont = "Montgomery inverse must match the modulus".to_string();
   // The message of the native `pow` that overflows, which only a build with checks has.
   let pow = panic_of(|| black_box(u8::MAX).pow(2)).map_or_else(String::new, |panic| panic.0);
 
@@ -2531,6 +2548,12 @@ where
   overflows_here!(&m * &two, mul, m.clone() - &o);
   panics_here!(&m / &z, by_zero);
   panics_here!(&m % &z, rem_by_zero);
+  panics_here!(m.mul_redc(&m, &z, 1), mont);
+  panics_here!(m.mul_redc(&m, &two, 1), mont);
+  panics_here!(m.mul_redc(&m, &m, u64::MAX), mont);
+  panics_here!(m.square_redc(&z, 1), mont);
+  panics_here!(m.square_redc(&two, 1), mont);
+  panics_here!(m.square_redc(&m, u64::MAX), mont);
 
   let (min, max) = (I::<P4>::min_value(), I::<P4>::max_value());
   let (zero, one, minus_one) = (
