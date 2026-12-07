@@ -183,7 +183,7 @@
 //! shared and read-only in an `Rc` or, on a target with atomic pointers, an `Arc`; with the
 //! `triomphe` feature, on such a target, in a `triomphe::Arc`. Such an integer is not `Copy`, and
 //! has the traits of the general layer below but not the constants and the `const fn`s (see
-//! [Heap storages](Uint#heap-storages)).
+//! [Heap storages](Uint#heap-storages) and [Working space](#working-space)).
 //!
 //! Each type has the constants `BITS`, `ZERO`, `MIN` and `MAX`, and `ONE` from one bit for `Uint`
 //! and from two bits for `Int`. In a native integer, its `const fn` constructors are `new`, which
@@ -394,6 +394,60 @@
 //! assert_eq!(parts.widen::<u64>(), 4);
 //! ```
 //!
+//! # Working space
+//!
+//! Wide-integer multiplication, division, remainder, and exponentiation allocate working space
+//! ("scratch" and "working space" refer to the same temporary buffers) on the heap when a closed
+//! byte bound exceeds [`WORK_STACK`], `std` or `alloc` is enabled, and either the call is on a
+//! heap storage (`Box`, `Rc`, `Arc`, or `triomphe::Arc`) or the `small-stack` feature is enabled
+//! for an operator, trait, or non-`const` `widening_mul` call on an inline array storage `[L; N]`.
+//! At most one temporary block is allocated per call and freed before returning (including on
+//! `None` or unwinding), while short operands whose need fits in a local stack buffer of at most
+//! 1024 bytes (capped at `WORK_STACK`) allocate nothing. An allocation failure ends as an
+//! allocation of the standard collections does: the program aborts where it links the standard
+//! library, and panics where it does not.
+//!
+//! Without `std` or `alloc` (including with `triomphe` alone), and for inherent `const fn`s, native
+//! integers, and decimals, working space stays on the stack; above the stack budget (`WORK_STACK`,
+//! or the target default under `"0"` and `"max"`), stack-only products and `overflowing_pow` fall
+//! back to plain low-stack basecase algorithms.
+//!
+//! [`WORK_STACK`] defaults to `1024` bytes (1 KiB) on `target_os = "none"` and
+//! `target_os = "espidf"`, and `65_536` bytes (64 KiB) elsewhere, and can be overridden at build
+//! time via `--cfg numo_work_stack="..."` with `"0"`, `"256"`, `"512"`, `"1k"`, `"2k"`, `"4k"`,
+//! `"8k"`, `"16k"`, `"32k"`, `"64k"`, `"128k"`, `"256k"`, or `"max"` (`usize::MAX`) in `RUSTFLAGS`
+//! or `.cargo/config.toml`:
+//!
+//! ```toml
+//! [target.thumbv7em-none-eabihf]
+//! rustflags = ["--cfg", 'numo_work_stack="2k"']
+//! ```
+//!
+//! Because `rustc` does not reject an unknown cfg value in `RUSTFLAGS`, an application can assert
+//! the expected byte limit with `const _: () = assert!(numo::WORK_STACK == 2048);`. Setting
+//! `numo_work_stack` in `RUSTFLAGS` follows the same convention as `getrandom`'s backend cfg
+//! (including if `rustc` begins checking `--cfg` arguments in other crates of a build).
+//!
+//! Enabling `small-stack` obeys Cargo feature unification across the build graph: if any crate
+//! turns `small-stack` on with `std` or `alloc`, trait, operator, and non-`const` `widening_mul`
+//! calls on **every** crate's inline array integers above `WORK_STACK` place working space on the
+//! heap. Libraries should leave `small-stack` off and let the binary choose it; code that must
+//! never allocate can call the inherent `const fn` methods or set `numo_work_stack = "max"`. Under
+//! either target default, integers of at most 256 bits and all decimals never allocate working
+//! space.
+//!
+//! Results are still returned by value and cross the stack, and [`Uint::isqrt`], roots,
+//! logarithms, and text formatting compute on the stack, so a heap storage does not bound total
+//! stack frame size by `WORK_STACK` alone. Maximum working-space array bounds (where `N` is the
+//! storage's limb count) and default spill widths for 64-bit limbs are:
+//!
+//! | Operation | Working space (at most) | Results | Heap spill (64 KiB) | Heap spill (1 KiB) |
+//! |---|---|---|---|---|
+//! | `*`, `overflowing_mul` | 4 arrays (plain fallback: 0) | 1 | never (up to 65536 bits) | above 2048 bits |
+//! | `carrying_mul`, `carrying_mul_add`, non-`const` `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
+//! | `pow`, `overflowing_pow`, `checked_pow` | 7 arrays (plain fallback: 4) | 1 | never (up to 65536 bits) | from 2048 bits |
+//! | `/`, `%`, checked/Euclidean/rounded divisions, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
+//!
 //! # `typenum`
 //!
 //! The crate re-exports [`typenum`], so no direct dependency is needed. Digit counts are written
@@ -405,9 +459,10 @@
 //! The crate is `no_std` without the `std` feature, which is a default feature. The `std` and the
 //! `alloc` features are independent: either one gives the heap storages and the forms that return
 //! a `Vec` or a `String`, such as `to_str_radix` and `to_radix_be`, and `alloc` gives them to a
-//! `no_std` build, through the `alloc` crate. The crate allocates only in the heap storages, in
-//! those forms, and in the boxed iterator that the `quickcheck` feature returns from shrinking, as
-//! the `quickcheck` trait requires, so with no feature it never allocates.
+//! `no_std` build, through the `alloc` crate. Without `std` or `alloc`, nothing allocates working
+//! space on the heap; the crate allocates only in the heap storages, in heap working space above
+//! [`WORK_STACK`], in those forms, and in the boxed iterator that the `quickcheck` feature returns
+//! from shrinking, as the `quickcheck` trait requires, so with no feature it never allocates.
 //!
 //! # `serde`
 //!
@@ -581,6 +636,103 @@ pub use width::{
   ArraySize, BitWidth, FillsRepr, FitsBits, InlineIntRepr, InlineUintRepr, IntRepr, IntReprMut,
   LimbArray, Limbs, NonZeroIntRepr, NonZeroUintRepr, UintRepr, UintReprMut, WholeBytes,
 };
+
+/// Clamps a byte limit to `usize::MAX` on 16-bit targets so `WORK_STACK` compiles without
+/// overflowing `usize`.
+#[cfg(target_pointer_width = "16")]
+const fn cap_work_stack(bytes: u32) -> usize {
+  if bytes > u16::MAX as u32 {
+    usize::MAX
+  } else {
+    bytes as usize
+  }
+}
+
+/// Converts a byte limit to `usize` on 32-bit and 64-bit targets.
+#[cfg(not(target_pointer_width = "16"))]
+const fn cap_work_stack(bytes: u32) -> usize {
+  bytes as usize
+}
+
+/// The target default working-space budget in bytes when `numo_work_stack` is not set.
+const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "espidf")) {
+  1024
+} else {
+  cap_work_stack(65_536)
+};
+
+/// Maximum working space, in bytes, that an arithmetic operation places on the stack when a heap
+/// allocator is enabled, set by `--cfg numo_work_stack="..."`.
+///
+/// The default is `1024` (1 KiB) on `target_os = "none"` and `target_os = "espidf"`, and `65_536`
+/// (64 KiB) on every other target. Supported `--cfg numo_work_stack="..."` values are `"0"`,
+/// `"256"`, `"512"`, `"1k"`, `"2k"`, `"4k"`, `"8k"`, `"16k"`, `"32k"`, `"64k"`, `"128k"`,
+/// `"256k"`, and `"max"` (`usize::MAX`).
+///
+/// When an operation on a heap storage, or on any storage with the `small-stack` feature, needs a
+/// buffer whose closed-form byte bound exceeds `WORK_STACK`, it allocates that working space on the
+/// heap and frees it before returning; otherwise, or without `std` or `alloc`, it uses the stack.
+///
+/// ```
+/// if cfg!(any(target_os = "none", target_os = "espidf")) {
+///   assert_eq!(numo::WORK_STACK, 1024);
+/// } else {
+///   assert_eq!(numo::WORK_STACK, 65_536);
+/// }
+/// ```
+///
+/// A binary or library that relies on a lower limit can assert the configured value at compile
+/// time:
+///
+/// ```ignore
+/// // Built with RUSTFLAGS='--cfg numo_work_stack="4k"'
+/// const _: () = assert!(numo::WORK_STACK == 4096);
+/// ```
+pub const WORK_STACK: usize = if cfg!(numo_work_stack = "0") {
+  0
+} else if cfg!(numo_work_stack = "256") {
+  256
+} else if cfg!(numo_work_stack = "512") {
+  512
+} else if cfg!(numo_work_stack = "1k") {
+  1024
+} else if cfg!(numo_work_stack = "2k") {
+  2048
+} else if cfg!(numo_work_stack = "4k") {
+  4096
+} else if cfg!(numo_work_stack = "8k") {
+  8192
+} else if cfg!(numo_work_stack = "16k") {
+  16_384
+} else if cfg!(numo_work_stack = "32k") {
+  32_768
+} else if cfg!(numo_work_stack = "64k") {
+  cap_work_stack(65_536)
+} else if cfg!(numo_work_stack = "128k") {
+  cap_work_stack(131_072)
+} else if cfg!(numo_work_stack = "256k") {
+  cap_work_stack(262_144)
+} else if cfg!(numo_work_stack = "max") {
+  usize::MAX
+} else {
+  DEFAULT_WORK_STACK
+};
+
+/// Stack budget, in bytes, used by stack-only product shells to choose between their fast
+/// algorithms and low-stack fallbacks. Under `"0"` and `"max"`, it falls back to the target
+/// default (`1024` on bare-metal/ESP-IDF, `65_536` elsewhere) because stack-only paths still run
+/// without a heap or inside `const` evaluation.
+pub(crate) const TABLE_BUDGET: usize = if cfg!(any(numo_work_stack = "0", numo_work_stack = "max"))
+{
+  DEFAULT_WORK_STACK
+} else {
+  WORK_STACK
+};
+
+/// Maximum local buffer, in bytes, used by working-space kernels for short operands of wide
+/// storages: at most `1024` bytes, capped at `WORK_STACK` so `numo_work_stack = "0"` keeps short
+/// stack scratch off the stack when spilling to the heap is enabled.
+pub(crate) const LOCAL_WORK: usize = if WORK_STACK < 1024 { WORK_STACK } else { 1024 };
 
 pub mod aliases;
 #[cfg(feature = "arbitrary")]

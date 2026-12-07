@@ -1622,6 +1622,9 @@ pub(crate) trait Rows: Sized {
   /// The inline storage, which a row that sees raw storages computes.
   type Inline;
 
+  /// Whether arithmetic over this storage may place working space on the heap.
+  const HEAP: bool;
+
   /// The bound that a saturating row returns: the largest value if `max`, and the smallest
   /// otherwise.
   fn bound(max: bool) -> Self;
@@ -1646,6 +1649,8 @@ pub(crate) trait Rows: Sized {
 // implementation bounds `Clone`.
 impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
   type Inline = R::Inline;
+
+  const HEAP: bool = R::HEAP;
 
   #[inline]
   fn bound(max: bool) -> Self {
@@ -1678,6 +1683,8 @@ impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
 
 impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
   type Inline = R::Inline;
+
+  const HEAP: bool = R::HEAP;
 
   #[inline]
   fn bound(max: bool) -> Self {

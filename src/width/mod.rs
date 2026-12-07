@@ -330,6 +330,9 @@ mod sealed {
     /// itself for a native integer or an array of limbs, and the array of a heap storage.
     type Inline: UintCore;
 
+    /// Whether arithmetic over this storage may place working space on the heap.
+    const HEAP: bool = false;
+
     /// Lends the value, as its inline storage.
     fn inline(&self, token: Token) -> &Self::Inline;
 
@@ -753,6 +756,9 @@ mod sealed {
     /// [`UintCore::Inline`]. Its magnitude is an unsigned storage, so generic code can compute
     /// the magnitude of a lent value without a storage of its own.
     type Inline: IntCore<Magnitude: UintCore>;
+
+    /// Whether arithmetic over this storage may place working space on the heap.
+    const HEAP: bool = false;
 
     /// Lends the value, as its inline storage.
     fn inline(&self, token: Token) -> &Self::Inline;
@@ -1641,8 +1647,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
-        unsigned::$lower::overflowing_mul_bits(self, rhs, bits)
+      fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
+        unsigned::$lower::overflowing_mul_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
@@ -1661,8 +1667,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn carrying_mul_bits(&self, rhs: &Self, carry: &Self, bits: u32, _: Token) -> (Self, Self) {
-        unsigned::$lower::carrying_mul_bits(self, rhs, carry, bits)
+      fn carrying_mul_bits(&self, rhs: &Self, carry: &Self, bits: u32, token: Token) -> (Self, Self) {
+        unsigned::$lower::carrying_mul_bits_at(self, rhs, carry, bits, token.place())
       }
 
       #[inline]
@@ -1672,9 +1678,9 @@ macro_rules! array_storage {
         carry: &Self,
         add: &Self,
         bits: u32,
-        _: Token,
+        token: Token,
       ) -> (Self, Self) {
-        unsigned::$lower::carrying_mul_add_bits(self, rhs, carry, add, bits)
+        unsigned::$lower::carrying_mul_add_bits_at(self, rhs, carry, add, bits, token.place())
       }
 
       #[inline]
@@ -1683,38 +1689,43 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn div_rem_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        unsigned::$lower::div_rem_bits(self, rhs, bits)
+      fn div_rem_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, Self, bool)> {
+        unsigned::$lower::div_rem_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_rem_euclid_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        unsigned::$lower::div_rem_euclid_bits(self, rhs, bits)
+      fn div_rem_euclid_bits(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        token: Token,
+      ) -> Option<(Self, Self, bool)> {
+        unsigned::$lower::div_rem_euclid_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_floor_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        unsigned::$lower::div_floor_bits(self, rhs, bits)
+      fn div_floor_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
+        unsigned::$lower::div_floor_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_ceil_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        unsigned::$lower::div_ceil_bits(self, rhs, bits)
+      fn div_ceil_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
+        unsigned::$lower::div_ceil_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        unsigned::$lower::next_multiple_of_bits(self, rhs, bits)
+      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
+        unsigned::$lower::next_multiple_of_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        unsigned::$lower::checked_div_exact_bits(self, rhs, bits)
+      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+        unsigned::$lower::checked_div_exact_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn overflowing_pow_bits(&self, exp: u32, bits: u32, _: Token) -> (Self, bool) {
-        unsigned::$lower::overflowing_pow_bits(self, exp, bits)
+      fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool) {
+        unsigned::$lower::overflowing_pow_bits_at(self, exp, bits, token.place())
       }
 
       #[inline]
@@ -1753,8 +1764,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn is_multiple_of(&self, rhs: &Self, _: Token) -> bool {
-        unsigned::$lower::is_multiple_of(self, rhs)
+      fn is_multiple_of(&self, rhs: &Self, token: Token) -> bool {
+        unsigned::$lower::is_multiple_of_at(self, rhs, token.place())
       }
 
       #[inline]
@@ -2132,8 +2143,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
-        signed::$upper::overflowing_mul_bits(self, rhs, bits)
+      fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
+        signed::$upper::overflowing_mul_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
@@ -2157,9 +2168,9 @@ macro_rules! array_storage {
         rhs: &Self,
         carry: &Self,
         bits: u32,
-        _: Token,
+        token: Token,
       ) -> (Self::Magnitude, Self::Inline) {
-        signed::$upper::carrying_mul_bits(self, rhs, carry, bits)
+        signed::$upper::carrying_mul_bits_at(self, rhs, carry, bits, token.place())
       }
 
       #[inline]
@@ -2169,9 +2180,9 @@ macro_rules! array_storage {
         carry: &Self,
         add: &Self,
         bits: u32,
-        _: Token,
+        token: Token,
       ) -> (Self::Magnitude, Self::Inline) {
-        signed::$upper::carrying_mul_add_bits(self, rhs, carry, add, bits)
+        signed::$upper::carrying_mul_add_bits_at(self, rhs, carry, add, bits, token.place())
       }
 
       #[inline]
@@ -2190,38 +2201,43 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn div_rem_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        signed::$upper::div_rem_bits(self, rhs, bits)
+      fn div_rem_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, Self, bool)> {
+        signed::$upper::div_rem_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_rem_euclid_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        signed::$upper::div_rem_euclid_bits(self, rhs, bits)
+      fn div_rem_euclid_bits(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        token: Token,
+      ) -> Option<(Self, Self, bool)> {
+        signed::$upper::div_rem_euclid_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_floor_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        signed::$upper::div_floor_bits(self, rhs, bits)
+      fn div_floor_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
+        signed::$upper::div_floor_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_ceil_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        signed::$upper::div_ceil_bits(self, rhs, bits)
+      fn div_ceil_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
+        signed::$upper::div_ceil_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        signed::$upper::next_multiple_of_bits(self, rhs, bits)
+      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
+        signed::$upper::next_multiple_of_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        signed::$upper::checked_div_exact_bits(self, rhs, bits)
+      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+        signed::$upper::checked_div_exact_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn overflowing_pow_bits(&self, exp: u32, bits: u32, _: Token) -> (Self, bool) {
-        signed::$upper::overflowing_pow_bits(self, exp, bits)
+      fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool) {
+        signed::$upper::overflowing_pow_bits_at(self, exp, bits, token.place())
       }
 
       #[inline]

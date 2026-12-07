@@ -574,7 +574,11 @@ macro_rules! limb_layer_tests {
         if n >= 1 {
           assert!(square_need(n, THRESHOLDS) <= bound, "{n} limbs");
         }
-        assert!(bound <= widening_mul_arrays(n) * n, "{n} limbs");
+        assert!(bound <= widening_mul_fast_arrays(n) * n, "{n} limbs");
+        assert!(
+          widening_mul_shell_bound(n) <= widening_mul_arrays(n) * n,
+          "{n} limbs"
+        );
         let ovf_bound = overflowing_mul_bound(n, THRESHOLDS);
         if n >= k {
           let mut ovf_largest = largest.max(low_product_need(n, THRESHOLDS));
@@ -583,9 +587,18 @@ macro_rules! limb_layer_tests {
           }
           assert!(ovf_largest <= ovf_bound, "{n} limbs");
         }
-        assert!(ovf_bound <= overflowing_mul_arrays(n) * n, "{n} limbs");
+        assert!(ovf_bound <= overflowing_mul_fast_arrays(n) * n, "{n} limbs");
         assert!(
-          overflowing_pow_bound(n, THRESHOLDS) <= overflowing_pow_arrays(n) * n,
+          overflowing_mul_shell_bound(n) <= overflowing_mul_arrays(n) * n,
+          "{n} limbs"
+        );
+        assert!(
+          overflowing_pow_bound(n, THRESHOLDS) <= overflowing_pow_fast_arrays(n) * n,
+          "{n} limbs"
+        );
+        assert!(
+          overflowing_pow_bound(n, overflowing_pow_thresholds(n))
+            <= overflowing_pow_arrays(n) * n,
           "{n} limbs"
         );
       }
@@ -611,7 +624,11 @@ macro_rules! limb_layer_tests {
           "{n} limbs"
         );
         assert!(
-          product_bound(n, THRESHOLDS) <= widening_mul_arrays(n) * n,
+          product_bound(n, THRESHOLDS) <= widening_mul_fast_arrays(n) * n,
+          "{n} limbs"
+        );
+        assert!(
+          widening_mul_shell_bound(n) <= widening_mul_arrays(n) * n,
           "{n} limbs"
         );
         let ovf_bound = overflowing_mul_bound(n, THRESHOLDS);
@@ -620,7 +637,11 @@ macro_rules! limb_layer_tests {
           n + 1 + multiply_need(n / 2, n + 1 - n / 2, THRESHOLDS) <= ovf_bound,
           "{n} limbs"
         );
-        assert!(ovf_bound <= overflowing_mul_arrays(n) * n, "{n} limbs");
+        assert!(ovf_bound <= overflowing_mul_fast_arrays(n) * n, "{n} limbs");
+        assert!(
+          overflowing_mul_shell_bound(n) <= overflowing_mul_arrays(n) * n,
+          "{n} limbs"
+        );
       }
     }
 
@@ -1915,7 +1936,10 @@ macro_rules! limb_layer_tests {
     #[test]
     fn short_operands_of_a_wide_storage() {
       let half = LOCAL_LIMBS / 2;
-      let mut lengths = vec![(2, 2), (3, 2), (half, half - 1), (half, half)];
+      let mut lengths = vec![(2, 2), (3, 2)];
+      if half >= 2 {
+        lengths.extend([(half, half - 1), (half, half)]);
+      }
       if !cfg!(miri) {
         lengths.extend([(512, 2), (512, 511), (512, 512)]);
       }

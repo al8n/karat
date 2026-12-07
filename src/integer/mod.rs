@@ -156,15 +156,18 @@ mod traits;
 /// The limbs live in the allocation, and each result where its operation puts it. In a `Box`, an
 /// operator on two references allocates its result, and an operator with an owned operand stores
 /// its result in the allocation of that operand, the left one of two, so `a + b` reuses the
-/// allocation of `a` and frees that of `b`. A method builds only the integers that it returns, and
-/// none when it returns `None` or an error, and one that takes its integer by value, as the casts
-/// between the signs and [`from_be`](crate::IntegerByteOrder::from_be) do, stores its result in
-/// that allocation. The casts, such as `checked_cast` and `widen`, are the exception: they build
-/// their target from the words of the source, so a cast into a heap storage allocates its target,
-/// also from a source of the same type, and frees a source given by value.
+/// allocation of `a` and frees that of `b`. A method builds only the integers that it returns,
+/// none when it returns `None` or an error, and — when `std` or `alloc` is enabled — at most one
+/// temporary block of working space when its bound exceeds [`WORK_STACK`](crate::WORK_STACK), which
+/// it frees before returning (see [Working space](crate#working-space)); one that takes its integer
+/// by value, as the casts between the signs and [`from_be`](crate::IntegerByteOrder::from_be) do,
+/// stores its result in that allocation. The casts, such as `checked_cast` and `widen`, are the
+/// exception: they build their target from the words of the source, so a cast into a heap storage
+/// allocates its target, also from a source of the same type, and frees a source given by value.
 /// [`carrying_mul`](crate::UnsignedFixedInteger::carrying_mul) builds the two integers that it
-/// returns, and [`widening_mul`](Self::widening_mul) allocates nothing, since its product is in the
-/// default storage of its width, which is inline. `Sum` and `Product` of values store their result
+/// returns, and [`widening_mul`](Self::widening_mul) returns an inline integer in the default
+/// storage of its width (using heap working space only above [`WORK_STACK`](crate::WORK_STACK) with
+/// `std` or `alloc`). `Sum` and `Product` of values store their result
 /// in the allocation of the first item, and of no item a new allocation, and those of references
 /// allocate it. A compound assignment, as in `total += &a`,
 /// [`set_bit`](crate::IntegerBits::set_bit) and `clone_from` store in the allocation of their
@@ -174,10 +177,12 @@ mod traits;
 /// heap storage of any widths and signs, and the functions of the cast traits take a borrowed
 /// source, as in `u256::widen_from(&x)`, which copies the limbs and leaves `x` whole.
 ///
-/// Each operation computes in arrays on the stack before it stores, as on the inline storage of the
-/// same width, so a heap storage keeps the value off the stack, and not the working space of an
-/// operation: the square root of a 65536-bit integer takes about 100 KiB of stack in an optimized
-/// build.
+/// Results cross the stack by value, and operations whose working space is not moved under the
+/// [working-space policy](crate#working-space) — such as [`isqrt`](Self::isqrt), roots, logarithms,
+/// and text formatting — compute on the stack: the square root of a 65536-bit integer takes about
+/// 100 KiB of stack in an optimized build. Multiplication, division, remainder, and exponentiation
+/// move working space above [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is
+/// enabled (see [Working space](crate#working-space)).
 ///
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
@@ -884,8 +889,9 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `Int<U7, i8>` and [`i256`](crate::i256) for `Int<U256, [u64; 4]>`. The type has the size,
 /// alignment and ABI of `Repr`, and as for [`Uint`], each storage gives a distinct type. With the
 /// `std` or the `alloc` feature, `Repr` can also be an array of limbs in a `Box`, an `Rc` or an
-/// `Arc`, and with the `triomphe` feature in a `triomphe::Arc`, as for `Uint`, whose section
-/// [Heap storages](Uint#heap-storages) applies to `Int` as well.
+/// `Arc`, and with the `triomphe` feature in a `triomphe::Arc`, as for `Uint`, whose sections
+/// [Heap storages](Uint#heap-storages) and [Working space](crate#working-space) apply to `Int` as
+/// well.
 ///
 /// As for [`Uint`], in a native integer [`new`](Self::new) and [`try_new`](Self::try_new) create a
 /// value and [`value`](Self::value) returns it, and in an array [`from_limbs`](Self::from_limbs)
