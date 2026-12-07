@@ -30,7 +30,7 @@ use core::{
   str::FromStr,
 };
 
-use typenum::{IsGreater, NonZero, True, U1};
+use typenum::{IsGreater, IsNotEqual, NonZero, True, U1};
 
 pub(super) use sealed::Sealed;
 
@@ -816,17 +816,21 @@ pub trait UncheckedOps: Sealed + Sized {
 }
 
 /// The power, the Euclidean, rounded and exact division, the next multiple, the roots, the
-/// logarithms, the midpoint and the absolute difference: the integer functions of the native
-/// integers that have no overflow prefix.
+/// logarithms, the midpoint, the absolute difference, the greatest common divisor and the least
+/// common multiple: the integer functions without an overflow prefix.
 ///
 /// [`Uint`] and [`Int`] implement it for every storage, with the results of the inherent
 /// `const fn`s of the same names, which a concrete type reaches without this trait, also in
 /// constant contexts. Generic code, such as code over `B: BitWidth`, calls the methods with this
-/// trait in scope. The checked roots and logarithms are here, beside the methods that panic where
-/// they return `None`; the checked forms of the operations whose result can be outside the range of
-/// the type, such as [`checked_next_multiple_of`](CheckedOps::checked_next_multiple_of) and
+/// trait in scope. [`checked_lcm`](Self::checked_lcm) and the checked roots and logarithms are
+/// here, beside the methods that panic where they return `None` (`checked_lcm` returns
+/// [`Magnitude`](Self::Magnitude), which [`CheckedOps`] does not have); the checked forms of the
+/// other operations whose result can be outside the range of the type, such as
+/// [`checked_next_multiple_of`](CheckedOps::checked_next_multiple_of) and
 /// [`checked_div_exact`](CheckedOps::checked_div_exact), are in [`CheckedOps`], with the other
-/// forms of the power, the division and the remainder in the other families.
+/// forms of the power, the division and the remainder in the other families. [`gcd`](Self::gcd),
+/// [`lcm`](Self::lcm) and [`checked_lcm`](Self::checked_lcm) run in variable time; for secret
+/// values, use a constant-time crate such as `crypto-bigint`.
 ///
 /// ```
 /// use numo::{BitWidth, Int, IntegerMath, Uint, i7, u7};
@@ -848,16 +852,64 @@ pub trait UncheckedOps: Sealed + Sized {
 /// assert_eq!(i7::new(-7).midpoint(&i7::new(2)), i7::new(-2));
 /// assert_eq!(u7::new(100).isqrt(), u7::new(10));
 /// assert_eq!(u7::new(9).div_exact(&u7::new(3)), Some(u7::new(3)));
+/// assert_eq!(u7::new(12).gcd(&u7::new(42)), u7::new(6));
+/// assert_eq!(u7::new(12).lcm(&u7::new(42)), u7::new(84));
+/// assert_eq!(u7::new(42).checked_lcm(&u7::new(20)), None);
+/// assert_eq!(i7::MIN.gcd(&i7::ZERO), u7::new(64));
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait IntegerMath: Sealed + Sized {
-  /// The type of [`abs_diff`](Self::abs_diff), the unsigned integer of the same width: `Self` for
-  /// `Uint`, and for `Int` the `Uint` of the same width in a storage of the same size, which is
-  /// also [`SignedFixedInteger::Unsigned`].
+  /// The type of [`abs_diff`](Self::abs_diff), [`gcd`](Self::gcd), [`lcm`](Self::lcm) and
+  /// [`checked_lcm`](Self::checked_lcm), the unsigned integer of the same width: `Self` for `Uint`,
+  /// and for `Int` the `Uint` of the same width in a storage of the same size, which is also
+  /// [`SignedFixedInteger::Unsigned`].
   type Magnitude;
 
   integer_math_table!(trait_items![]);
+}
+
+/// The extended greatest common divisor and its Euclidean Bézout coefficients.
+///
+/// [`Int`] implements it at every width and for every storage, and [`Uint`] implements it at every
+/// width except one bit (`Bits != 1`) and for every storage, with the results of the inherent
+/// `const fn` of the same name on inline storages. At one bit [`Int`] holds only `-1` and `0` and
+/// cannot represent the coefficient `+1` of `(1, 0)` on `Uint<U1>`, whereas zero bits hold only
+/// `(0, 0) -> (0, 0, 0)` and `Int<U1>` holds only `-1` and `0`.
+///
+/// Over the integers, `(gcd, x, y)` satisfies `gcd = self * x + other * y`: `(0, 0)` gives
+/// `(0, 0, 0)`, `(a, 0)` gives `(|a|, signum(a), 0)`, `(0, b)` gives `(|b|, 0, signum(b))`, and
+/// equal non-zero magnitudes give `(|a|, 0, signum(b))`; otherwise `2 * |x| * gcd <= |other|` and
+/// `2 * |y| * gcd <= |self|` (or the coefficient has magnitude `1`), with [`Int`] computing on the
+/// magnitudes and giving each coefficient the sign of its operand.
+///
+/// Runs in variable time, branching on operand magnitudes; for secret values, use a constant-time
+/// crate such as `crypto-bigint`.
+///
+/// ```
+/// use numo::{ExtendedGcd, i7};
+///
+/// // The Bezout coefficients of two values of any width, through the trait.
+/// fn bezout<T: ExtendedGcd>(a: &T, b: &T) -> (T::Magnitude, T::Coefficient, T::Coefficient) {
+///   a.extended_gcd(b)
+/// }
+///
+/// let (g, x, y) = bezout(&i7::new(12), &i7::new(42));
+/// assert_eq!((g.value(), x, y), (6, i7::new(-3), i7::new(1)));
+/// ```
+///
+/// This trait is sealed and cannot be implemented outside this crate.
+pub trait ExtendedGcd: IntegerMath {
+  /// The signed integer of the same width: `Self` for `Int`, and for `Uint` the `Int` of the same
+  /// width in a storage of the same size.
+  type Coefficient;
+
+  /// Extended greatest common divisor: `(gcd, x, y)` with `gcd = self * x + other * y` over the
+  /// integers, where `x` and `y` are the Euclidean Bézout coefficients.
+  #[doc(alias = "gcd_extended")]
+  #[doc(alias = "xgcd")]
+  #[must_use]
+  fn extended_gcd(&self, other: &Self) -> (Self::Magnitude, Self::Coefficient, Self::Coefficient);
 }
 
 /// The functions of [`Uint`] alone that have no overflow prefix: `is_multiple_of`,
@@ -1777,6 +1829,18 @@ impl<B: FitsBits<R>, R: IntRepr> IntegerMath for Int<B, R> {
   type Magnitude = Uint<B, <R as IntRepr>::Unsigned>;
 
   integer_math_table!(generic_items![]);
+}
+
+impl<B: FitsBits<R> + IsNotEqual<U1, Output = True>, R: UintRepr> ExtendedGcd for Uint<B, R> {
+  type Coefficient = Int<B, <R as UintRepr>::Signed>;
+
+  extended_gcd_table!(Uint, generic_items![]);
+}
+
+impl<B: FitsBits<R>, R: IntRepr> ExtendedGcd for Int<B, R> {
+  type Coefficient = Self;
+
+  extended_gcd_table!(Int, generic_items![]);
 }
 
 impl<B: FitsBits<R>, R: UintRepr> UnsignedMath for Uint<B, R> {

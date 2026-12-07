@@ -168,6 +168,53 @@ macro_rules! core_tests {
         }
       }
 
+      #[test]
+      fn gcd_and_lcm() {
+        use num_integer::Integer;
+
+        let samples = bigint::thin(samples());
+        for &a in &samples {
+          let big_a = BigInt::from(a);
+          for &b in &samples {
+            let big_b = BigInt::from(b);
+            let expected_gcd = big_a.magnitude().gcd(big_b.magnitude());
+            assert_eq!(
+              BigInt::from(native::gcd(a, b)),
+              BigInt::from(expected_gcd.clone()),
+              "gcd({a}, {b})"
+            );
+            let expected_ext = if big_a == BigInt::ZERO && big_b == BigInt::ZERO {
+              (BigInt::ZERO, BigInt::ZERO, BigInt::ZERO)
+            } else {
+              let bezout = big_a.extended_gcd(&big_b);
+              assert_eq!(&big_a * &bezout.x + &big_b * &bezout.y, bezout.gcd);
+              (bezout.gcd, bezout.x, bezout.y)
+            };
+            let (eg, ex, ey) = native::extended_gcd(a, b);
+            assert_eq!(
+              (BigInt::from(eg), BigInt::from(ex), BigInt::from(ey)),
+              expected_ext,
+              "extended_gcd({a}, {b})"
+            );
+            let exact_lcm = BigInt::from(big_a.magnitude().lcm(big_b.magnitude()));
+            for bits in [0, 1, <$int>::BITS - 1, <$int>::BITS] {
+              let fits = core_tests!(@fits_width $sign a, bits)
+                && core_tests!(@fits_width $sign b, bits);
+              if !fits {
+                continue;
+              }
+              let max = bigint::max(bits, false);
+              let expected = (exact_lcm <= max).then_some(exact_lcm.clone());
+              assert_eq!(
+                native::checked_lcm_bits(a, b, bits).map(BigInt::from),
+                expected,
+                "lcm({a}, {b}) in {bits} bits"
+              );
+            }
+          }
+        }
+      }
+
       core_tests!(@sign_tests $sign $int);
     }
   )+};
@@ -263,6 +310,13 @@ macro_rules! core_tests {
   };
   (@to_u128 unsigned $a:ident) => {
     $a as u128
+  };
+
+  (@fits_width signed $a:ident, $bits:ident) => {
+    native::fits_bits($a, $bits)
+  };
+  (@fits_width unsigned $a:ident, $bits:ident) => {
+    native::fits_bits($a, $bits)
   };
 
   // 128-bit values at and beyond the limits of every narrower type.
@@ -1277,6 +1331,45 @@ mod arithmetic_bits {
       let exact =
         division.and_then(|(quotient, remainder)| (remainder == 0).then_some(quotient as $uint));
       assert_eq!(int::$uint::checked_div_exact_bits(x, y, bits), exact);
+      let bezout_oracle = |lhs: i128, rhs: i128| {
+        use num_integer::Integer;
+        if lhs == 0 && rhs == 0 {
+          return (0i128, 0i128, 0i128);
+        }
+        if bits <= 8 {
+          let m = lhs.abs().max(rhs.abs());
+          let trial_g = (1..=m)
+            .rev()
+            .find(|&d| lhs % d == 0 && rhs % d == 0)
+            .expect("1 divides");
+          let ext = lhs.extended_gcd(&rhs);
+          assert_eq!(ext.gcd, trial_g);
+          assert_eq!(lhs * ext.x + rhs * ext.y, trial_g);
+          return (ext.gcd, ext.x, ext.y);
+        }
+        let ext = lhs.extended_gcd(&rhs);
+        (ext.gcd, ext.x, ext.y)
+      };
+      let (ug, ux, uy) = bezout_oracle(a, b);
+      assert_eq!(int::$uint::gcd(x, y), ug as $uint);
+      let max_u = (1u128 << bits) - 1;
+      let exact_ulcm = if a == 0 || b == 0 {
+        0
+      } else {
+        (a as u128 / ug as u128) * (b as u128)
+      };
+      assert_eq!(
+        int::$uint::checked_lcm_bits(x, y, bits),
+        (exact_ulcm <= max_u).then_some(exact_ulcm as $uint)
+      );
+      assert_eq!(
+        int::$uint::extended_gcd(x, y),
+        (ug as $uint, ux as $int, uy as $int)
+      );
+      if bits != 1 {
+        assert!(int::$int::fits_bits(ux as $int, bits));
+        assert!(int::$int::fits_bits(uy as $int, bits));
+      }
 
       let (a, b) = (bigint::to_signed($a, bits), bigint::to_signed($b, bits));
       let (x, y) = (a as $int, b as $int);
@@ -1292,6 +1385,23 @@ mod arithmetic_bits {
         a.checked_ilog(b),
         "log({a}) to the base {b}"
       );
+      let (sg, sx, sy) = bezout_oracle(a, b);
+      assert_eq!(int::$int::gcd(x, y), sg as $uint);
+      let exact_slcm = if a == 0 || b == 0 {
+        0
+      } else {
+        (a.unsigned_abs() / sg as u128) * b.unsigned_abs()
+      };
+      assert_eq!(
+        int::$int::checked_lcm_bits(x, y, bits),
+        (exact_slcm <= max_u).then_some(exact_slcm as $uint)
+      );
+      assert_eq!(
+        int::$int::extended_gcd(x, y),
+        (sg as $uint, sx as $int, sy as $int)
+      );
+      assert!(int::$int::fits_bits(sx as $int, bits));
+      assert!(int::$int::fits_bits(sy as $int, bits));
       if b == 0 {
         assert_eq!(int::$int::div_rem_bits(x, y, bits), None);
         assert_eq!(int::$int::div_rem_euclid_bits(x, y, bits), None);

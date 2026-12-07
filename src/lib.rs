@@ -212,7 +212,9 @@
 //! addition, subtraction, multiplication, negation, division, remainder and exponentiation in the
 //! `checked_*`, `wrapping_*`, `overflowing_*`, `saturating_*` and `strict_*` forms that the native
 //! integers have, the Euclidean, rounded and exact division, the next multiple, the square root
-//! and the root of any degree, the logarithms, the midpoint and the absolute difference,
+//! and the root of any degree, the logarithms, the midpoint, the absolute difference, the greatest
+//! common divisor, the least common multiple and its checked form, and (for `Uint` except at one
+//! bit) the extended greatest common divisor,
 //! `carrying_mul` and `carrying_mul_add`, the low and the high half of `self * rhs + carry + add`,
 //! whose low half for `Int` is the `Uint` of the same width, `carrying_add`, `borrowing_sub`,
 //! `is_multiple_of` and the next power of two for `Uint`, `abs` and its forms, `unsigned_abs`,
@@ -262,15 +264,17 @@
 //! which a generic `const fn` can read.
 //! [`UnsignedFixedInteger`] and [`SignedFixedInteger`] have the methods of each sign, the families
 //! [`OverflowingOps`], [`CheckedOps`], [`WrappingOps`], [`SaturatingOps`], [`StrictOps`] and
-//! [`UncheckedOps`] the arithmetic, [`IntegerMath`], [`UnsignedMath`] and [`SignedMath`] the
-//! functions without an overflow prefix, [`IntegerBits`], [`UnsignedBits`] and [`SignedBits`] the
+//! [`UncheckedOps`] the arithmetic, [`IntegerMath`], [`ExtendedGcd`], [`UnsignedMath`] and
+//! [`SignedMath`] the functions without an overflow prefix, [`IntegerBits`], [`UnsignedBits`] and
+//! [`SignedBits`] the
 //! bit operations, [`IntegerBytes`], [`ByteArray`], [`FromByteArray`] and [`IntegerByteOrder`] the
 //! bytes, [`CheckedCastFrom`], [`BoundedCastFrom`], [`WidenFrom`] and [`TruncateFrom`], which the
 //! target implements, the casts, also those with the native integers and the non-zero integers,
 //! [`IntegerFloat`] the conversions with the floats, and [`NativeInteger`], [`ArrayInteger`] and
 //! [`FromLimbs`] the construction of each kind. The bound `B: BitWidth` gives `Uint<B>` and
 //! `Int<B>` [`FixedInteger`], [`IntegerAssign`] and [`ConstFixedInteger`], the sign traits, the
-//! families, the math traits, the bit traits, [`IntegerBytes`], the casts and [`IntegerFloat`];
+//! families, the math traits ([`ExtendedGcd`] for `Int<B>` at every width and for `Uint<B>` except
+//! at one bit), the bit traits, [`IntegerBytes`], the casts and [`IntegerFloat`];
 //! [`IntegerOne`] and [`ConstIntegerOne`] with a width that holds one; and [`IntegerByteOrder`]
 //! with `B: WholeBytes`. The trait methods are not `const`, so constant contexts call the inherent
 //! `const fn`s, which a concrete type reaches without importing a trait.
@@ -312,6 +316,7 @@
 //! assert_eq!(SMALL / u7::new(7), u7::new(14));
 //! assert_eq!(SMALL.checked_rem(&u7::ZERO), None);
 //! assert_eq!(SMALL.isqrt(), u7::new(10));
+//! assert_eq!(SMALL.gcd(&u7::new(42)), u7::new(2));
 //!
 //! // The bits of 7 bits: 100 is `0b110_0100`.
 //! assert_eq!(SMALL.count_ones(), 3);
@@ -396,16 +401,17 @@
 //!
 //! # Working space
 //!
-//! Wide-integer multiplication, division, remainder, and exponentiation allocate working space
+//! Wide-integer multiplication, division, remainder, exponentiation, greatest common divisor,
+//! least common multiple, and extended greatest common divisor allocate working space
 //! ("scratch" and "working space" refer to the same temporary buffers) on the heap when a closed
 //! byte bound exceeds [`WORK_STACK`], `std` or `alloc` is enabled, and either the call is on a
 //! heap storage (`Box`, `Rc`, `Arc`, or `triomphe::Arc`) or the `small-stack` feature is enabled
 //! for an operator, trait, or non-`const` `widening_mul` call on an inline array storage `[L; N]`.
 //! At most one temporary block is allocated per call and freed before returning (including on
-//! `None` or unwinding), while short operands whose need fits in a local stack buffer of at most
-//! 1024 bytes (capped at `WORK_STACK`) allocate nothing. An allocation failure ends as an
-//! allocation of the standard collections does: the program aborts where it links the standard
-//! library, and panics where it does not.
+//! `None`, before `lcm`'s overflow panic, or on unwinding), while short operands whose need fits
+//! in a local stack buffer of at most 1024 bytes (capped at `WORK_STACK`) allocate nothing. An
+//! allocation failure ends as an allocation of the standard collections does: the program aborts
+//! where it links the standard library, and panics where it does not.
 //!
 //! Without `std` or `alloc` (including with `triomphe` alone), and for inherent `const fn`s, native
 //! integers, and decimals, working space stays on the stack; above the stack budget (`WORK_STACK`,
@@ -447,6 +453,8 @@
 //! | `carrying_mul`, `carrying_mul_add`, non-`const` `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
 //! | `pow`, `overflowing_pow`, `checked_pow` | 7 arrays (plain fallback: 4) | 1 | never (up to 65536 bits) | from 2048 bits |
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
+//! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
+//! | `extended_gcd` | 5 arrays (6 from 32 limbs; 0 up to 128 bits) | 3 | never (up to 65536 bits) | above 1600 bits |
 //!
 //! # `typenum`
 //!
@@ -620,12 +628,13 @@ pub use decimal::{
 };
 pub use integer::{
   ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
-  ConstIntegerOne, ConstNonZeroLimits, FixedInteger, FixedNonZero, FromByteArray, FromFloatError,
-  FromLimbs, Int, IntegerAssign, IntegerBits, IntegerByteOrder, IntegerBytes, IntegerFloat,
-  IntegerMath, IntegerNonZero, IntegerOne, NativeInteger, NonZeroInt, NonZeroLimits, NonZeroOf,
-  NonZeroUint, OverflowingOps, SaturatingOps, SignedBits, SignedFixedInteger, SignedMath,
-  SignedNonZero, StrictOps, TruncateFrom, TryNewError, Uint, UncheckedOps, UnsignedBits,
-  UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WidenFrom, WrappingOps,
+  ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FixedInteger, FixedNonZero, FromByteArray,
+  FromFloatError, FromLimbs, Int, IntegerAssign, IntegerBits, IntegerByteOrder, IntegerBytes,
+  IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, NativeInteger, NonZeroInt, NonZeroLimits,
+  NonZeroOf, NonZeroUint, OverflowingOps, SaturatingOps, SignedBits, SignedFixedInteger,
+  SignedMath, SignedNonZero, StrictOps, TruncateFrom, TryNewError, Uint, UncheckedOps,
+  UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WidenFrom,
+  WrappingOps,
 };
 pub use layout::{
   DigitCount, DivIntermediate, FitsDigits, InlineStorage, Layout, MutableStorage, Pick, Storage,

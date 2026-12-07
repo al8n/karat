@@ -932,7 +932,8 @@ macro_rules! int_wide_table {
 
 /// Passes the integer functions of `Uint` and `Int` that have no overflow prefix to `$callback`,
 /// after the tokens of `$args`: the power, the Euclidean, rounded and exact division, the next
-/// multiple, the roots, the logarithms, the midpoint and the absolute difference.
+/// multiple, the roots, the logarithms, the midpoint, the absolute difference, the greatest common
+/// divisor and the least common multiple.
 macro_rules! integer_math_table {
   ($callback:ident! $args:tt) => {
     $callback! { $args
@@ -1168,6 +1169,111 @@ macro_rules! integer_math_table {
       /// holds it: `Self` for `Uint`, and for `Int` the `Uint` of the same width in a storage of
       /// the same size.
       fn abs_diff(&self, other: &Self) -> Self::Magnitude = prim unsigned abs_diff(self, other);
+
+      /// Greatest common divisor: the largest non-negative integer that divides both `self` and
+      /// `other`, as the unsigned integer of the same width, which holds it (`Self` for `Uint`,
+      /// and for `Int` the `Uint` of the same width in a storage of the same size, including
+      /// `|MIN|` for `(MIN, MIN)` and `(MIN, 0)`). Returns zero when both operands are zero, and
+      /// `|other|` or `|self|` when one operand is zero.
+      ///
+      /// Runs in variable time, branching on operand magnitudes and trailing zeros; for secret
+      /// values, use a constant-time crate such as `crypto-bigint`.
+      fn gcd(&self, other: &Self) -> Self::Magnitude = prim unsigned gcd(self, other);
+
+      /// Checked least common multiple: the smallest non-negative multiple of both `|self|` and
+      /// `|other|`, as the unsigned integer of the same width (`Self` for `Uint`, and for `Int`
+      /// the `Uint` of the same width in a storage of the same size), or `None` if it exceeds
+      /// `2^Bits - 1`. Returns `Some(0)` when either operand is zero.
+      ///
+      /// Runs in variable time; for secret values, use a constant-time crate such as
+      /// `crypto-bigint`.
+      fn checked_lcm(&self, other: &Self) -> Option<cast_other!($args, Magnitude)>
+        = prim storage checked_lcm_bits(self, other; Self::BITS) as lcm {
+          match lcm {
+            Some(lcm) => Some(Uint::wrap(lcm)),
+            None => None,
+          }
+        }
+
+      /// Least common multiple: the smallest non-negative multiple of both `|self|` and `|other|`,
+      /// as the unsigned integer of the same width (`Self` for `Uint`, and for `Int` the `Uint` of
+      /// the same width in a storage of the same size), or zero when either operand is zero.
+      ///
+      /// Runs in variable time; for secret values, use a constant-time crate such as
+      /// `crypto-bigint`.
+      ///
+      /// # Panics
+      ///
+      /// Panics if the least common multiple exceeds `2^Bits - 1`, in every build, regardless of
+      /// `overflow-checks`, unlike [`pow`](Self::pow), because a wrapped least common multiple is a
+      /// multiple of neither operand; panics with the overflow message of native multiplication,
+      /// after freeing any temporary heap working space, while
+      /// [`checked_lcm`](Self::checked_lcm) returns `None` instead.
+      #[track_caller]
+      fn lcm(&self, other: &Self) -> cast_other!($args, Magnitude) {
+        match self.checked_lcm(other) {
+          Some(lcm) => lcm,
+          None => $crate::integer::arithmetic::overflow::mul(),
+        }
+      }
+    }
+  };
+}
+
+/// Passes `extended_gcd` of `Uint` or `Int` to `$callback`, after the tokens of `$args`. The
+/// signed coefficients of `Uint` are the `Int` of the same width and storage size, which an
+/// inherent block passes last in `$args`, and the greatest common divisor of `Int` is the `Uint`
+/// of the same width and storage size, passed last in the same way, for `cast_other!`.
+macro_rules! extended_gcd_table {
+  (Uint, $callback:ident! $args:tt) => {
+    $callback! { $args
+      /// Extended greatest common divisor: `(gcd, x, y)` with `gcd = self * x + other * y` over
+      /// the integers, where `x` and `y` are the Euclidean Bézout coefficients as the
+      /// [`Int`](crate::Int) of the same width in a storage of the same size.
+      ///
+      /// Returns `(0, 0, 0)` when both operands are zero, `(self, 1, 0)` when `other` is zero,
+      /// `(other, 0, 1)` when `self` is zero, and `(self, 0, 1)` when `self` and `other` are equal
+      /// and non-zero; otherwise `2 * |x| * gcd <= other` and `2 * |y| * gcd <= self`, or the
+      /// coefficient is one in magnitude. Implemented from two bits and at zero bits (`Bits != 1`),
+      /// because at one bit [`Int`](crate::Int) holds only `-1` and `0` and cannot represent `+1`.
+      ///
+      /// Runs in variable time, branching on operand magnitudes; for secret values, use a
+      /// constant-time crate such as `crypto-bigint`.
+      #[doc(alias = "gcd_extended")]
+      #[doc(alias = "xgcd")]
+      fn extended_gcd(&self, other: &Self)
+        -> (Self, cast_other!($args, Coefficient), cast_other!($args, Coefficient))
+        = prim storage extended_gcd(self, other) as bezout {
+          match bezout {
+            (gcd, x, y) => (Self::of(gcd), Int::wrap(x), Int::wrap(y)),
+          }
+        }
+    }
+  };
+  (Int, $callback:ident! $args:tt) => {
+    $callback! { $args
+      /// Extended greatest common divisor: `(gcd, x, y)` with `gcd = self * x + other * y` over
+      /// the integers, where `gcd` is the [`Uint`](crate::Uint) of the same width in a storage of
+      /// the same size and `x` and `y` are the Euclidean Bézout coefficients in `Self`.
+      ///
+      /// Computed on the magnitudes, with each coefficient given the sign of its operand: returns
+      /// `(0, 0, 0)` when both operands are zero, `(|self|, signum(self), 0)` when `other` is
+      /// zero, `(|other|, 0, signum(other))` when `self` is zero, and
+      /// `(|self|, 0, signum(other))` when `|self| == |other|` and non-zero; otherwise
+      /// `2 * |x| * gcd <= |other|` and `2 * |y| * gcd <= |self|`, or the coefficient is one in
+      /// magnitude.
+      ///
+      /// Runs in variable time, branching on operand magnitudes; for secret values, use a
+      /// constant-time crate such as `crypto-bigint`.
+      #[doc(alias = "gcd_extended")]
+      #[doc(alias = "xgcd")]
+      fn extended_gcd(&self, other: &Self)
+        -> (cast_other!($args, Magnitude), Self, Self)
+        = prim storage extended_gcd(self, other) as bezout {
+          match bezout {
+            (gcd, x, y) => (Uint::wrap(gcd), Self::of(x), Self::of(y)),
+          }
+        }
     }
   };
 }

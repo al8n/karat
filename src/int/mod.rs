@@ -402,6 +402,87 @@ macro_rules! native {
         lhs.abs_diff(rhs)
       }
 
+      /// Greatest common divisor of `lhs` and `rhs`, by Stein's binary algorithm: `0` when both are
+      /// zero, and the other operand when one is zero.
+      pub(crate) const fn gcd(mut lhs: $uint, mut rhs: $uint) -> $uint {
+        if lhs == 0 {
+          return rhs;
+        }
+        if rhs == 0 {
+          return lhs;
+        }
+        let (za, zb) = (lhs.trailing_zeros(), rhs.trailing_zeros());
+        let shift = if za < zb { za } else { zb };
+        lhs >>= za;
+        rhs >>= zb;
+        while lhs != rhs {
+          if lhs < rhs {
+            (lhs, rhs) = (rhs, lhs);
+          }
+          lhs -= rhs;
+          lhs >>= lhs.trailing_zeros();
+        }
+        lhs << shift
+      }
+
+      /// Least common multiple of `lhs` and `rhs` if it is below `2^bits`, or `None` if it is
+      /// `2^bits` or more: `Some(0)` when either operand is zero. Requires `bits <= BITS` and both
+      /// values below `2^bits`.
+      pub(crate) const fn checked_lcm_bits(lhs: $uint, rhs: $uint, bits: u32) -> Option<$uint> {
+        if lhs == 0 || rhs == 0 {
+          return Some(0);
+        }
+        match (lhs / gcd(lhs, rhs)).checked_mul(rhs) {
+          Some(lcm) if fits_bits(lcm, bits) => Some(lcm),
+          _ => None,
+        }
+      }
+
+      /// Extended greatest common divisor `(gcd, x, y)` of `lhs` and `rhs`, by Euclid's algorithm
+      /// with magnitude cosequences and a subtraction fast path for quotients below 4: `(0, 0, 0)`
+      /// when both are zero, and `(a, 0, 1)` when `lhs == rhs == a > 0`.
+      pub(crate) const fn extended_gcd(lhs: $uint, rhs: $uint) -> ($uint, $int, $int) {
+        if lhs == 0 && rhs == 0 {
+          return (0, 0, 0);
+        }
+        let (mut a, mut b) = (lhs, rhs);
+        let (mut s0, mut s1): ($uint, $uint) = (1, 0);
+        let (mut t0, mut t1): ($uint, $uint) = (0, 1);
+        let mut even = true;
+        if a < b {
+          (a, b) = (b, a);
+          (s0, s1) = (s1, s0);
+          (t0, t1) = (t1, t0);
+          even = false;
+        }
+        while b != 0 {
+          let d1 = a - b;
+          let (q, r) = if d1 < b {
+            (1, d1)
+          } else {
+            let d2 = d1 - b;
+            if d2 < b {
+              (2, d2)
+            } else {
+              let d3 = d2 - b;
+              if d3 < b {
+                (3, d3)
+              } else {
+                (a / b, a % b)
+              }
+            }
+          };
+          a = b;
+          b = r;
+          (s0, s1) = (s1, s0 + q * s1);
+          (t0, t1) = (t1, t0 + q * t1);
+          even = !even;
+        }
+        let raw_x = if even { s0 } else { (0 as $uint).wrapping_sub(s0) };
+        let raw_y = if even { (0 as $uint).wrapping_sub(t0) } else { t0 };
+        (a, raw_x as $int, raw_y as $int)
+      }
+
       /// The smallest power of two at least `value`, wrapped to `bits` bits, and whether it is
       /// `2^bits` or more, as it is at zero bits, where the power of two of zero is one. Requires
       /// `bits <= BITS` and `value < 2^bits`.
@@ -1275,6 +1356,37 @@ macro_rules! native {
       #[inline]
       pub(crate) const fn abs_diff(lhs: $int, rhs: $int) -> $uint {
         lhs.abs_diff(rhs)
+      }
+
+      /// Greatest common divisor of `|lhs|` and `|rhs|` as an unsigned integer, which also holds
+      /// `|MIN|`: `0` when both are zero.
+      #[inline]
+      pub(crate) const fn gcd(lhs: $int, rhs: $int) -> $uint {
+        super::$uint::gcd(lhs.unsigned_abs(), rhs.unsigned_abs())
+      }
+
+      /// Least common multiple of `|lhs|` and `|rhs|` as an unsigned integer if it is below
+      /// `2^bits`, or `None` if it is `2^bits` or more: `Some(0)` when either operand is zero.
+      /// Requires `bits <= BITS` and both values within the range of `bits` bits.
+      #[inline]
+      pub(crate) const fn checked_lcm_bits(lhs: $int, rhs: $int, bits: u32) -> Option<$uint> {
+        super::$uint::checked_lcm_bits(lhs.unsigned_abs(), rhs.unsigned_abs(), bits)
+      }
+
+      /// Extended greatest common divisor `(gcd, x, y)` of `lhs` and `rhs`, with `gcd` unsigned
+      /// and `x` and `y` signed satisfying `gcd = lhs * x + rhs * y` (and `(0, 0, 0)` when both
+      /// operands are zero).
+      #[inline]
+      pub(crate) const fn extended_gcd(lhs: $int, rhs: $int) -> ($uint, $int, $int) {
+        let (gcd, mut x, mut y) =
+          super::$uint::extended_gcd(lhs.unsigned_abs(), rhs.unsigned_abs());
+        if lhs < 0 {
+          x = x.wrapping_neg();
+        }
+        if rhs < 0 {
+          y = y.wrapping_neg();
+        }
+        (gcd, x, y)
       }
 
       /// `!value`: every bit flipped, which keeps the copies of the sign, or zero for zero bits.

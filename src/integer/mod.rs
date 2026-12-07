@@ -14,14 +14,14 @@ pub use digits::UnsignedDigits;
 pub use error::{FromFloatError, TryNewError};
 pub use float::IntegerFloat;
 pub use traits::{
-  ArrayInteger, CheckedOps, ConstFixedInteger, ConstIntegerOne, ConstNonZeroLimits, FixedInteger,
-  FixedNonZero, FromLimbs, IntegerAssign, IntegerBits, IntegerMath, IntegerNonZero, IntegerOne,
-  NativeInteger, NonZeroLimits, NonZeroOf, OverflowingOps, SaturatingOps, SignedBits,
+  ArrayInteger, CheckedOps, ConstFixedInteger, ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd,
+  FixedInteger, FixedNonZero, FromLimbs, IntegerAssign, IntegerBits, IntegerMath, IntegerNonZero,
+  IntegerOne, NativeInteger, NonZeroLimits, NonZeroOf, OverflowingOps, SaturatingOps, SignedBits,
   SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, UncheckedOps, UnsignedBits,
   UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WrappingOps,
 };
 
-use typenum::{IsGreater, NonZero, True, U1};
+use typenum::{IsGreater, IsNotEqual, NonZero, True, U1};
 
 use crate::{
   int,
@@ -165,7 +165,8 @@ mod traits;
 /// exception: they build their target from the words of the source, so a cast into a heap storage
 /// allocates its target, also from a source of the same type, and frees a source given by value.
 /// [`carrying_mul`](crate::UnsignedFixedInteger::carrying_mul) builds the two integers that it
-/// returns, and [`widening_mul`](Self::widening_mul) returns an inline integer in the default
+/// returns, [`extended_gcd`](crate::ExtendedGcd::extended_gcd) builds the three that it returns,
+/// and [`widening_mul`](Self::widening_mul) returns an inline integer in the default
 /// storage of its width (using heap working space only above [`WORK_STACK`](crate::WORK_STACK) with
 /// `std` or `alloc`). `Sum` and `Product` of values store their result
 /// in the allocation of the first item, and of no item a new allocation, and those of references
@@ -180,8 +181,9 @@ mod traits;
 /// Results cross the stack by value, and operations whose working space is not moved under the
 /// [working-space policy](crate#working-space) — such as [`isqrt`](Self::isqrt), roots, logarithms,
 /// and text formatting — compute on the stack: the square root of a 65536-bit integer takes about
-/// 100 KiB of stack in an optimized build. Multiplication, division, remainder, and exponentiation
-/// move working space above [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is
+/// 100 KiB of stack in an optimized build. Multiplication, division, remainder, exponentiation,
+/// greatest common divisor, least common multiple, and extended greatest common divisor move
+/// working space above [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is
 /// enabled (see [Working space](crate#working-space)).
 ///
 /// ```
@@ -268,16 +270,22 @@ mod traits;
 /// [`is_multiple_of`](Self::is_multiple_of), [`div_exact`](Self::div_exact),
 /// [`isqrt`](Self::isqrt), the root of any degree [`nth_root`](Self::nth_root), the logarithms
 /// [`ilog`](Self::ilog), [`ilog2`](Self::ilog2) and [`ilog10`](Self::ilog10),
-/// [`midpoint`](Self::midpoint), [`abs_diff`](Self::abs_diff) and
-/// [`next_power_of_two`](Self::next_power_of_two); those that can fail also have a `checked_*`
-/// form, and the next power of two a `wrapping_*` form. Addition, subtraction, multiplication,
+/// [`midpoint`](Self::midpoint), [`abs_diff`](Self::abs_diff), [`gcd`](Self::gcd),
+/// [`lcm`](Self::lcm) and [`next_power_of_two`](Self::next_power_of_two), and at every width
+/// except one bit [`extended_gcd`](Self::extended_gcd), whose Euclidean Bézout coefficients are
+/// the [`Int`] of the same width and storage size; those that can fail also have a `checked_*`
+/// form ([`checked_lcm`](Self::checked_lcm) among them), and the next power of two a `wrapping_*`
+/// form. [`gcd`](Self::gcd), [`lcm`](Self::lcm), [`checked_lcm`](Self::checked_lcm) and
+/// [`extended_gcd`](Self::extended_gcd) run in variable time; for secret values, use a
+/// constant-time crate such as `crypto-bigint`. Addition, subtraction, multiplication,
 /// exact division and the shifts also have the `unchecked_*` form, such as
 /// [`unchecked_add`](Self::unchecked_add), [`unchecked_div_exact`](Self::unchecked_div_exact) and
 /// [`unchecked_shl`](Self::unchecked_shl), as `const unsafe fn`s: the caller guarantees that the
 /// `checked_*` method would return `Some`, and the behavior is undefined otherwise. The operators
 /// `+`, `-`, `*`, `/` and `%`, their compound assignments, `Sum` and `Product` work for every
 /// storage, and so do the traits that give generic code the methods, such as
-/// [`CheckedOps`](crate::CheckedOps) and [`IntegerMath`](crate::IntegerMath). Every storage also
+/// [`CheckedOps`](crate::CheckedOps), [`IntegerMath`](crate::IntegerMath) and
+/// [`ExtendedGcd`](crate::ExtendedGcd). Every storage also
 /// has [`widening_mul`](Self::widening_mul), the exact product of two integers of any widths and
 /// storages whose widths sum to at most 65536 bits, in the integer of the sum of the widths, in its
 /// default storage: the product of two `u256` is a `u512`. A method of a storage is called with
@@ -332,6 +340,9 @@ mod traits;
 /// assert_eq!(u7::new(2).checked_pow(7), None);
 /// assert_eq!(u7::new(100).isqrt(), u7::new(10));
 /// assert_eq!(u7::new(100).ilog10(), 2);
+/// assert_eq!(u7::new(12).gcd(&u7::new(42)), u7::new(6));
+/// assert_eq!(u7::new(12).lcm(&u7::new(42)), u7::new(84));
+/// assert_eq!(u7::new(12).extended_gcd(&u7::new(42)), (u7::new(6), i7::new(-3), i7::ONE));
 ///
 /// // 2^199 needs every bit of 200, and twice it needs 201.
 /// type U200x4 = Uint<U200, [u64; 4]>;
@@ -961,9 +972,13 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// the [`Uint`] of the same width and storage size, and from two bits the constant `ONE`, since
 /// one bit holds only -1 and 0. The functions without an overflow prefix are those of
 /// [`Uint`], rounded toward zero where `Uint` rounds down, but for `is_multiple_of` and the next
-/// power of two, and with [`checked_isqrt`](Self::checked_isqrt):
-/// [`abs_diff`](Self::abs_diff) returns the [`Uint`] of the same width and storage size, and
-/// [`nth_root`](Self::nth_root) takes a negative value for an odd degree. As for [`Uint`],
+/// power of two, and with [`checked_isqrt`](Self::checked_isqrt) and at every width (one bit
+/// included) [`extended_gcd`](Self::extended_gcd): [`abs_diff`](Self::abs_diff),
+/// [`gcd`](Self::gcd), [`lcm`](Self::lcm) and [`checked_lcm`](Self::checked_lcm) return the
+/// [`Uint`] of the same width and storage size (which holds `|MIN|` too),
+/// [`extended_gcd`](Self::extended_gcd) returns `(gcd, x, y)` with `gcd` in that [`Uint`] and `x`
+/// and `y` in `Self`, and [`nth_root`](Self::nth_root) takes a negative value for an odd degree.
+/// As for [`Uint`],
 /// addition, subtraction, multiplication, negation, exact division and the shifts also have the
 /// `unchecked_*` form, as `const unsafe fn`s whose caller guarantees that the `checked_*` method
 /// would return `Some`: [`unchecked_neg`](Self::unchecked_neg), for example, requires that `self`
@@ -971,7 +986,8 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `rhs` is not zero and divides `self`, and that `self` is not `MIN` with `rhs` -1. The operators
 /// `+`, `-`, `*`, `/` and `%`, their compound assignments, the negation `-`, `Sum` and `Product`
 /// work for every storage, and so do the traits that give generic code the methods, such as
-/// [`CheckedOps`](crate::CheckedOps) and [`IntegerMath`](crate::IntegerMath), and
+/// [`CheckedOps`](crate::CheckedOps), [`IntegerMath`](crate::IntegerMath) and
+/// [`ExtendedGcd`](crate::ExtendedGcd), and
 /// [`widening_mul`](Self::widening_mul), the exact product in the `Int` of the sum of the widths.
 /// As for [`Uint`], a path to a method names the storage.
 ///
@@ -1003,6 +1019,8 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// assert_eq!(i7::new(-7).rem_euclid(&i7::new(2)), i7::ONE);
 /// assert_eq!(i7::MIN.checked_div(&-i7::ONE), None);
 /// assert_eq!(i7::MIN.abs_diff(&i7::MAX), u7::MAX);
+/// assert_eq!(i7::MIN.gcd(&i7::ZERO), u7::new(64));
+/// assert_eq!(i7::new(-12).extended_gcd(&i7::new(42)), (u7::new(6), i7::new(3), i7::ONE));
 /// assert_eq!(i7::new(-27).nth_root(3), i7::new(-3));
 ///
 /// // The bits of the two's complement of 7 bits.
@@ -1952,6 +1970,13 @@ macro_rules! array_integers {
       }
     }
 
+    impl<B, const N: usize> Uint<B, [$limb; N]>
+    where
+      B: FitsBits<[$limb; N]> + IsNotEqual<U1, Output = True>,
+    {
+      extended_gcd_table!(Uint, inherent_items![unsigned, $lower, &, Int<B, [$limb; N]>]);
+    }
+
     impl<B, const N: usize> Uint<B, [$limb; N]> {
       #[doc = concat!(
         "Returns a copy of the ",
@@ -2109,6 +2134,7 @@ macro_rules! array_integers {
       int_sign_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       int_wide_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       integer_math_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
+      extended_gcd_table!(Int, inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       int_math_table!(inherent_items![signed, $upper, &]);
       integer_bits_table!(inherent_items![signed, $upper, &]);
       int_bits_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
@@ -2723,6 +2749,13 @@ macro_rules! native_integers {
       }
     }
 
+    impl<B> Uint<B, $uint>
+    where
+      B: FitsBits<$uint> + IsNotEqual<U1, Output = True>,
+    {
+      extended_gcd_table!(Uint, inherent_items![$uint, Int<B, $int>]);
+    }
+
     impl<B> Uint<B, $uint> {
       /// Returns the value.
       #[must_use]
@@ -2836,6 +2869,7 @@ macro_rules! native_integers {
       int_sign_table!(inherent_items![$int, Uint<B, $uint>]);
       int_wide_table!(inherent_items![$int, Uint<B, $uint>]);
       integer_math_table!(inherent_items![$int, Uint<B, $uint>]);
+      extended_gcd_table!(Int, inherent_items![$int, Uint<B, $uint>]);
       int_math_table!(inherent_items![$int]);
       integer_bits_table!(inherent_items![$int]);
       int_bits_table!(inherent_items![$int, Uint<B, $uint>]);

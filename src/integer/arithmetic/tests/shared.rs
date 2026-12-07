@@ -685,6 +685,9 @@ where
   for (a, b) in &samples.pairs {
     let (x, y) = (P::new(*a), P::new(*b));
     row!(UintCore::abs_diff(&x => a, &y => b));
+    row!(UintCore::gcd(&x => a, &y => b));
+    row!(UintCore::checked_lcm_bits(&x => a, &y => b; bits));
+    row!(UintCore::extended_gcd(&x => a, &y => b));
     row!(UintCore::is_multiple_of(&x => a, &y => b));
     for carry in [false, true] {
       row!(UintCore::carrying_add_bits(&x => a, &y => b; carry, bits));
@@ -757,6 +760,9 @@ where
   for (a, b) in &samples.pairs {
     let (x, y) = (P::new(*a), P::new(*b));
     row!(IntCore::abs_diff(&x => a, &y => b));
+    row!(IntCore::gcd(&x => a, &y => b));
+    row!(IntCore::checked_lcm_bits(&x => a, &y => b; bits));
+    row!(IntCore::extended_gcd(&x => a, &y => b));
     for carry in [false, true] {
       row!(IntCore::carrying_add_bits(&x => a, &y => b; carry, bits));
       row!(IntCore::borrowing_sub_bits(&x => a, &y => b; carry, bits));
