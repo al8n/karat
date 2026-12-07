@@ -3280,6 +3280,60 @@ macro_rules! limb_layer {
       }
     }
 
+    /// `lhs + rhs` modulo `2^bits`, with `rhs` read in two's complement, and where the exact sum
+    /// lies relative to `0..2^bits`: `Less` if negative, `Equal` if below `2^bits`, and `Greater`
+    /// if `2^bits` or more. Requires `bits <= B * N`, `lhs < 2^bits`, and `rhs` within the signed
+    /// range of `bits` bits.
+    pub(crate) const fn add_signed_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], Ordering) {
+      let (sum, carry) = overflowing_add_bits(lhs, &zero_extend(rhs, bits), bits);
+      let negative = limbs_fill(rhs, true) != 0;
+      let order = match (carry, negative) {
+        (false, true) => Ordering::Less,
+        (true, false) => Ordering::Greater,
+        _ => Ordering::Equal,
+      };
+      (sum, order)
+    }
+
+    /// `lhs - rhs` modulo `2^bits`, with `rhs` read in two's complement, and where the exact
+    /// difference lies relative to `0..2^bits`, as [`add_signed_bits`] reports the sum. Requires
+    /// `bits <= B * N`, `lhs < 2^bits`, and `rhs` within the signed range of `bits` bits.
+    pub(crate) const fn sub_signed_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], Ordering) {
+      let (difference, borrow) = overflowing_sub_bits(lhs, &zero_extend(rhs, bits), bits);
+      let negative = limbs_fill(rhs, true) != 0;
+      let order = match (borrow, negative) {
+        (false, true) => Ordering::Greater,
+        (true, false) => Ordering::Less,
+        _ => Ordering::Equal,
+      };
+      (difference, order)
+    }
+
+    /// `lhs - rhs` as a two's complement integer of `bits` bits, sign-extended to `N` limbs, or
+    /// `None` if it is outside the signed range of `bits` bits. Requires `bits <= B * N` and both
+    /// values below `2^bits`.
+    pub(crate) const fn checked_signed_diff_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      let (raw, borrow) = overflowing_sub_bits(lhs, rhs, bits);
+      let difference = cast_signed_bits(&raw, bits);
+      if (limbs_fill(&difference, true) != 0) == borrow {
+        Some(difference)
+      } else {
+        None
+      }
+    }
+
     /// The limb at `index` of the `2 * N` limbs `low` and `high`, the low ones first, or zero
     /// beyond them.
     #[inline]
@@ -13063,6 +13117,34 @@ macro_rules! limb_layer {
       // The exact difference is outside the range exactly when one of the two steps is: both are
       // only for a difference of `MAX + 1`, which wraps to `MIN`, and one less is `MAX`.
       (difference, overflow != stepped)
+    }
+
+    /// `lhs + rhs` wrapped to `bits` bits, with `rhs` unsigned, and whether the exact sum is
+    /// outside the range of `bits` bits. Requires `bits <= B * N`, `lhs` within that range, and
+    /// `rhs < 2^bits`.
+    pub(crate) const fn add_unsigned_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      let (sum, overflow) =
+        overflowing_add_bits(lhs, &$unsigned::cast_signed_bits(rhs, bits), bits);
+      let top = $unsigned::bit(rhs, bits.wrapping_sub(1), bits);
+      (sum, overflow != top)
+    }
+
+    /// `lhs - rhs` wrapped to `bits` bits, with `rhs` unsigned, and whether the exact difference
+    /// is outside the range of `bits` bits. Requires `bits <= B * N`, `lhs` within that range, and
+    /// `rhs < 2^bits`.
+    pub(crate) const fn sub_unsigned_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      let (difference, overflow) =
+        overflowing_sub_bits(lhs, &$unsigned::cast_signed_bits(rhs, bits), bits);
+      let top = $unsigned::bit(rhs, bits.wrapping_sub(1), bits);
+      (difference, overflow != top)
     }
 
     /// `-(high * 2^(B * N) + low)` modulo `2^(2 * B * N)`, the two's complement of the pair, the
