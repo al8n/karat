@@ -24,7 +24,9 @@
 //! more than 128 bits reads from any integer that the format gives and from a decimal string, and
 //! one of 65 to 128 bits from a 128-bit integer, as `u128` reads; in other formats each class reads
 //! through its own method. A [`NonZeroUint`](crate::NonZeroUint) or a
-//! [`NonZeroInt`](crate::NonZeroInt) is written and read as its integer, and zero does not read.
+//! [`NonZeroInt`](crate::NonZeroInt) is written and read as its integer, and zero does not read;
+//! [`Wrapping<T>`](crate::Wrapping) and [`Saturating<T>`](crate::Saturating) serialize and
+//! deserialize transparently as `T`, while the helper modules below take the integer itself.
 //! The table of the classes and the details are in [`serde`](crate::Uint#serde).
 //!
 //! The text of an integer above 128 bits, and of a `Scaled` whose scale is above the fraction

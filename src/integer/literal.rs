@@ -4,9 +4,10 @@
 //!
 //! The expansion follows [`dec!`](crate::dec): it defines a unit type that carries the text of the
 //! literal in [`LiteralText`], and reads the value from [`IntegerLiteral`], which [`Uint`],
-//! [`Int`], [`NonZeroUint`] and [`NonZeroInt`] over every inline storage and the ten native
-//! integers `u8` to `u128` and `i8` to `i128` implement for every such text. The type comes from
-//! the context or after `as`, and the text is read when the crate is compiled.
+//! [`Int`], [`NonZeroUint`] and [`NonZeroInt`] over every inline storage, the ten native integers
+//! `u8` to `u128` and `i8` to `i128`, and [`Wrapping`] and [`Saturating`] of any of them implement
+//! for every such text. The type comes from the context or after `as`, and the text is read when
+//! the crate is compiled.
 
 use core::num::{IntErrorKind, NonZero, ParseIntError};
 
@@ -17,8 +18,9 @@ use crate::{decimal::LiteralText, int, width::FitsBits};
 
 /// The value of the literal `T` of [`n!`](crate::n) in this type, implemented by
 /// [`Uint`](crate::Uint), [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint) and
-/// [`NonZeroInt`](crate::NonZeroInt) over every inline storage, and by `u8` to `u128` and `i8` to
-/// `i128`.
+/// [`NonZeroInt`](crate::NonZeroInt) over every inline storage, by `u8` to `u128` and `i8` to
+/// `i128`, and by [`Wrapping`](crate::Wrapping) and [`Saturating`](crate::Saturating) of any type
+/// that implements it.
 ///
 /// It is public because the expansion names it from another crate. It is not part of the API, and
 /// may change in any release.
@@ -407,27 +409,32 @@ impl<T: IntegerLiteral<L>, L> IntegerLiteral<L> for Saturating<T> {
 /// [`Uint`](crate::Uint), [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint) and
 /// [`NonZeroInt`](crate::NonZeroInt) over every inline storage (the five native integer storages
 /// and the arrays of the five limb types) implement the literal, and so do the ten native integers
-/// `u8` to `u128` and `i8` to `i128`, so that a macro or an alias that may be either a native
+/// `u8` to `u128` and `i8` to `i128` — so that a macro or an alias that may be either a native
 /// integer or a wide integer writes one form (though the language's own literal is shorter when
-/// the type is known to be native).
+/// the type is known to be native) — and [`Wrapping`](crate::Wrapping) and
+/// [`Saturating`](crate::Saturating) of any of those types.
 ///
 /// The context gives the literal its type in a `const`, a `static`, a `let` with a type, a
 /// function argument, a struct, tuple or enum field, the return expression of a function, and an
 /// `&Self` operand of a method, as in `x.checked_add(&n!(5))`. It gives none with no expected
 /// type, as the receiver of a method, in code generic over the integer, and beside an operator or
-/// a comparison on either side: write `as Type` there.
+/// a comparison on either side (including on [`Wrapping`](crate::Wrapping) and
+/// [`Saturating`](crate::Saturating)): write `as Type` there.
 ///
 /// The type after `as` is written out: `Self` and a type parameter of the enclosing item do not
 /// compile there, because the macro names the type in a constant item of its own. Without `as`, a
 /// literal in a function that returns `Self` takes that type.
 ///
 /// ```
-/// use numo::{n, u7};
+/// use numo::{Wrapping, n, u7};
 ///
 /// let count: u7 = n!(100);
 /// assert_eq!(count.checked_add(&n!(20)), Some(n!(120 as u7)));
 /// let sum = count + n!(7 as u7);
 /// assert!(count < sum && sum == n!(107 as u7));
+///
+/// const WRAP: Wrapping<u7> = n!(100);
+/// assert_eq!(WRAP + n!(30 as Wrapping<u7>), n!(2 as Wrapping<u7>));
 /// ```
 ///
 /// Without the type of the binding, the literal has none:

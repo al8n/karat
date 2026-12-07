@@ -296,8 +296,9 @@ FEATURES
     that fills 65536 bits, the compiler still warns that the evaluation is taking a long time,
     whatever the level of the lint.
   - `n!`, a compile-time integer literal for `Uint`, `Int`, `NonZeroUint` and `NonZeroInt` over
-    every inline storage and for `u8` to `u128` and `i8` to `i128` (a heap integer converts from an
-    inline one, as in `n!(5 as u256).widen()`). It reads one Rust integer token in decimal or with
+    every inline storage, for `u8` to `u128` and `i8` to `i128`, and for `Wrapping` and
+    `Saturating` of any of them (a heap integer converts from an inline one, as in
+    `n!(5 as u256).widen()`). It reads one Rust integer token in decimal or with
     a lowercase `0x`, `0o` or `0b` prefix and `_` separators, with an optional `-` before it, of
     the type that its context expects (including `&Self` method operands such as
     `x.checked_add(&n!(5))`) or that `as` names (`n!(5 as u256)` — no suffix on the token names a
@@ -749,6 +750,36 @@ FEATURES
     `NonZeroI1` to `NonZeroI1024`, but for the native widths 8, 16, 32, 64 and 128, whose names
     `core::num` has, and `NonZeroU2048`, `NonZeroU4096`, `NonZeroI2048` and `NonZeroI4096`, so that
     `NonZeroU7` is `NonZeroOf<u7>`.
+- `Wrapping<T>` and `Saturating<T>`: `#[repr(transparent)]` arithmetic wrappers with a public field
+  (`pub T`, no bounds on the struct definitions, and no `Deref`) matching the shape and names of
+  `core::num::Wrapping` and `core::num::Saturating`.
+  - `Clone`, `Copy`, `Default`, `PartialEq`, `Eq`, `PartialOrd`, `Ord` and `Hash`; transparent
+    `Debug` (writing `T` directly without `Wrapping(..)` or `Saturating(..)`), `Display`, `Binary`,
+    `Octal`, `LowerHex`, `UpperHex`, `LowerExp` and `UpperExp`; `FromStr` (`Err = T::Err`);
+    `From<T>` and `From<Wrapping<Uint<B, R>>> for Uint<B, R>` and `Int<B, R>` (and the same for
+    `Saturating`); `Borrow<T>`, `BorrowMut<T>`, `AsRef<T>` and `AsMut<T>`; compile-time `n!`
+    literals whenever `T: IntegerLiteral`; and transparent `Serialize` and `Deserialize` through
+    `serde_core` under the `serde` feature.
+  - Operators implemented over `UintRepr` / `IntRepr` (and compound assignments over
+    `UintReprMut` / `IntReprMut`) for `Uint<B, R>` and `Int<B, R>` (leaving the native integers to
+    `core::num`), preserving the heap allocation and `WORK_STACK` working-space contracts on `Box`
+    and shared pointers: all four binary value/reference combinations `(W, W)`, `(W, &W)`,
+    `(&W, W)`, `(&W, &W)` and all four compound assignment forms (`W`, `&W`, `T`, `&T`) for `+`,
+    `-`, `*`, `/` (`wrapping_div` with `MIN / -1 == MIN` on `Wrapping`; `saturating_div` with
+    `MIN / -1 == MAX` on `Saturating`; zero divisor panicking with `#[track_caller]` and zero
+    allocations before panicking), `%` (`wrapping_rem` with `MIN % -1 == 0` on `Wrapping`; plain
+    `%` panicking on zero divisor and `MIN % -1` on `Saturating`), `&`, `|`, `^`, unary `!`, unary
+    `-` (on both `Uint` and `Int` for `Wrapping`, and on `Int` alone for `Saturating`), `<<`, `>>`,
+    `<<=` and `>>=` by `u32` and `&u32` on `Wrapping` alone, and `Sum` and `Product` of values and
+    of references (step-by-step saturating on `Saturating`; `Product` bounded by `B: NonZero` on
+    `Uint` and `B: IsGreater<U1, Output = True>` on `Int`).
+  - Generic inherent constants and methods bounded only by the trait each calls: `MIN` and `MAX`
+    (`ConstFixedInteger`), `BITS` (`FixedInteger`), `count_ones`, `count_zeros`, `leading_zeros`,
+    `trailing_zeros`, `rotate_left`, `rotate_right` and `reverse_bits` (`IntegerBits`),
+    `swap_bytes`, `to_be`, `to_le`, `from_be` and `from_le` (`IntegerByteOrder`), `pow`
+    (`WrappingOps` / `SaturatingOps`), `abs`, `signum`, `is_positive` and `is_negative`
+    (`SignedFixedInteger`), `is_power_of_two` (`UnsignedMath`), and `next_power_of_two` on
+    `Wrapping` (`UnsignedMath`).
 - The arithmetic methods of `Decimal`, `Uint` and `Int`, inherent and in the traits, take the
   receiver and the operands by reference, as in `a.checked_add(&b)`, so that a call does not copy a
   wide value, while the operators keep the signatures of their standard traits. The casts, between

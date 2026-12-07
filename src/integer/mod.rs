@@ -191,7 +191,8 @@ mod wrappers;
 /// one temporary block of working space where the storage's bound exceeds
 /// [`WORK_STACK`](crate::WORK_STACK). `Sum` and `Product` of values store their result
 /// in the allocation of the first item, and of no item a new allocation, and those of references
-/// allocate it. A compound assignment, as in `total += &a`,
+/// allocate it; [`Wrapping`] and [`Saturating`] keep the same allocation and working-space counts
+/// for every operator and fold. A compound assignment, as in `total += &a`,
 /// [`set_bit`](crate::IntegerBits::set_bit) and `clone_from` store in the allocation of their
 /// target, `clone` allocates, and the casts between the signs keep the allocation. `From` moves a
 /// `Box<[L; N]>` out of an integer, and into one whose width fills the array, without a copy, and
@@ -509,11 +510,12 @@ mod wrappers;
 ///
 /// [`n!`](crate::n) reads one Rust integer token in decimal, `0x`, `0o` or `0b` with `_` separators
 /// when the crate is compiled, for [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`] over every
-/// inline storage and for `u8` to `u128` and `i8` to `i128`, so a literal outside the range of
-/// `Bits` bits (or with `-` on an unsigned type, `-0` included) fails to compile. Its type comes
-/// from the context, including `&Self` method operands such as `x.checked_add(&n!(5))`, or is
-/// written after `as`, as in `x + n!(5 as u256)` or `x < n!(5 as u256)` beside an operator or a
-/// comparison; `n!(1.5)` is not a decimal ([`dec!`](crate::dec) writes decimals).
+/// inline storage, for `u8` to `u128` and `i8` to `i128`, and for [`Wrapping`] and [`Saturating`]
+/// of any of them, so a literal outside the range of `Bits` bits (or with `-` on an unsigned type,
+/// `-0` included) fails to compile. Its type comes from the context, including `&Self` method
+/// operands such as `x.checked_add(&n!(5))`, or is written after `as`, as in `x + n!(5 as u256)` or
+/// `x < n!(5 as u256)` beside an operator or a comparison; `n!(1.5)` is not a decimal
+/// ([`dec!`](crate::dec) writes decimals).
 ///
 /// `Display` and `Debug` write decimal, `Debug` also under `{:x?}` and `{:X?}`, whose flags the
 /// standard library does not expose. The radix formats `Binary`, `Octal`, `LowerHex` and
@@ -916,6 +918,14 @@ mod wrappers;
 /// first, rather than its documentation. Every panic reports the caller, where the native methods
 /// sometimes report a line in `core`, except that of `pow`, which reports the line in `core` that
 /// the native `pow` reports.
+///
+/// [`Wrapping<T>`](Wrapping) and [`Saturating<T>`](Saturating) fix wrapping or saturating overflow
+/// semantics in the type, with the shape (`pub T`) and `#[repr(transparent)]` layout of
+/// [`core::num::Wrapping`] and [`core::num::Saturating`]. Over `Uint` and `Int` for every storage,
+/// their operators (`+`, `-`, `*`, `/`, `%`, `!`, `&`, `|`, `^`, compound assignments with a
+/// wrapper or a bare integer, `Sum`, `Product`, unary `-` and `<<`/`>>` by `u32` on `Wrapping`)
+/// wrap or saturate in every build regardless of `overflow-checks`, while zero divisors still
+/// panic.
 ///
 /// # `serde`
 ///
@@ -1408,7 +1418,9 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `%`, the square root and a root of even degree of a negative value, as for the native integers.
 /// [`div_exact`](Self::div_exact) panics on a zero divisor and on `MIN / -1` with the messages of
 /// the remainder, as the unstable native method does, and [`set_bit`](Self::set_bit) on an index of
-/// `Bits` or more. Every panic reports the caller, but that of `pow`.
+/// `Bits` or more. Every panic reports the caller, but that of `pow`. On [`Wrapping`] of an `Int`,
+/// `MIN / -1` is `MIN` and `MIN % -1` is zero; on [`Saturating`] of an `Int`, `-MIN` and `MIN / -1`
+/// are `MAX`, while `MIN % -1` panics as `%` does, matching [`core::num::Saturating`].
 ///
 /// # `serde`
 ///
