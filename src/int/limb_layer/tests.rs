@@ -3756,11 +3756,17 @@ macro_rules! limb_layer_tests {
             match (la + lb) % 3 {
               0 => {
                 lhs[0] &= !1;
+                if la == 1 && lhs[0] == 0 {
+                  lhs[0] = 2;
+                }
                 rhs[0] |= 1;
               }
               1 => {
                 lhs[0] |= 1;
                 rhs[0] &= !1;
+                if lb == 1 && rhs[0] == 0 {
+                  rhs[0] = 2;
+                }
               }
               _ => {
                 lhs[0] |= 1;
@@ -3768,6 +3774,7 @@ macro_rules! limb_layer_tests {
               }
             }
             let (la_cur, lb_cur) = (significant_limbs(&lhs), significant_limbs(&rhs));
+            assert_eq!((la_cur, lb_cur), (la, lb));
             let (big_a, big_b) = (
               bigint::from_limbs(&lhs, false),
               bigint::from_limbs(&rhs, false),
