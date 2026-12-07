@@ -217,9 +217,11 @@
 //! bit) the extended greatest common divisor,
 //! `carrying_mul` and `carrying_mul_add`, the low and the high half of `self * rhs + carry + add`,
 //! whose low half for `Int` is the `Uint` of the same width, `carrying_add`, `borrowing_sub`,
-//! `is_multiple_of`, the next power of two, `inv_ring` (the inverse modulo `2^Bits`), and
+//! `is_multiple_of`, the next power of two, `inv_ring` (the inverse modulo `2^Bits`),
 //! Montgomery's product and square `mul_redc` and `square_redc` (with `checked_mul_redc` and
-//! `checked_square_redc`) for `Uint`, `abs` and its forms, `unsigned_abs`,
+//! `checked_square_redc`), and the arithmetic modulo a modulus (`reduce_mod`, `add_mod`, `sub_mod`,
+//! `neg_mod`, `mul_mod`, `pow_mod` and `inv_mod`, each with a `checked_*` form) for `Uint`, `abs`
+//! and its forms, `unsigned_abs`,
 //! `signum`, `checked_isqrt`, and `carrying_add` and `borrowing_sub`, whose flag is an overflow of
 //! the range, for `Int`, and the operators `+`, `-`, `*`, `/` and `%`, which panic or wrap on
 //! overflow as the native integers do (see [Overflow](Uint#overflow)): `/` and `%` panic on a zero
@@ -267,8 +269,8 @@
 //! [`UnsignedFixedInteger`] and [`SignedFixedInteger`] have the methods of each sign, the families
 //! [`OverflowingOps`], [`CheckedOps`], [`WrappingOps`], [`SaturatingOps`], [`StrictOps`] and
 //! [`UncheckedOps`] the arithmetic, [`IntegerMath`], [`ExtendedGcd`], [`UnsignedMath`] and
-//! [`SignedMath`] the functions without an overflow prefix, [`IntegerBits`], [`UnsignedBits`] and
-//! [`SignedBits`] the
+//! [`SignedMath`] the functions without an overflow prefix, [`ModularOps`] the arithmetic modulo a
+//! modulus, [`IntegerBits`], [`UnsignedBits`] and [`SignedBits`] the
 //! bit operations, [`IntegerBytes`], [`ByteArray`], [`FromByteArray`] and [`IntegerByteOrder`] the
 //! bytes, [`CheckedCastFrom`], [`BoundedCastFrom`], [`WidenFrom`] and [`TruncateFrom`], which the
 //! target implements, the casts, also those with the native integers and the non-zero integers,
@@ -276,7 +278,8 @@
 //! [`FromLimbs`] the construction of each kind. The bound `B: BitWidth` gives `Uint<B>` and
 //! `Int<B>` [`FixedInteger`], [`IntegerAssign`] and [`ConstFixedInteger`], the sign traits, the
 //! families, the math traits ([`ExtendedGcd`] for `Int<B>` at every width and for `Uint<B>` except
-//! at one bit), the bit traits, [`IntegerBytes`], the casts and [`IntegerFloat`];
+//! at one bit), the bit traits, [`IntegerBytes`], the casts and [`IntegerFloat`]; `Uint<B>`
+//! [`ModularOps`];
 //! [`IntegerOne`] and [`ConstIntegerOne`] with a width that holds one; and [`IntegerByteOrder`]
 //! with `B: WholeBytes`. The trait methods are not `const`, so constant contexts call the inherent
 //! `const fn`s, which a concrete type reaches without importing a trait.
@@ -404,8 +407,9 @@
 //! # Working space
 //!
 //! Wide-integer multiplication, division, remainder, exponentiation, greatest common divisor,
-//! least common multiple, extended greatest common divisor, `inv_ring`, and the Montgomery
-//! products (`mul_redc`, `square_redc`, and their checked forms) allocate working space
+//! least common multiple, extended greatest common divisor, `inv_ring`, the Montgomery products
+//! (`mul_redc`, `square_redc`, and their checked forms), and the arithmetic modulo a modulus of
+//! [`ModularOps`] allocate working space
 //! ("scratch" and "working space" refer to the same temporary buffers) on the heap when a closed
 //! byte bound exceeds [`WORK_STACK`], `std` or `alloc` is enabled, and either the call is on a
 //! heap storage (`Box`, `Rc`, `Arc`, or `triomphe::Arc`) or the `small-stack` feature is enabled
@@ -455,12 +459,17 @@
 //! | `*`, `overflowing_mul` | 4 arrays (plain fallback: 0) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `carrying_mul`, `carrying_mul_add`, non-`const` `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
 //! | `pow`, `overflowing_pow`, `checked_pow` | 7 arrays (plain fallback: 4) | 1 | never (up to 65536 bits) | from 2048 bits |
-//! | `/`, `%`, checked/Euclidean/rounded divisions, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
+//! | `/`, `%`, checked/Euclidean/rounded divisions, `reduce_mod`, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `extended_gcd` | 5 arrays (6 from 32 limbs; 0 up to 128 bits) | 3 | never (up to 65536 bits) | above 1600 bits |
 //! | `inv_ring` | 5 arrays (1 below 41 limbs; 0 up to 1 limb; plain fallback: 1) | 1 | never (up to 65536 bits) | above 2560 bits |
 //! | `mul_redc`, `checked_mul_redc` | 5 arrays (0 below 32 limbs; plain fallback: 0) | 1 | never (up to 65536 bits) | above 1984 bits |
 //! | `square_redc`, `checked_square_redc` | 5 arrays (2 below 43 limbs; plain fallback: 2) | 1 | never (up to 65536 bits) | above 2688 bits |
+//! | `neg_mod`, `checked_neg_mod` | 3 arrays (4 from 128 limbs; 0 below 2 limbs) | 1 | never (up to 65536 bits) | above 2688 bits |
+//! | `add_mod`, `sub_mod` (and checked forms) | 4 arrays (5 from 128 limbs; 0 below 2 limbs) | 1 | never (up to 65536 bits) | above 2048 bits |
+//! | `mul_mod`, `checked_mul_mod` | 4 arrays (5 from 32 limbs, 7 from 64; 2 at 1 limb) | 1 | never (up to 65536 bits) | above 1984 bits |
+//! | `inv_mod`, `checked_inv_mod` | 6 arrays (7 from 32 limbs; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 1344 bits |
+//! | `pow_mod`, `checked_pow_mod` | `K + 10` arrays (`K` in `1..=64` by budget; 0 at 0 limbs) | 1 | above 7040 bits | above 256 bits |
 //!
 //! # `typenum`
 //!
@@ -636,11 +645,11 @@ pub use integer::{
   ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
   ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FixedInteger, FixedNonZero, FromByteArray,
   FromFloatError, FromLimbs, Int, IntegerAssign, IntegerBits, IntegerByteOrder, IntegerBytes,
-  IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, NativeInteger, NonZeroInt, NonZeroLimits,
-  NonZeroOf, NonZeroUint, OverflowingOps, SaturatingOps, SignedBits, SignedFixedInteger,
-  SignedMath, SignedNonZero, StrictOps, TruncateFrom, TryNewError, Uint, UncheckedOps,
-  UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WidenFrom,
-  WrappingOps,
+  IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, NativeInteger, NonZeroInt,
+  NonZeroLimits, NonZeroOf, NonZeroUint, OverflowingOps, SaturatingOps, SignedBits,
+  SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, TruncateFrom, TryNewError, Uint,
+  UncheckedOps, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero,
+  WidenFrom, WrappingOps,
 };
 pub use layout::{
   DigitCount, DivIntermediate, FitsDigits, InlineStorage, Layout, MutableStorage, Pick, Storage,

@@ -607,8 +607,9 @@ macro_rules! common_rows {
 /// name on `[L; N]`, at the unsigned [`Samples`] of `bits` bits, with the patterns in `K` words of
 /// 64 bits: the rows of [`common_rows!`], then those of `Uint`, with the addition with a carry, the
 /// subtraction with a borrow, the products with a carry and an addend, `inv_ring_bits`,
-/// `mul_redc_bits` and `square_redc_bits`, the casts to the signed storage, the saturating one
-/// among them, which store their result in the allocation that they consume, or for a shared
+/// `mul_redc_bits` and `square_redc_bits`, the modular arithmetic rows (`add_mod`, `sub_mod`,
+/// `mul_mod`, `neg_mod`, `pow_mod` and `inv_mod`), the casts to the signed storage, the saturating
+/// one among them, which store their result in the allocation that they consume, or for a shared
 /// pointer in a new one, and the lent non-zero integer. The function is `#[inline(never)]`, so that
 /// its frame holds the values of this storage alone.
 #[inline(never)]
@@ -631,6 +632,15 @@ where
     }
     row!(UintCore::next_power_of_two_bits(&x => a; bits));
     row!(UintCore::inv_ring_bits(&x => a; bits));
+    for c in samples.values.iter().take(3).chain(samples.values.last()) {
+      let z = P::new(*c);
+      row!(UintCore::neg_mod(&x => a, &z => c));
+      row!(UintCore::inv_mod(&x => a, &z => c));
+      for d in samples.values.iter().take(3) {
+        let w = P::new(*d);
+        row!(UintCore::pow_mod(&x => a, &w => d, &z => c));
+      }
+    }
     for (factor, addend) in [(0, 0), (0, 1), (1, 0), (10, 9), (u64::MAX, u64::MAX)] {
       row!(UintCore::checked_mul_add_u64(&x => a; factor, addend, bits));
     }
@@ -700,6 +710,9 @@ where
     for c in samples.values.iter().take(3) {
       let z = P::new(*c);
       row!(UintCore::carrying_mul_bits(&x => a, &y => b, &z => c; bits));
+      row!(UintCore::add_mod(&x => a, &y => b, &z => c));
+      row!(UintCore::sub_mod(&x => a, &y => b, &z => c));
+      row!(UintCore::mul_mod(&x => a, &y => b, &z => c));
       let mut invs = vec![u64::MAX, 1];
       let w0 = UintCore::word(c, 0, Token::new());
       if w0 & 1 == 1 {

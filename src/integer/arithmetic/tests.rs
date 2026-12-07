@@ -2603,6 +2603,7 @@ mod gcd;
 mod heap;
 mod kernels;
 mod limbs;
+mod modular;
 mod montgomery;
 mod nonzero;
 mod nonzero_casts;

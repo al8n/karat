@@ -760,6 +760,41 @@ macro_rules! heap_storage {
       }
 
       #[inline]
+      fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as UintCore>::add_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
+          .map(uint)
+      }
+
+      #[inline]
+      fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as UintCore>::sub_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
+          .map(uint)
+      }
+
+      #[inline]
+      fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as UintCore>::mul_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
+          .map(uint)
+      }
+
+      #[inline]
+      fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as UintCore>::neg_mod(self.borrow(), modulus.borrow(), token).map(uint)
+      }
+
+      #[inline]
+      fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as UintCore>::pow_mod(self.borrow(), exp.borrow(), modulus.borrow(), token)
+          .map(uint)
+      }
+
+      #[inline]
+      fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>> {
+        <[L; N] as UintCore>::inv_mod(self.borrow(), modulus.borrow(), token)
+          .map(|inverse| inverse.map(uint))
+      }
+
+      #[inline]
       fn abs_diff(&self, rhs: &Self, token: Token) -> Self {
         uint(<[L; N] as UintCore>::abs_diff(
           self.borrow(),
