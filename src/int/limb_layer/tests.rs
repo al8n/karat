@@ -1187,6 +1187,9 @@ macro_rules! limb_layer_tests {
         division_halves: 4,
         hensel_halves: 2,
         whole_inverse: 2,
+        gcd_long: usize::MAX,
+        gcdext_long: usize::MAX,
+        hgcd: usize::MAX,
       },
       Thresholds {
         karatsuba: 3,
@@ -1199,6 +1202,9 @@ macro_rules! limb_layer_tests {
         division_halves: 4,
         hensel_halves: 3,
         whole_inverse: 3,
+        gcd_long: usize::MAX,
+        gcdext_long: usize::MAX,
+        hgcd: usize::MAX,
       },
       Thresholds {
         karatsuba: 4,
@@ -1211,6 +1217,9 @@ macro_rules! limb_layer_tests {
         division_halves: 5,
         hensel_halves: 4,
         whole_inverse: 4,
+        gcd_long: usize::MAX,
+        gcdext_long: usize::MAX,
+        hgcd: usize::MAX,
       },
     ];
 
@@ -3586,6 +3595,9 @@ macro_rules! limb_layer_tests {
       division_halves: 4,
       hensel_halves: 4,
       whole_inverse: 4,
+      gcd_long: usize::MAX,
+      gcdext_long: usize::MAX,
+      hgcd: usize::MAX,
     };
 
     /// Checks `gcd_need`, `checked_lcm_need` and `extended_gcd_need` against their closed-form
@@ -6681,6 +6693,9 @@ macro_rules! limb_layer_tests {
       division_halves: 4,
       hensel_halves: 2,
       whole_inverse: 2,
+      gcd_long: usize::MAX,
+      gcdext_long: usize::MAX,
+      hgcd: usize::MAX,
     };
 
     /// `value` modulo `modulus`, from zero to `|modulus| - 1`.
