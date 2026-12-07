@@ -3934,6 +3934,579 @@ macro_rules! limb_layer_tests {
         check_gcd_and_lcm_at_64();
       }
     }
+
+    /// Negated inverse `-m^-1 mod 2^64` for an odd `BigInt` modulus `m`, via `BigInt::modinv`.
+    fn big_montgomery_inv(modulus: &BigInt) -> u64 {
+      let two64 = BigInt::from(1u128 << 64);
+      let inv = (modulus % &two64)
+        .modinv(&two64)
+        .expect("odd modulus has inverse modulo 2^64");
+      u64::try_from((&two64 - inv) % &two64).expect("fits u64")
+    }
+
+    /// Checks a Montgomery product `got` of `a` and `b` modulo odd `m` at `bits` bits against
+    /// `num-bigint`: congruent to `a * b * 2^(-bits)` modulo `m`, equal to `(a * b * r_inv) % m`
+    /// when `a < m`, and strictly below `a` when `a >= m`.
+    fn assert_montgomery_product<const N: usize>(
+      got: &[Limb; N],
+      a: &BigInt,
+      b: &BigInt,
+      m: &BigInt,
+      r: &BigInt,
+      r_inv: &BigInt,
+      bits: u32,
+    ) {
+      assert!(fits_bits(got, bits), "{got:x?} fits {bits} bits");
+      let big_got = bigint::from_limbs(got, false);
+      assert_eq!(
+        (&big_got * r) % m,
+        (a * b) % m,
+        "congruence for {a} * {b} mod {m} at {bits} bits"
+      );
+      if a < m {
+        assert_eq!(
+          big_got,
+          (a * b * r_inv) % m,
+          "reduced range for {a} * {b} mod {m} at {bits} bits"
+        );
+      } else {
+        assert!(
+          big_got < *a,
+          "unreduced bound for {a} * {b} mod {m} at {bits} bits: got {big_got}"
+        );
+      }
+    }
+
+    /// Checks `mul_redc_bits`, `mul_redc_bits_at`, `mul_redc_cios`, `mul_redc_in`,
+    /// `square_redc_bits`, `square_redc_bits_at` and `square_redc_in` at every width from 1 to
+    /// `B * N` bits (or 1, `B` and `B * N` under Miri), against `num-bigint` and each other.
+    fn montgomery_at_every_width<const N: usize>() {
+      let mut rng = Rng(0x4830_a11b ^ N as u64);
+      let top = B * N as u32;
+      let widths: Vec<u32> = if cfg!(miri) {
+        let mut w = vec![1, B, top];
+        w.retain(|&bits| bits <= top);
+        w.sort_unstable();
+        w.dedup();
+        w
+      } else {
+        (1..=top).collect()
+      };
+      let draws = if cfg!(miri) {
+        2
+      } else if B <= 16 {
+        30
+      } else {
+        6
+      };
+      for bits in widths {
+        let r = BigInt::from(1u8) << bits;
+        let max = &r - 1u8;
+        let mut moduli = vec![BigInt::from(1u8), max.clone()];
+        if BigInt::from(3u8) <= max {
+          moduli.push(BigInt::from(3u8));
+        }
+        if bits >= 2 {
+          moduli.push((BigInt::from(1u8) << (bits - 1)) | BigInt::from(1u8));
+        }
+        for _ in 0..draws {
+          let draw = zero_extend(&rng.limbs::<N>(), bits);
+          moduli.push(bigint::from_limbs(&draw, false) | BigInt::from(1u8));
+        }
+        moduli.sort_unstable();
+        moduli.dedup();
+        for m in &moduli {
+          let m_limbs: [Limb; N] = bigint::to_limbs_of(m, false).expect("fits");
+          let inv = big_montgomery_inv(m);
+          let inv_limb = montgomery_limb_inverse(m_limbs[0], inv);
+          let r_inv = r.modinv(m).expect("odd modulus");
+          let m_sig = significant_limbs(&m_limbs);
+
+          let mut operands = vec![BigInt::ZERO, BigInt::from(1u8), m - 1u8, max.clone()];
+          for _ in 0..draws {
+            let draw = bigint::from_limbs(&zero_extend(&rng.limbs::<N>(), bits), false);
+            if *m > BigInt::ZERO {
+              operands.push(&draw % m);
+            }
+            operands.push(draw);
+          }
+          operands.retain(|v| *v <= max);
+          operands.sort_unstable();
+          operands.dedup();
+          let op_limbs: Vec<[Limb; N]> = operands
+            .iter()
+            .map(|v| bigint::to_limbs_of(v, false).expect("fits"))
+            .collect();
+
+          for (a, x) in operands.iter().zip(&op_limbs) {
+            let a_sig = significant_limbs(x);
+            let sq = square_redc_bits(x, &m_limbs, inv, bits).expect("valid inv");
+            let self_prod = mul_redc_bits(x, x, &m_limbs, inv, bits).expect("valid inv");
+            assert_eq!(sq, self_prod, "square_redc({a}) mod {m} at {bits} bits");
+            assert_eq!(
+              square_redc_bits_at(x, &m_limbs, inv, bits, crate::layout::Work::Heap),
+              Some(sq)
+            );
+            if a_sig > 0 {
+              let sq_need = square_redc_need(a_sig, m_sig, bits, THRESHOLDS);
+              let mut work = vec![Limb::MAX; sq_need];
+              assert_eq!(
+                square_redc_in(x, &m_limbs, inv_limb, bits, &mut work, THRESHOLDS),
+                sq
+              );
+            }
+            for (b, y) in operands.iter().zip(&op_limbs) {
+              let prod = mul_redc_bits(x, y, &m_limbs, inv, bits).expect("valid inv");
+              assert_montgomery_product(&prod, a, b, m, &r, &r_inv, bits);
+              assert_eq!(
+                mul_redc_bits_at(x, y, &m_limbs, inv, bits, crate::layout::Work::Heap),
+                Some(prod)
+              );
+              let cios = mul_redc_cios(x, y, &m_limbs, inv_limb, bits);
+              assert_eq!(cios, prod, "CIOS for {a} * {b} mod {m} at {bits} bits");
+              let b_sig = significant_limbs(y);
+              if a_sig > 0 && b_sig > 0 {
+                let need = mul_redc_need(a_sig, b_sig, m_sig, bits, THRESHOLDS);
+                let mut work = vec![Limb::MAX; need];
+                assert_eq!(
+                  mul_redc_in(x, y, &m_limbs, inv_limb, bits, &mut work, THRESHOLDS),
+                  prod
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn montgomery_products_at_every_width() {
+      montgomery_at_every_width::<1>();
+      montgomery_at_every_width::<2>();
+    }
+
+    /// Checks `mul_redc_cios` and `mul_redc_on::<N, 5>` on the same operands around the Karatsuba
+    /// threshold (16 limbs for `u128` and 32 for the others), at full width and at `B * N - 3`
+    /// bits, including unreduced operands at and above the modulus.
+    #[inline(never)]
+    fn check_montgomery_around_threshold<const N: usize>() {
+      let mut rng = Rng(0x742e_5801 ^ N as u64);
+      for bits in [B * N as u32, B * N as u32 - 3] {
+        let r = BigInt::from(1u8) << bits;
+        let max = max_of_bits::<N>(bits);
+        let mut moduli = vec![max];
+        for _ in 0..3 {
+          let mut m = zero_extend(&rng.limbs::<N>(), bits);
+          m[0] |= 1;
+          moduli.push(m);
+        }
+        for m_limbs in &moduli {
+          let m = bigint::from_limbs(m_limbs, false);
+          let inv = big_montgomery_inv(&m);
+          let inv_limb = montgomery_limb_inverse(m_limbs[0], inv);
+          let r_inv = r.modinv(&m).expect("odd modulus");
+          let mut pairs = vec![(*m_limbs, *m_limbs), (max, max)];
+          for _ in 0..10 {
+            let lhs = zero_extend(&rng.limbs::<N>(), bits);
+            let rhs = zero_extend(&rng.limbs::<N>(), bits);
+            pairs.push((lhs, rhs));
+          }
+          for (x, y) in &pairs {
+            let (a, b) = (bigint::from_limbs(x, false), bigint::from_limbs(y, false));
+            let cios = mul_redc_cios(x, y, m_limbs, inv_limb, bits);
+            let sep = mul_redc_on::<N, 5>(x, y, m_limbs, inv_limb, bits);
+            let shell = mul_redc_bits(x, y, m_limbs, inv, bits).expect("valid inv");
+            let heap =
+              mul_redc_bits_at(x, y, m_limbs, inv, bits, crate::layout::Work::Heap)
+                .expect("valid inv");
+            assert_eq!(cios, sep, "{a} * {b} mod {m} at {bits} bits");
+            assert_eq!(shell, cios);
+            assert_eq!(heap, cios);
+            assert_montgomery_product(&cios, &a, &b, &m, &r, &r_inv, bits);
+          }
+        }
+      }
+    }
+
+    #[test]
+    fn montgomery_forms_agree_around_the_threshold() {
+      if cfg!(miri) {
+        return;
+      }
+      check_montgomery_around_threshold::<15>();
+      check_montgomery_around_threshold::<16>();
+      check_montgomery_around_threshold::<17>();
+      check_montgomery_around_threshold::<31>();
+      check_montgomery_around_threshold::<32>();
+      check_montgomery_around_threshold::<33>();
+    }
+
+    /// Rejects every wrong `inv` and every even modulus at `widths::<N>()` for `N` from 1 to 3,
+    /// while zero bits return `Some([0; N])` with any `inv`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn montgomery_rejects_every_wrong_inverse() {
+      fn check<const N: usize>() {
+        let mut even = [0; N];
+        if N > 0 {
+          even[0] = 2;
+        }
+        for bits in widths::<N>() {
+          if bits == 0 {
+            for inv in [0, 1, 42, u64::MAX] {
+              assert_eq!(mul_redc_bits(&[0; N], &[0; N], &[0; N], inv, 0), Some([0; N]));
+              assert_eq!(square_redc_bits(&[0; N], &[0; N], inv, 0), Some([0; N]));
+              assert_eq!(
+                mul_redc_bits_at(&[0; N], &[0; N], &[0; N], inv, 0, crate::layout::Work::Heap),
+                Some([0; N])
+              );
+              assert_eq!(
+                square_redc_bits_at(&[0; N], &[0; N], inv, 0, crate::layout::Work::Heap),
+                Some([0; N])
+              );
+            }
+            continue;
+          }
+          // Zero modulus is always rejected.
+          for inv in [0, 1, u64::MAX] {
+            assert_eq!(mul_redc_bits(&[0; N], &[0; N], &[0; N], inv, bits), None);
+            assert_eq!(square_redc_bits(&[0; N], &[0; N], inv, bits), None);
+          }
+          // Even nonzero modulus when `bits >= 2`.
+          if bits >= 2 {
+            for inv in [0, 1, u64::MAX] {
+              assert_eq!(mul_redc_bits(&[0; N], &[0; N], &even, inv, bits), None);
+              assert_eq!(square_redc_bits(&[0; N], &even, inv, bits), None);
+            }
+          }
+          // Odd modulus `max_of_bits(bits)`: flip bit 0 and bit `min(63, bits - 1)`.
+          let m_limbs = max_of_bits::<N>(bits);
+          let m = bigint::from_limbs(&m_limbs, false);
+          let inv = big_montgomery_inv(&m);
+          let high_bit = bits.min(64) - 1;
+          for bad in [inv ^ 1, inv ^ (1u64 << high_bit)] {
+            assert_eq!(mul_redc_bits(&m_limbs, &m_limbs, &m_limbs, bad, bits), None);
+            assert_eq!(square_redc_bits(&m_limbs, &m_limbs, bad, bits), None);
+            assert_eq!(
+              mul_redc_bits_at(&m_limbs, &m_limbs, &m_limbs, bad, bits, crate::layout::Work::Heap),
+              None
+            );
+            assert_eq!(
+              square_redc_bits_at(&m_limbs, &m_limbs, bad, bits, crate::layout::Work::Heap),
+              None
+            );
+          }
+          if bits >= 2 {
+            // `max_of_bits(bits) > 1` is congruent to -1, so its `inv` is 1, not `u64::MAX`.
+            assert_eq!(mul_redc_bits(&m_limbs, &m_limbs, &m_limbs, u64::MAX, bits), None);
+            assert_eq!(square_redc_bits(&m_limbs, &m_limbs, u64::MAX, bits), None);
+          }
+        }
+      }
+      let empty: [Limb; 0] = [];
+      assert_eq!(
+        mul_redc_bits::<0>(&empty, &empty, &empty, 7, 0),
+        Some(empty)
+      );
+      assert_eq!(square_redc_bits::<0>(&empty, &empty, 7, 0), Some(empty));
+      check::<1>();
+      check::<2>();
+      check::<3>();
+    }
+
+    /// `montgomery_limb_inverse(m0, inv).wrapping_mul(m0) == Limb::MAX` for odd `m0`, verifying
+    /// the 128-bit Newton lift as well as every narrower limb width.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn montgomery_inverse_is_lifted() {
+      let check = |m0: Limb| {
+        let inv = big_montgomery_inv(&BigInt::from(m0));
+        let lifted = montgomery_limb_inverse(m0, inv);
+        assert_eq!(lifted.wrapping_mul(m0), Limb::MAX, "m0={m0:#x}");
+      };
+      for m0 in [1, 3, Limb::MAX, HIGH + 1] {
+        check(m0);
+      }
+      let mut rng = Rng(0x11f7_0dd5);
+      let count = if cfg!(miri) { 100 } else { 1000 };
+      for _ in 0..count {
+        check(rng.limb() | 1);
+      }
+    }
+
+    /// Checks `inv_ring_bits` and `inv_ring_bits_at` at `widths::<N>()` and 5, 6 and 10 bits where
+    /// they fit: exhaustive up to 10 bits, and seeded draws above.
+    fn inverses_at_every_width<const N: usize>() {
+      let mut rng = Rng(0x1b72_1965 ^ N as u64);
+      let top = B * N as u32;
+      let mut widths = widths::<N>();
+      for extra in [5, 6, 10] {
+        if extra <= top {
+          widths.push(extra);
+        }
+      }
+      widths.sort_unstable();
+      widths.dedup();
+      let draws = if cfg!(miri) { 20 } else { 200 };
+      for bits in widths {
+        if bits == 0 {
+          assert_eq!(inv_ring_bits(&[0; N], 0), Some([0; N]));
+          assert_eq!(
+            inv_ring_bits_at(&[0; N], 0, crate::layout::Work::Heap),
+            Some([0; N])
+          );
+          continue;
+        }
+        let modulus = BigInt::from(1u8) << bits;
+        let check_val = |x: &[Limb; N]| {
+          let got = inv_ring_bits(x, bits);
+          assert_eq!(
+            inv_ring_bits_at(x, bits, crate::layout::Work::Heap),
+            got,
+            "{x:x?} at {bits} bits"
+          );
+          if x[0] & 1 == 0 {
+            assert_eq!(got, None, "even {x:x?} at {bits} bits");
+          } else {
+            let inv = got.expect("odd value has inverse");
+            assert!(fits_bits(&inv, bits), "{inv:x?} fits {bits} bits");
+            let prod = bigint::from_limbs(x, false) * bigint::from_limbs(&inv, false);
+            assert_eq!(
+              prod % &modulus,
+              BigInt::from(1u8),
+              "{x:x?} * {inv:x?} mod 2^{bits}"
+            );
+          }
+        };
+        if bits <= 10 && !cfg!(miri) {
+          for v in 0..(1u32 << bits) {
+            let limbs: [Limb; N] = bigint::to_limbs_of(&BigInt::from(v), false).expect("fits");
+            check_val(&limbs);
+          }
+        } else {
+          check_val(&[0; N]);
+          check_val(&one::<N>());
+          check_val(&max_of_bits::<N>(bits));
+          for _ in 0..draws {
+            let draw = zero_extend(&rng.limbs::<N>(), bits);
+            check_val(&draw);
+          }
+        }
+      }
+    }
+
+    #[inline(never)]
+    fn check_inv_ring_at_64() {
+      let mut rng = Rng(0x6464_1b72);
+      for bits in [B * 64, B * 64 - 5] {
+        let modulus = BigInt::from(1u8) << bits;
+        let mut samples = vec![one::<64>(), max_of_bits::<64>(bits)];
+        for _ in 0..4 {
+          let mut draw = zero_extend(&rng.limbs::<64>(), bits);
+          draw[0] |= 1;
+          samples.push(draw);
+        }
+        for x in &samples {
+          let inv = inv_ring_bits(x, bits).expect("odd");
+          assert_eq!(
+            inv_ring_bits_at(x, bits, crate::layout::Work::Heap),
+            Some(inv)
+          );
+          assert!(fits_bits(&inv, bits));
+          let prod = bigint::from_limbs(x, false) * bigint::from_limbs(&inv, false);
+          assert_eq!(prod % &modulus, BigInt::from(1u8));
+        }
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn ring_inverses_match_their_product() {
+      let empty: [Limb; 0] = [];
+      assert_eq!(inv_ring_bits::<0>(&empty, 0), Some(empty));
+      inverses_at_every_width::<1>();
+      inverses_at_every_width::<2>();
+      inverses_at_every_width::<3>();
+      inverses_at_every_width::<8>();
+      if !cfg!(miri) {
+        check_inv_ring_at_64();
+      }
+    }
+
+    /// Runs `invert_odd`, `inv_ring_in`, `mul_redc_in` and `square_redc_in` on slices of exact
+    /// `*_need` length filled with `Limb::MAX` and with zeros, at lowered thresholds (`LOWERED`)
+    /// and `THRESHOLDS`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn montgomery_bodies_in_exactly_their_working_space() {
+      let mut rng = Rng(0x4830_1212);
+      let lowered_inv = Thresholds {
+        low_product: 2,
+        karatsuba: 2,
+        ..THRESHOLDS
+      };
+      let max_len = if cfg!(miri) { 6 } else { 12 };
+      for t in [lowered_inv, LOWERED[0], THRESHOLDS] {
+        for len in 1..=max_len {
+          let mut value: Vec<Limb> = (0..len).map(|_| rng.limb()).collect();
+          value[0] |= 1;
+          let need = invert_odd_scratch(len, t);
+          for fill in [Limb::MAX, 0] {
+            let mut x = vec![fill; len];
+            let mut e = vec![fill; len];
+            let mut scratch = vec![fill; need];
+            invert_odd(&mut x, &value, &mut e, &mut scratch, t);
+            let modulus = BigInt::from(1u8) << (B * len as u32);
+            let prod = bigint::from_limbs(&value, false) * bigint::from_limbs(&x, false);
+            assert_eq!(prod % modulus, BigInt::from(1u8), "invert_odd len={len}");
+          }
+        }
+      }
+
+      let full_bits = B * 12;
+      let r = BigInt::from(1u8) << full_bits;
+      let step = if cfg!(miri) { 4 } else { 2 };
+      for t in [LOWERED[0], LOWERED[2], THRESHOLDS] {
+        for m_len in (1..=12).step_by(step) {
+          let mut m_limbs = rng.significant::<12>(m_len);
+          m_limbs[0] |= 1;
+          let m_cur = significant_limbs(&m_limbs);
+          let m = bigint::from_limbs(&m_limbs, false);
+          let inv = big_montgomery_inv(&m);
+          let inv_limb = montgomery_limb_inverse(m_limbs[0], inv);
+          let r_inv = r.modinv(&m).expect("odd");
+
+          let inv_need = inv_ring_need(12, t);
+          for mut work in [vec![Limb::MAX; inv_need], vec![0; inv_need]] {
+            let got_inv = inv_ring_in(&m_limbs, full_bits, &mut work, t);
+            assert_eq!(
+              (bigint::from_limbs(&m_limbs, false) * bigint::from_limbs(&got_inv, false)) % &r,
+              BigInt::from(1u8)
+            );
+          }
+
+          for la in (1..=12).step_by(step) {
+            let lhs = rng.significant::<12>(la);
+            let big_a = bigint::from_limbs(&lhs, false);
+            let sq_need = square_redc_need(la, m_cur, full_bits, t);
+            for mut work in [vec![Limb::MAX; sq_need], vec![0; sq_need]] {
+              let sq = square_redc_in(&lhs, &m_limbs, inv_limb, full_bits, &mut work, t);
+              assert_montgomery_product(&sq, &big_a, &big_a, &m, &r, &r_inv, full_bits);
+            }
+            for lb in (1..=12).step_by(step) {
+              let rhs = rng.significant::<12>(lb);
+              let big_b = bigint::from_limbs(&rhs, false);
+              let need = mul_redc_need(la, lb, m_cur, full_bits, t);
+              for mut work in [vec![Limb::MAX; need], vec![0; need]] {
+                let prod = mul_redc_in(&lhs, &rhs, &m_limbs, inv_limb, full_bits, &mut work, t);
+                assert_montgomery_product(&prod, &big_a, &big_b, &m, &r, &r_inv, full_bits);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    /// Checks `inv_ring_need`, `mul_redc_need` and `square_redc_need` against their closed-form
+    /// bounds and shell array counts across every pair of lengths up to 1024 limbs (64 under Miri)
+    /// and at a stride up to 8192 limbs.
+    #[test]
+    fn montgomery_within_its_bound() {
+      assert_eq!(inv_ring_bound(0, THRESHOLDS), 0);
+      assert_eq!(mul_redc_bound(0, THRESHOLDS), 0);
+      assert_eq!(square_redc_bound(0, THRESHOLDS), 0);
+      let widest = if cfg!(miri) { 64 } else { 1024 };
+      let mut max_mul_scratch = 0;
+      let mut max_sq_scratch = 0;
+      let mut max_inv_scratch = 0;
+      for n in 0..=widest {
+        if n >= 1 {
+          for a in 1..=n {
+            max_mul_scratch = max_mul_scratch.max(multiply_need(n, a, THRESHOLDS));
+          }
+          max_sq_scratch = max_sq_scratch.max(square_need(n, THRESHOLDS));
+          max_inv_scratch = max_inv_scratch.max(invert_odd_scratch(n, THRESHOLDS));
+        }
+
+        let ir_bound = inv_ring_bound(n, THRESHOLDS);
+        let ir_shell = inv_ring_bound(n, inv_ring_thresholds(n));
+        assert!(ir_bound <= inv_ring_fast_arrays(n) * n, "inv_ring fast {n}");
+        assert!(ir_shell <= inv_ring_arrays(n) * n, "inv_ring shell {n}");
+        let max_ir_need = if n <= 1 { 0 } else { n + max_inv_scratch };
+        assert!(max_ir_need <= ir_bound, "inv_ring need {n}");
+
+        let mr_bound = mul_redc_bound(n, THRESHOLDS);
+        assert!(mr_bound <= mul_redc_fast_arrays(n) * n, "mul_redc fast {n}");
+        assert!(
+          mul_redc_shell_bound(n) <= mul_redc_arrays(n) * n,
+          "mul_redc shell {n}"
+        );
+        if n >= THRESHOLDS.karatsuba {
+          assert!(2 * n + max_mul_scratch <= mr_bound, "mul_redc need {n}");
+        }
+
+        let sr_bound = square_redc_bound(n, THRESHOLDS);
+        let sr_shell = square_redc_bound(n, square_redc_thresholds(n));
+        assert!(
+          sr_bound <= square_redc_fast_arrays(n) * n,
+          "square_redc fast {n}"
+        );
+        assert!(sr_shell <= square_redc_arrays(n) * n, "square_redc shell {n}");
+        let max_sr_need = if n == 0 { 0 } else { 2 * n + max_sq_scratch };
+        assert!(max_sr_need <= sr_bound, "square_redc need {n}");
+      }
+      if bigint::tier().is_full() {
+        for n in (1024..=8192).step_by(37) {
+          let ir_bound = inv_ring_bound(n, THRESHOLDS);
+          assert!(ir_bound <= inv_ring_fast_arrays(n) * n, "{n} limbs");
+          assert!(
+            inv_ring_bound(n, inv_ring_thresholds(n)) <= inv_ring_arrays(n) * n,
+            "{n} limbs"
+          );
+          assert!(inv_ring_need(n, THRESHOLDS) <= ir_bound, "{n} limbs");
+
+          let mr_bound = mul_redc_bound(n, THRESHOLDS);
+          assert!(mr_bound <= mul_redc_fast_arrays(n) * n, "{n} limbs");
+          assert!(
+            mul_redc_shell_bound(n) <= mul_redc_arrays(n) * n,
+            "{n} limbs"
+          );
+          let bits = B * n as u32;
+          assert!(
+            mul_redc_need(n, n, n, bits, THRESHOLDS) <= mr_bound,
+            "{n} limbs"
+          );
+          assert!(
+            mul_redc_need(n, n / 2 + 1, 1, bits, THRESHOLDS) <= mr_bound,
+            "{n} limbs"
+          );
+
+          let sr_bound = square_redc_bound(n, THRESHOLDS);
+          assert!(sr_bound <= square_redc_fast_arrays(n) * n, "{n} limbs");
+          assert!(
+            square_redc_bound(n, square_redc_thresholds(n)) <= square_redc_arrays(n) * n,
+            "{n} limbs"
+          );
+          assert!(square_redc_need(n, n, bits, THRESHOLDS) <= sr_bound, "{n} limbs");
+        }
+      }
+    }
   };
   (signed unsigned: $unsigned:ident) => {
     use core::cmp::Ordering;
@@ -6331,6 +6904,25 @@ macro_rules! other_limb_tests {
           (to_u64_limbs(&eg), to_u64_limbs(&ex), to_u64_limbs(&ey)),
           b64::extended_gcd(&wide_a, &wide_b)
         );
+        let full_bits = 64 * N as u32;
+        assert_eq!(
+          inv_ring_bits(&a, full_bits).map(|inv| to_u64_limbs(&inv)),
+          b64::inv_ring_bits(&wide_a, full_bits)
+        );
+        let mut odd_m = b;
+        odd_m[0] |= 1;
+        let wide_m: [u64; N] = to_u64_limbs(&odd_m);
+        if let Some(m_inv) = b64::inv_ring_bits(&wide_m, full_bits) {
+          let inv = m_inv[0].wrapping_neg();
+          assert_eq!(
+            mul_redc_bits(&a, &b, &odd_m, inv, full_bits).map(|p| to_u64_limbs(&p)),
+            b64::mul_redc_bits(&wide_a, &wide_b, &wide_m, inv, full_bits)
+          );
+          assert_eq!(
+            square_redc_bits(&a, &odd_m, inv, full_bits).map(|s| to_u64_limbs(&s)),
+            b64::square_redc_bits(&wide_a, &wide_m, inv, full_bits)
+          );
+        }
         for mode in bigint::MODES {
           let (rounded, remainder, away) = round_div(&a, &b, mode);
           assert_eq!(

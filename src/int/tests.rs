@@ -346,7 +346,67 @@ macro_rules! core_tests {
       }
     }
   };
-  (@sign_tests unsigned $int:ident) => {};
+  (@sign_tests unsigned $int:ident) => {
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn montgomery_and_ring_inverse() {
+      let samples = bigint::thin(samples());
+      for bits in [0, 1, <$int>::BITS - 1, <$int>::BITS] {
+        if bits == 0 {
+          assert_eq!(native::inv_ring_bits(0, 0), Some(0));
+          assert_eq!(native::mul_redc_bits(0, 0, 0, 19, 0), Some(0));
+          assert_eq!(native::square_redc_bits(0, 0, 19, 0), Some(0));
+          continue;
+        }
+        let r = BigInt::from(1u8) << bits;
+        let two64 = BigInt::from(1u128 << 64);
+        let fitting: Vec<$int> = samples
+          .iter()
+          .copied()
+          .filter(|&v| native::fits_bits(v, bits))
+          .collect();
+        for &a in &fitting {
+          let got_inv = native::inv_ring_bits(a, bits);
+          if a & 1 == 0 {
+            assert_eq!(got_inv, None);
+            assert_eq!(native::mul_redc_bits(0, 0, a, 1, bits), None);
+            assert_eq!(native::square_redc_bits(0, a, 1, bits), None);
+          } else {
+            let inv_a = got_inv.expect("odd");
+            assert!(native::fits_bits(inv_a, bits));
+            assert_eq!(
+              (BigInt::from(a) * BigInt::from(inv_a)) % &r,
+              BigInt::from(1u8)
+            );
+            let m_big = BigInt::from(a);
+            let m_inv64 = (&m_big % &two64).modinv(&two64).expect("odd");
+            let inv64 = u64::try_from((&two64 - m_inv64) % &two64).expect("u64");
+            let r_inv = r.modinv(&m_big).expect("odd");
+            for &b in &fitting {
+              let sq = native::square_redc_bits(b, a, inv64, bits).expect("valid");
+              let self_prod = native::mul_redc_bits(b, b, a, inv64, bits).expect("valid");
+              assert_eq!(sq, self_prod);
+              for &c in &fitting {
+                let prod = native::mul_redc_bits(b, c, a, inv64, bits).expect("valid");
+                assert!(native::fits_bits(prod, bits));
+                let (big_b, big_c, big_p) =
+                  (BigInt::from(b), BigInt::from(c), BigInt::from(prod));
+                assert_eq!((&big_p * &r) % &m_big, (&big_b * &big_c) % &m_big);
+                if b < a {
+                  assert_eq!(big_p, (&big_b * &big_c * &r_inv) % &m_big);
+                } else {
+                  assert!(prod < b);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  };
 }
 
 core_tests!(

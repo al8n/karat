@@ -495,6 +495,53 @@ macro_rules! native {
         }
       }
 
+      /// The inverse of `value` modulo `2^bits`: the value whose product with `value`, modulo
+      /// `2^bits`, is one, or `None` for an even value; at zero bits, where one is zero, zero, as
+      /// the limb layer of the same width gives it on one limb. Requires `bits <= BITS` and
+      /// `value < 2^bits`.
+      #[inline]
+      pub(crate) const fn inv_ring_bits(value: $uint, bits: u32) -> Option<$uint> {
+        match super::unsigned::$limbs::inv_ring_bits(&[value], bits) {
+          Some([inverse]) => Some(inverse),
+          None => None,
+        }
+      }
+
+      /// `lhs * rhs / 2^bits` modulo `modulus`, Montgomery's product at the width `bits`, or
+      /// `None` if `inv` does not belong to `modulus`: if the lowest `min(64, bits)` bits of
+      /// `modulus * inv` are not all ones, as for every even modulus; at zero bits, zero, as the
+      /// limb layer of the same width gives it on one limb. The result is below `modulus` when
+      /// `lhs` is, and below `lhs` otherwise. Requires `bits <= BITS` and the three values below
+      /// `2^bits`.
+      #[inline]
+      pub(crate) const fn mul_redc_bits(
+        lhs: $uint,
+        rhs: $uint,
+        modulus: $uint,
+        inv: u64,
+        bits: u32,
+      ) -> Option<$uint> {
+        match super::unsigned::$limbs::mul_redc_bits(&[lhs], &[rhs], &[modulus], inv, bits) {
+          Some([product]) => Some(product),
+          None => None,
+        }
+      }
+
+      /// `value * value / 2^bits` modulo `modulus`, as [`mul_redc_bits`] gives the product of
+      /// `value` with itself, or `None` as it does.
+      #[inline]
+      pub(crate) const fn square_redc_bits(
+        value: $uint,
+        modulus: $uint,
+        inv: u64,
+        bits: u32,
+      ) -> Option<$uint> {
+        match super::unsigned::$limbs::square_redc_bits(&[value], &[modulus], inv, bits) {
+          Some([square]) => Some(square),
+          None => None,
+        }
+      }
+
       /// `!value` modulo `2^bits`: every bit below index `bits` flipped. Requires `bits <= BITS`
       /// and `value < 2^bits`.
       #[inline]

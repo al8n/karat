@@ -6202,6 +6202,870 @@ macro_rules! limb_layer {
       }
     }
 
+    /// `-x` modulo `2^(B * x.len())`, in place: the complement plus one.
+    const fn negate(x: &mut [Limb]) {
+      let mut carry = true;
+      let mut i = 0;
+      while i < x.len() {
+        let (limb, overflow) = (!x[i]).overflowing_add(carry as Limb);
+        x[i] = limb;
+        carry = overflow;
+        i += 1;
+      }
+    }
+
+    /// The limb at `index` of the limbs of `t` and the bit `over` above them, or zero above both.
+    const fn limb_at(t: &[Limb], over: bool, index: usize) -> Limb {
+      if index < t.len() {
+        t[index]
+      } else if index == t.len() {
+        over as Limb
+      } else {
+        0
+      }
+    }
+
+    /// Returns `true` if `inv` belongs to `modulus` at the width `bits`: if the lowest
+    /// `min(64, bits)` bits of `modulus * inv` are all ones, as they are for `inv = -modulus^-1`
+    /// modulo `2^64`. No `inv` belongs to an even modulus. Requires `bits >= 1`.
+    const fn montgomery_inverse_matches<const N: usize>(
+      modulus: &[Limb; N],
+      inv: u64,
+      bits: u32,
+    ) -> bool {
+      let ones = if bits >= 64 {
+        u64::MAX
+      } else {
+        u64::MAX >> (64 - bits)
+      };
+      (word(modulus, 0).wrapping_mul(inv) & ones) == ones
+    }
+
+    /// The limb by which the steps of the reduction multiply: `inv`, which the check has found to
+    /// be `-modulus^-1` modulo `2^min(64, bits)`, modulo `2^B`; for a limb of 128 bits it is
+    /// lifted by a step of Newton's iteration, `y * (2 + m0 * y)`, which doubles the bits that are
+    /// right. Products alone: a constant shift of 64 bits would not compile in the narrow limb
+    /// modules.
+    const fn montgomery_limb_inverse(m0: Limb, inv: u64) -> Limb {
+      let y = inv as Limb;
+      if Limb::BITS > 64 {
+        y.wrapping_mul(Limb::wrapping_add(2, m0.wrapping_mul(y)))
+      } else {
+        y
+      }
+    }
+
+    /// `lhs * rhs / 2^bits` modulo `modulus`, Montgomery's product at the width `bits`, into `out`,
+    /// by CIOS: for each limb of `rhs` below `bits / B`, the product by that limb and the multiple
+    /// of `modulus` that clears the lowest limb are added in one pass, and the cleared limb is
+    /// dropped; a last step of `bits % B` bits clears those bits and shifts them out; one
+    /// subtraction ends it. `lhs`, `modulus` and `out` have one length, which holds both values,
+    /// and `rhs` holds `ceil(bits / B)` limbs and is below `2^bits`. Requires `inv` to be
+    /// `-modulus^-1` modulo `2^B`, and `bits >= 1`. The result is below `modulus` when `lhs` is,
+    /// and below `lhs` otherwise.
+    const fn montgomery_cios(
+      out: &mut [Limb],
+      lhs: &[Limb],
+      rhs: &[Limb],
+      modulus: &[Limb],
+      inv: Limb,
+      bits: u32,
+    ) {
+      let len = out.len();
+      let mut k = 0;
+      while k < len {
+        out[k] = 0;
+        k += 1;
+      }
+      // `out` and the bit `over` above its limbs hold the sum, which stays below `lhs + modulus`
+      // after every step, whatever `rhs` is.
+      let full = (bits / Limb::BITS) as usize;
+      let rest = bits % Limb::BITS;
+      let mut over = false;
+      let mut i = 0;
+      while i < full {
+        let d = rhs[i];
+        let (low, mut c1) = $carrying_mul_add(lhs[0], d, 0, out[0]);
+        let q = low.wrapping_mul(inv);
+        let (cleared, mut c2) = $carrying_mul_add(modulus[0], q, 0, low);
+        debug_assert!(cleared == 0, "the step clears the lowest limb");
+        let mut j = 1;
+        while j < len {
+          let (sum, carry) = $carrying_mul_add(lhs[j], d, c1, out[j]);
+          c1 = carry;
+          let (sum, carry) = $carrying_mul_add(modulus[j], q, c2, sum);
+          c2 = carry;
+          out[j - 1] = sum;
+          j += 1;
+        }
+        let (top, first) = c1.overflowing_add(c2);
+        let (top, second) = top.overflowing_add(over as Limb);
+        out[len - 1] = top;
+        over = first || second;
+        i += 1;
+      }
+      if rest > 0 {
+        // The last limb of `rhs` and `q` are below `2^rest`, and so are the carries: the sum fits
+        // the limbs of `out` and a limb `top` above them, and drops its low `rest` bits, which are
+        // zero.
+        let d = rhs[full];
+        let mask: Limb = (1 << rest) - 1;
+        let (low, mut c1) = $carrying_mul_add(lhs[0], d, 0, out[0]);
+        let q = low.wrapping_mul(inv) & mask;
+        let (mut previous, mut c2) = $carrying_mul_add(modulus[0], q, 0, low);
+        debug_assert!((previous & mask) == 0, "the last step clears the low bits");
+        let mut j = 1;
+        while j < len {
+          let (sum, carry) = $carrying_mul_add(lhs[j], d, c1, out[j]);
+          c1 = carry;
+          let (sum, carry) = $carrying_mul_add(modulus[j], q, c2, sum);
+          c2 = carry;
+          out[j - 1] = previous >> rest | sum << (Limb::BITS - rest);
+          previous = sum;
+          j += 1;
+        }
+        let top = c1 + c2 + over as Limb;
+        out[len - 1] = previous >> rest | top << (Limb::BITS - rest);
+        over = top >> rest != 0;
+      }
+      // Below `lhs + modulus`: one subtraction brings it below `modulus` when `lhs` is, and below
+      // `lhs` otherwise.
+      if over || !is_below(out, 0, modulus) {
+        let borrow = sub_assign(out, modulus);
+        debug_assert!(borrow == over, "the subtraction borrows the bit above the limbs");
+      }
+    }
+
+    /// The rows of Montgomery's reduction of the value of `t` at the width `bits`: for each limb
+    /// below `bits / B` the multiple of `modulus` that clears it, and for the last `bits % B` bits
+    /// the multiple that clears them, each added at its limb and carried up through `t`. Returns
+    /// whether a carry left the top limb of `t`, which happens at most once. Requires `inv` to be
+    /// `-modulus^-1` modulo `2^B`, and the rows within `t`: `ceil(bits / B) + modulus.len()` at
+    /// most `t.len()`.
+    const fn montgomery_rows(t: &mut [Limb], modulus: &[Limb], inv: Limb, bits: u32) -> bool {
+      let full = (bits / Limb::BITS) as usize;
+      let rest = bits % Limb::BITS;
+      let mut over = false;
+      let mut i = 0;
+      while i < full {
+        let q = t[i].wrapping_mul(inv);
+        let carry = mul_limb_add(part_mut(t, i, modulus.len()), modulus, q);
+        debug_assert!(t[i] == 0, "the row clears its limb");
+        // The row ends below the top limb of `t`, so the carry has a limb to go into.
+        over |= increment(t.split_at_mut(i + modulus.len()).1, carry);
+        i += 1;
+      }
+      if rest > 0 {
+        let mask: Limb = (1 << rest) - 1;
+        let q = t[full].wrapping_mul(inv) & mask;
+        let carry = mul_limb_add(part_mut(t, full, modulus.len()), modulus, q);
+        debug_assert!((t[full] & mask) == 0, "the last row clears its bits");
+        over |= increment(t.split_at_mut(full + modulus.len()).1, carry);
+      }
+      over
+    }
+
+    /// The value of the limbs of `t` and the bit `over` above them, shifted right by `bits`, into
+    /// `out`, less `modulus` if it is not below it: the end of Montgomery's reduction, whose
+    /// shifted value is below twice the larger of the operand and the modulus. `out` and `modulus`
+    /// have one length, which holds that value but its top bit.
+    const fn montgomery_finish(
+      out: &mut [Limb],
+      t: &[Limb],
+      over: bool,
+      modulus: &[Limb],
+      bits: u32,
+    ) {
+      let whole = (bits / Limb::BITS) as usize;
+      let shift = bits % Limb::BITS;
+      // The limbs of the shifted value, and above them its top bit.
+      let mut top: Limb = 0;
+      let mut j = 0;
+      while j <= out.len() {
+        let mut limb = limb_at(t, over, whole + j) >> shift;
+        // A shift of zero takes no bits from the limb above: the shift by `B` would overflow.
+        if shift > 0 {
+          limb |= limb_at(t, over, whole + j + 1) << (Limb::BITS - shift);
+        }
+        if j < out.len() {
+          out[j] = limb;
+        } else {
+          top = limb;
+        }
+        j += 1;
+      }
+      debug_assert!(top <= 1, "the shifted value is below twice the limbs");
+      if top != 0 || !is_below(out, 0, modulus) {
+        let borrow = sub_assign(out, modulus);
+        debug_assert!(borrow == (top != 0), "the subtraction borrows the top bit");
+      }
+    }
+
+    /// The inverse of the odd `value` modulo `2^(B * x.len())`, into `x`, by Newton's iteration
+    /// `x = x * (2 - value * x)` on growing prefixes: from the inverse of the lowest limb, each
+    /// round doubles the limbs that are right with two low products. `e` has at least the length of
+    /// `x`, and `scratch` at least `invert_odd_scratch(x.len(), thresholds)` limbs. Requires
+    /// `value[0]` odd and `value.len() >= x.len()`.
+    const fn invert_odd(
+      x: &mut [Limb],
+      value: &[Limb],
+      e: &mut [Limb],
+      scratch: &mut [Limb],
+      thresholds: Thresholds,
+    ) {
+      let n = x.len();
+      if n == 0 {
+        return;
+      }
+      let mut i = 1;
+      while i < n {
+        x[i] = 0;
+        i += 1;
+      }
+      x[0] = inverse_of_odd_limb(value[0]);
+      let mut k = 1;
+      while k < n {
+        let k2 = if 2 * k < n { 2 * k } else { n };
+        // `value * x` modulo `2^(B * k2)`, with the limbs of `x` from `k` zero: one in its low `k`
+        // limbs, as `x` is the inverse to `k` limbs, so its limbs from `k` are those of
+        // `value * x - 1`.
+        {
+          let (e, _) = e.split_at_mut(k2);
+          let (value, _) = value.split_at(k2);
+          let (x, _) = x.split_at(k2);
+          low_product(e, value, x, scratch, thresholds);
+        }
+        debug_assert!(e[0] == 1, "the inverse to `k` limbs");
+        // `x - x * (value * x - 1)`: the correction starts at limb `k`, so its low `k2 - k` limbs
+        // come from those of `x` and of `e` from `k`, and the limbs of `x` from `k` take their
+        // negation.
+        let h = k2 - k;
+        let (low, high) = x.split_at_mut(k);
+        let (high, _) = high.split_at_mut(h);
+        let (low, _) = low.split_at(h);
+        let (_, correction) = e.split_at(k);
+        let (correction, _) = correction.split_at(h);
+        low_product(high, low, correction, scratch, thresholds);
+        negate(high);
+        k = k2;
+      }
+    }
+
+    /// Exact scratch limbs that `invert_odd` touches for an inverse of `n` limbs: the maximum of
+    /// `low_product_need` across the prefix lengths `k2` and correction lengths `k2 - k` that its
+    /// doubling rounds visit.
+    const fn invert_odd_scratch(n: usize, t: Thresholds) -> usize {
+      let mut need = 0;
+      let mut k = 1;
+      while k < n {
+        let k2 = if 2 * k < n { 2 * k } else { n };
+        need = larger(need, low_product_need(k2, t));
+        need = larger(need, low_product_need(k2 - k, t));
+        k = k2;
+      }
+      need
+    }
+
+    /// Exact limbs of working space that `inv_ring_in` uses for a width occupying `len` limbs:
+    /// none up to one limb, and `len` limbs for the error term plus `invert_odd_scratch(len, t)`
+    /// above one limb.
+    const fn inv_ring_need(len: usize, t: Thresholds) -> usize {
+      if len <= 1 {
+        0
+      } else {
+        len + invert_odd_scratch(len, t)
+      }
+    }
+
+    /// Closed-form bound on `inv_ring_need` for any width in a storage of `n` limbs: zero up to
+    /// one limb, one array below `t.low_product`, and five arrays from `t.low_product` (where
+    /// Mulders' low product uses at most four arrays of scratch). Saturates on overflow.
+    const fn inv_ring_bound(n: usize, t: Thresholds) -> usize {
+      if n <= 1 {
+        0
+      } else if n < t.low_product {
+        n
+      } else {
+        n.saturating_mul(5)
+      }
+    }
+
+    /// Working arrays of `inv_ring`'s fast form for a storage of `n` limbs.
+    const fn inv_ring_fast_arrays(n: usize) -> usize {
+      if n <= 1 {
+        0
+      } else if n < THRESHOLDS.low_product {
+        1
+      } else {
+        5
+      }
+    }
+
+    /// Working arrays declared by `inv_ring_bits`: five from `THRESHOLDS.low_product` when five
+    /// arrays fit `TABLE_BUDGET`, falling back to one array (schoolbook low products) when five
+    /// would exceed `TABLE_BUDGET`.
+    const fn inv_ring_arrays(n: usize) -> usize {
+      let fast = inv_ring_fast_arrays(n);
+      if fast == 5 && fast.saturating_mul(n).saturating_mul(LIMB_BYTES) > $crate::TABLE_BUDGET {
+        1
+      } else {
+        fast
+      }
+    }
+
+    /// Thresholds for `inv_ring_bits` on a storage of `n` limbs: `THRESHOLDS` when the fast form
+    /// fits `TABLE_BUDGET`, and `PLAIN` when it falls back to one array.
+    const fn inv_ring_thresholds(n: usize) -> Thresholds {
+      if inv_ring_arrays(n) < inv_ring_fast_arrays(n) {
+        PLAIN
+      } else {
+        THRESHOLDS
+      }
+    }
+
+    /// The inverse of the odd `value` modulo `2^bits`, computed in the array that it returns and
+    /// `work`, which holds at least `inv_ring_need(ceil(bits / B), t)` limbs. Requires `bits > B`
+    /// and `value` odd.
+    const fn inv_ring_in<const N: usize>(
+      value: &[Limb; N],
+      bits: u32,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let len = bits.div_ceil(Limb::BITS) as usize;
+      debug_assert!(
+        len > 1 && work.len() >= inv_ring_need(len, t),
+        "the working space is short"
+      );
+      let mut inverse = [0; N];
+      let (e, scratch) = work.split_at_mut(len);
+      invert_odd(inverse.split_at_mut(len).0, value, e, scratch, t);
+      zero_extend(&inverse, bits)
+    }
+
+    /// `inv_ring_in` with `K` arrays of the storage as its working space, or with the local buffer
+    /// when `K * N > LOCAL_LIMBS` and the width's need fits in `LOCAL_LIMBS`.
+    const fn inv_ring_on<const N: usize, const K: usize>(
+      value: &[Limb; N],
+      bits: u32,
+      t: Thresholds,
+    ) -> [Limb; N] {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
+        let len = bits.div_ceil(Limb::BITS) as usize;
+        let need = inv_ring_need(len, t);
+        if need <= LOCAL_LIMBS {
+          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+          let (work, _) = local.split_at_mut(need);
+          return inv_ring_in(value, bits, work, t);
+        }
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      inv_ring_in(value, bits, work.as_flattened_mut(), t)
+    }
+
+    /// The inverse of `value` modulo `2^bits`: the value whose product with `value`, modulo
+    /// `2^bits`, is one, or `None` for an even value. At zero bits, where one is zero, zero.
+    /// Requires `bits <= B * N` and `value < 2^bits`.
+    pub(crate) const fn inv_ring_bits<const N: usize>(
+      value: &[Limb; N],
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      if bits == 0 {
+        return Some([0; N]);
+      }
+      let [low, ..] = value as &[Limb] else {
+        return None;
+      };
+      // An even value has no inverse modulo a power of two.
+      if *low & 1 == 0 {
+        return None;
+      }
+      let len = bits.div_ceil(Limb::BITS) as usize;
+      if len == 1 {
+        let mut inverse = [0; N];
+        if let [first, ..] = &mut inverse as &mut [Limb] {
+          *first = inverse_of_odd_limb(*low);
+        }
+        return Some(zero_extend(&inverse, bits));
+      }
+      const {
+        assert!(
+          inv_ring_bound(N, inv_ring_thresholds(N)) <= inv_ring_arrays(N).saturating_mul(N)
+        )
+      };
+      let t = const { inv_ring_thresholds(N) };
+      Some(if const { inv_ring_arrays(N) == 5 } {
+        inv_ring_on::<N, 5>(value, bits, t)
+      } else {
+        inv_ring_on::<N, 1>(value, bits, t)
+      })
+    }
+
+    /// The inverse of `value` modulo `2^bits`, placing working space according to `place`.
+    /// Requires `bits <= B * N` and `value < 2^bits`.
+    pub(crate) fn inv_ring_bits_at<const N: usize>(
+      value: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      if bits == 0 {
+        return Some([0; N]);
+      }
+      let [low, ..] = value as &[Limb] else {
+        return None;
+      };
+      if *low & 1 == 0 {
+        return None;
+      }
+      let len = bits.div_ceil(Limb::BITS) as usize;
+      if len == 1 {
+        let mut inverse = [0; N];
+        if let [first, ..] = &mut inverse as &mut [Limb] {
+          *first = inverse_of_odd_limb(*low);
+        }
+        return Some(zero_extend(&inverse, bits));
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(inv_ring_fast_arrays(N), N) } {
+        const {
+          assert!(inv_ring_bound(N, THRESHOLDS) <= inv_ring_fast_arrays(N).saturating_mul(N))
+        };
+        let need = inv_ring_need(len, THRESHOLDS);
+        return Some(with_work(need, |work| {
+          inv_ring_in(value, bits, work, THRESHOLDS)
+        }));
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      inv_ring_bits(value, bits)
+    }
+
+    /// `lhs * rhs / 2^bits` modulo `modulus` by CIOS over the significant limbs of `lhs` and
+    /// `modulus`, in one array. Requires `inv` checked and lifted, and `bits >= 1`.
+    const fn mul_redc_cios<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      inv: Limb,
+      bits: u32,
+    ) -> [Limb; N] {
+      let (a, m) = (significant_limbs(lhs), significant_limbs(modulus));
+      // The sum stays below `lhs + modulus`, which these limbs and one bit hold: `rhs` adds steps,
+      // not limbs. The modulus is odd, so there is one.
+      let len = larger(a, m);
+      let mut product = [0; N];
+      let (out, _) = product.split_at_mut(len);
+      let (lhs, _) = lhs.split_at(len);
+      let (modulus, _) = modulus.split_at(len);
+      montgomery_cios(out, lhs, rhs, modulus, inv, bits);
+      product
+    }
+
+    /// `t / 2^bits` modulo `modulus`, for the product `t` of an operand of `a` significant limbs
+    /// with another value below `2^bits`, in `buffer`: the rows over the `m` significant limbs of
+    /// `modulus`, then the end of the reduction into `max(a, m)` limbs.
+    const fn montgomery_reduce_slice<const N: usize>(
+      buffer: &mut [Limb],
+      modulus: &[Limb; N],
+      a: usize,
+      m: usize,
+      inv: Limb,
+      bits: u32,
+    ) -> [Limb; N] {
+      let over = montgomery_rows(buffer, modulus.split_at(m).0, inv, bits);
+      let out_len = larger(a, m);
+      let mut result = [0; N];
+      montgomery_finish(
+        result.split_at_mut(out_len).0,
+        buffer,
+        over,
+        modulus.split_at(out_len).0,
+        bits,
+      );
+      result
+    }
+
+    /// Exact limbs of working space that `mul_redc_in` uses for nonzero operands of `a` and `b`
+    /// significant limbs and an odd modulus of `m` significant limbs at `bits` bits: the reduction
+    /// buffer of `max(a + b, ceil(bits / B) + m)` limbs and the product's scratch.
+    const fn mul_redc_need(a: usize, b: usize, m: usize, bits: u32, t: Thresholds) -> usize {
+      let w = bits.div_ceil(Limb::BITS) as usize;
+      larger(a + b, w + m) + multiply_need(a, b, t)
+    }
+
+    /// Closed-form bound on `mul_redc_need` for any operands of a storage of `n` limbs: zero below
+    /// `t.karatsuba` (where CIOS runs in the result), and five arrays from `t.karatsuba` (two for
+    /// the reduction buffer and at most three for `multiply`). Saturates on overflow.
+    const fn mul_redc_bound(n: usize, t: Thresholds) -> usize {
+      if n < t.karatsuba {
+        0
+      } else {
+        n.saturating_mul(5)
+      }
+    }
+
+    /// Working arrays of `mul_redc`'s fast form for a storage of `n` limbs: none below the
+    /// Karatsuba threshold, where CIOS runs in the result, and five from it.
+    const fn mul_redc_fast_arrays(n: usize) -> usize {
+      if n < THRESHOLDS.karatsuba { 0 } else { 5 }
+    }
+
+    /// Working arrays declared by `mul_redc_bits`: none below the Karatsuba threshold or when five
+    /// arrays exceed `TABLE_BUDGET` (falling back to CIOS), and five otherwise.
+    const fn mul_redc_arrays(n: usize) -> usize {
+      let fast = mul_redc_fast_arrays(n);
+      if fast.saturating_mul(n).saturating_mul(LIMB_BYTES) > $crate::TABLE_BUDGET {
+        0
+      } else {
+        fast
+      }
+    }
+
+    /// Closed-form limb bound for `mul_redc_bits`: zero when `mul_redc_bits` takes CIOS, and
+    /// `mul_redc_bound` otherwise.
+    const fn mul_redc_shell_bound(n: usize) -> usize {
+      if mul_redc_arrays(n) == 0 {
+        0
+      } else {
+        mul_redc_bound(n, THRESHOLDS)
+      }
+    }
+
+    /// `lhs * rhs / 2^bits` modulo `modulus` in the separated form, computed in `work`, which
+    /// holds at least `mul_redc_need(a, b, m, bits, t)` limbs: the product of the significant
+    /// limbs by `multiply`, then `montgomery_reduce_slice`. Requires nonzero operands and `inv`
+    /// checked and lifted.
+    const fn mul_redc_in<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      inv: Limb,
+      bits: u32,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let (a, b, m) = (
+        significant_limbs(lhs),
+        significant_limbs(rhs),
+        significant_limbs(modulus),
+      );
+      debug_assert!(
+        a > 0 && b > 0 && m > 0 && work.len() >= mul_redc_need(a, b, m, bits, t),
+        "the working space is short"
+      );
+      let w = bits.div_ceil(Limb::BITS) as usize;
+      let buf_len = larger(a + b, w + m);
+      let (buffer, scratch) = work.split_at_mut(buf_len);
+      multiply(
+        buffer.split_at_mut(a + b).0,
+        lhs.split_at(a).0,
+        rhs.split_at(b).0,
+        scratch,
+        t,
+      );
+      let mut i = a + b;
+      while i < buf_len {
+        buffer[i] = 0;
+        i += 1;
+      }
+      montgomery_reduce_slice(buffer, modulus, a, m, inv, bits)
+    }
+
+    /// `mul_redc_in` with `K` arrays of the storage as its working space, or with the local buffer
+    /// when `K * N > LOCAL_LIMBS` and the operands' need fits in `LOCAL_LIMBS`.
+    const fn mul_redc_on<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      inv: Limb,
+      bits: u32,
+    ) -> [Limb; N] {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
+        let (a, b, m) = (
+          significant_limbs(lhs),
+          significant_limbs(rhs),
+          significant_limbs(modulus),
+        );
+        let need = mul_redc_need(a, b, m, bits, THRESHOLDS);
+        if need <= LOCAL_LIMBS {
+          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+          let (work, _) = local.split_at_mut(need);
+          return mul_redc_in(lhs, rhs, modulus, inv, bits, work, THRESHOLDS);
+        }
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      mul_redc_in(lhs, rhs, modulus, inv, bits, work.as_flattened_mut(), THRESHOLDS)
+    }
+
+    /// `lhs * rhs / 2^bits` modulo `modulus`, Montgomery's product at the width `bits`, or `None`
+    /// if `inv` does not belong to `modulus`: if the lowest `min(64, bits)` bits of `modulus * inv`
+    /// are not all ones, as for every even modulus. At zero bits, zero. The result is below
+    /// `modulus` when `lhs` is, and below `lhs` otherwise. Requires `bits <= B * N` and the three
+    /// values below `2^bits`.
+    pub(crate) const fn mul_redc_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      inv: u64,
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      if bits == 0 {
+        return Some([0; N]);
+      }
+      let [m0, ..] = modulus as &[Limb] else {
+        return None;
+      };
+      if !montgomery_inverse_matches(modulus, inv, bits) {
+        return None;
+      }
+      let (a, b) = (significant_limbs(lhs), significant_limbs(rhs));
+      if a == 0 || b == 0 {
+        return Some([0; N]);
+      }
+      let inv = montgomery_limb_inverse(*m0, inv);
+      // From the Karatsuba threshold (when five arrays fit `TABLE_BUDGET`) the product of the
+      // significant limbs and the rows cost fewer limb products than CIOS, and below it a width
+      // declares no reduction buffer.
+      const {
+        assert!(mul_redc_shell_bound(N) <= mul_redc_arrays(N).saturating_mul(N))
+      };
+      Some(if const { mul_redc_arrays(N) == 0 } {
+        mul_redc_cios(lhs, rhs, modulus, inv, bits)
+      } else {
+        mul_redc_on::<N, 5>(lhs, rhs, modulus, inv, bits)
+      })
+    }
+
+    /// `lhs * rhs / 2^bits` modulo `modulus`, placing working space according to `place`. Requires
+    /// `bits <= B * N` and the three values below `2^bits`.
+    pub(crate) fn mul_redc_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      inv: u64,
+      bits: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      if bits == 0 {
+        return Some([0; N]);
+      }
+      if !montgomery_inverse_matches(modulus, inv, bits) {
+        return None;
+      }
+      let (a, b) = (significant_limbs(lhs), significant_limbs(rhs));
+      if a == 0 || b == 0 {
+        return Some([0; N]);
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(mul_redc_fast_arrays(N), N) } {
+        const {
+          assert!(mul_redc_bound(N, THRESHOLDS) <= mul_redc_fast_arrays(N).saturating_mul(N))
+        };
+        let [m0, ..] = modulus as &[Limb] else {
+          return None;
+        };
+        let inv = montgomery_limb_inverse(*m0, inv);
+        let m = significant_limbs(modulus);
+        let need = mul_redc_need(a, b, m, bits, THRESHOLDS);
+        return Some(with_work(need, |work| {
+          mul_redc_in(lhs, rhs, modulus, inv, bits, work, THRESHOLDS)
+        }));
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      mul_redc_bits(lhs, rhs, modulus, inv, bits)
+    }
+
+    /// Exact limbs of working space that `square_redc_in` uses for a nonzero operand of `a`
+    /// significant limbs and an odd modulus of `m` significant limbs at `bits` bits: the reduction
+    /// buffer of `max(2 * a, ceil(bits / B) + m)` limbs and the squaring's scratch.
+    const fn square_redc_need(a: usize, m: usize, bits: u32, t: Thresholds) -> usize {
+      let w = bits.div_ceil(Limb::BITS) as usize;
+      larger(2 * a, w + m) + square_need(a, t)
+    }
+
+    /// Closed-form bound on `square_redc_need` for any operands of a storage of `n` limbs: zero at
+    /// no limbs, two arrays below `t.square_karatsuba`, and five arrays from `t.square_karatsuba`.
+    /// Saturates on overflow.
+    const fn square_redc_bound(n: usize, t: Thresholds) -> usize {
+      if n == 0 {
+        0
+      } else if n < t.square_karatsuba {
+        n.saturating_mul(2)
+      } else {
+        n.saturating_mul(5)
+      }
+    }
+
+    /// Working arrays of `square_redc`'s fast form for a storage of `n` limbs: none at no limbs,
+    /// two below the squaring Karatsuba threshold, and five from it.
+    const fn square_redc_fast_arrays(n: usize) -> usize {
+      if n == 0 {
+        0
+      } else if n < THRESHOLDS.square_karatsuba {
+        2
+      } else {
+        5
+      }
+    }
+
+    /// Working arrays declared by `square_redc_bits`: five from `THRESHOLDS.square_karatsuba` when
+    /// five arrays fit `TABLE_BUDGET`, falling back to two arrays (schoolbook squaring) when five
+    /// would exceed `TABLE_BUDGET`.
+    const fn square_redc_arrays(n: usize) -> usize {
+      let fast = square_redc_fast_arrays(n);
+      if fast == 5 && fast.saturating_mul(n).saturating_mul(LIMB_BYTES) > $crate::TABLE_BUDGET {
+        2
+      } else {
+        fast
+      }
+    }
+
+    /// Thresholds for `square_redc_bits` on a storage of `n` limbs: `THRESHOLDS` when the fast
+    /// form fits `TABLE_BUDGET`, and `PLAIN` when it falls back to two arrays.
+    const fn square_redc_thresholds(n: usize) -> Thresholds {
+      if square_redc_arrays(n) < square_redc_fast_arrays(n) {
+        PLAIN
+      } else {
+        THRESHOLDS
+      }
+    }
+
+    /// `value * value / 2^bits` modulo `modulus` in the separated form, computed in `work`, which
+    /// holds at least `square_redc_need(a, m, bits, t)` limbs: the squaring of the significant
+    /// limbs by `square`, which computes each product of two limbs once, then
+    /// `montgomery_reduce_slice`. Requires nonzero `value` and `inv` checked and lifted.
+    const fn square_redc_in<const N: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      inv: Limb,
+      bits: u32,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let (a, m) = (significant_limbs(value), significant_limbs(modulus));
+      debug_assert!(
+        a > 0 && m > 0 && work.len() >= square_redc_need(a, m, bits, t),
+        "the working space is short"
+      );
+      let w = bits.div_ceil(Limb::BITS) as usize;
+      let buf_len = larger(2 * a, w + m);
+      let (buffer, scratch) = work.split_at_mut(buf_len);
+      square(
+        buffer.split_at_mut(2 * a).0,
+        value.split_at(a).0,
+        scratch,
+        t,
+      );
+      let mut i = 2 * a;
+      while i < buf_len {
+        buffer[i] = 0;
+        i += 1;
+      }
+      montgomery_reduce_slice(buffer, modulus, a, m, inv, bits)
+    }
+
+    /// `square_redc_in` with `K` arrays of the storage as its working space, or with the local
+    /// buffer when `K * N > LOCAL_LIMBS` and the operands' need fits in `LOCAL_LIMBS`.
+    const fn square_redc_on<const N: usize, const K: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      inv: Limb,
+      bits: u32,
+      t: Thresholds,
+    ) -> [Limb; N] {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
+        let (a, m) = (significant_limbs(value), significant_limbs(modulus));
+        let need = square_redc_need(a, m, bits, t);
+        if need <= LOCAL_LIMBS {
+          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+          let (work, _) = local.split_at_mut(need);
+          return square_redc_in(value, modulus, inv, bits, work, t);
+        }
+      }
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      square_redc_in(value, modulus, inv, bits, work.as_flattened_mut(), t)
+    }
+
+    /// `value * value / 2^bits` modulo `modulus`, as [`mul_redc_bits`] gives the product of
+    /// `value` with itself, or `None` as it does.
+    pub(crate) const fn square_redc_bits<const N: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      inv: u64,
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      if bits == 0 {
+        return Some([0; N]);
+      }
+      let [m0, ..] = modulus as &[Limb] else {
+        return None;
+      };
+      if !montgomery_inverse_matches(modulus, inv, bits) {
+        return None;
+      }
+      if significant_limbs(value) == 0 {
+        return Some([0; N]);
+      }
+      let inv = montgomery_limb_inverse(*m0, inv);
+      const {
+        assert!(
+          square_redc_bound(N, square_redc_thresholds(N))
+            <= square_redc_arrays(N).saturating_mul(N)
+        )
+      };
+      let t = const { square_redc_thresholds(N) };
+      Some(if const { square_redc_arrays(N) == 5 } {
+        square_redc_on::<N, 5>(value, modulus, inv, bits, t)
+      } else {
+        square_redc_on::<N, 2>(value, modulus, inv, bits, t)
+      })
+    }
+
+    /// `value * value / 2^bits` modulo `modulus`, placing working space according to `place`.
+    /// Requires `bits <= B * N` and both values below `2^bits`.
+    pub(crate) fn square_redc_bits_at<const N: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      inv: u64,
+      bits: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      if bits == 0 {
+        return Some([0; N]);
+      }
+      if !montgomery_inverse_matches(modulus, inv, bits) {
+        return None;
+      }
+      let a = significant_limbs(value);
+      if a == 0 {
+        return Some([0; N]);
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(square_redc_fast_arrays(N), N) } {
+        const {
+          assert!(
+            square_redc_bound(N, THRESHOLDS) <= square_redc_fast_arrays(N).saturating_mul(N)
+          )
+        };
+        let [m0, ..] = modulus as &[Limb] else {
+          return None;
+        };
+        let inv = montgomery_limb_inverse(*m0, inv);
+        let m = significant_limbs(modulus);
+        let need = square_redc_need(a, m, bits, THRESHOLDS);
+        return Some(with_work(need, |work| {
+          square_redc_in(value, modulus, inv, bits, work, THRESHOLDS)
+        }));
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      square_redc_bits(value, modulus, inv, bits)
+    }
+
     /// Zero-extends or truncates `value` to `M` limbs.
     pub(crate) const fn resize<const N: usize, const M: usize>(value: &[Limb; N]) -> [Limb; M] {
       let mut resized = [0; M];
