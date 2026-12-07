@@ -3017,18 +3017,18 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Parses `digits`, the digits of `radix` without a sign, as a magnitude of at most
-    /// `2^limit - 1`, or of at most `2^limit` if `power`, with the errors of the native
-    /// `from_str_radix` from the left: a byte that is not a digit of `radix` is `InvalidDigit`,
-    /// unless the digits before it already exceed the limit, which is `PosOverflow`, or
-    /// `NegOverflow` if `negative`. No digits are zero. Requires `2 <= radix <= 36` and
-    /// `limit <= B * N`, and `limit < B * N` if `power`.
+    /// Parses `digits`, the digits of `radix` without a sign, and `_` separators if `UNDERSCORES`,
+    /// as a magnitude of at most `2^limit - 1`, or of at most `2^limit` if `power`, with the errors
+    /// of the native `from_str_radix` from the left: a byte that is not a digit of `radix` is
+    /// `InvalidDigit`, unless the digits before it already exceed the limit, which is
+    /// `PosOverflow`, or `NegOverflow` if `negative`. No digits are zero. Requires
+    /// `2 <= radix <= 36` and `limit <= B * N`, and `limit < B * N` if `power`.
     ///
     /// The digits are gathered in a `u64` and appended `chunk_digits(radix)` at a time, each chunk
     /// with one pass over the limbs. The value only grows with each digit, so the limit checked
     /// after each chunk and before a byte that is not a digit gives the error that a check after
     /// each digit gives.
-    pub(crate) const fn parse_magnitude<const N: usize>(
+    pub(crate) const fn parse_magnitude<const N: usize, const UNDERSCORES: bool>(
       digits: &[u8],
       radix: u32,
       limit: u32,
@@ -3042,6 +3042,10 @@ macro_rules! limb_layer {
       let (mut chunk, mut scale, mut count) = (0, 1, 0);
       let mut i = 0;
       while i < digits.len() {
+        if UNDERSCORES && digits[i] == b'_' {
+          i += 1;
+          continue;
+        }
         let digit = match digit_value(digits[i], radix) {
           Some(digit) => digit,
           // The digits before the byte decide whether an overflow came first.
@@ -3082,8 +3086,8 @@ macro_rules! limb_layer {
       match src {
         [] => Err(parse_errors::EMPTY),
         [b'+' | b'-'] => Err(parse_errors::INVALID_DIGIT),
-        [b'+', digits @ ..] => parse_magnitude(digits, radix, bits, false, false),
-        digits => parse_magnitude(digits, radix, bits, false, false),
+        [b'+', digits @ ..] => parse_magnitude::<N, false>(digits, radix, bits, false, false),
+        digits => parse_magnitude::<N, false>(digits, radix, bits, false, false),
       }
     }
 
@@ -12647,7 +12651,7 @@ macro_rules! limb_layer {
     }
 
     /// `-value` modulo `2^(B * N)`: `!value + 1`, which maps `MIN` to itself.
-    const fn wrapping_neg<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
+    pub(crate) const fn wrapping_neg<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
       let mut negated = [0; N];
       let mut carry = true;
       let mut i = 0;
@@ -12892,7 +12896,7 @@ macro_rules! limb_layer {
       } else {
         (bits - 1, negative)
       };
-      match $unsigned::parse_magnitude(digits, radix, limit, power, negative) {
+      match $unsigned::parse_magnitude::<N, false>(digits, radix, limit, power, negative) {
         // A magnitude of at most `2^(bits - 1)` negates in `N` limbs to a value whose bits above
         // the width copy its sign.
         Ok(magnitude) if negative => Ok(wrapping_neg(&magnitude)),
