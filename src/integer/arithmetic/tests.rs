@@ -1340,6 +1340,25 @@ macro_rules! unsigned_results {
         "{:?}",
         a.checked_next_power_of_two().map(|_| a.next_power_of_two())
       ),
+      format!(
+        "{:?}",
+        (
+          a.inv_ring(),
+          a.checked_mul_redc(&b, &b, 1),
+          a.checked_square_redc(&b, 1),
+          a.checked_mul_redc(&b, &b, u64::MAX),
+          a.checked_square_redc(&b, u64::MAX),
+        )
+      ),
+      format!(
+        "{:?}",
+        (
+          a.checked_mul_redc(&b, &b, 1)
+            .map(|_| (a.mul_redc(&b, &b, 1), a.square_redc(&b, 1))),
+          a.checked_mul_redc(&b, &b, u64::MAX)
+            .map(|_| (a.mul_redc(&b, &b, u64::MAX), a.square_redc(&b, u64::MAX))),
+        )
+      ),
     ]
   }};
 }
@@ -2584,6 +2603,7 @@ mod gcd;
 mod heap;
 mod kernels;
 mod limbs;
+mod montgomery;
 mod nonzero;
 mod nonzero_casts;
 mod powers;

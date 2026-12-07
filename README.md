@@ -31,7 +31,7 @@ do.
 | Family | Status |
 |---|---|
 | `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers | Available |
-| `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any bit width | Any width in a native integer of up to 128 bits or in limbs of 8, 16, 32, 64 or 128 bits, and with the `std` or the `alloc` feature in a `Box`, updated in place, or shared in an `Rc`, an `Arc` or a `triomphe::Arc`, with a default storage, the aliases `u0`–`u1024` and `i0`–`i1024`, constants, checked construction, also from slices of limbs, comparison, also with the native integers both ways, hashing, the text of the native integers, parsed in every radix and written in decimal, binary, octal, hexadecimal and scientific notation, the bytes in either order, in arrays whose length is part of the type or in slices and buffers, with the byte order of whole bytes, the arithmetic of the native integers in every overflow form with the operators, division, powers, roots, logarithms, greatest common divisor, least common multiple and extended greatest common divisor included, the bit operations and shifts with their operators, the casts between any widths and signs and with the native integers, with `From` and `TryFrom` by direction, the conversions with `f64` and `f32`, truncating, saturating, rounded by a mode or exact, with `From` where lossless, serde, as numbers up to 128 bits and decimal strings above, with helpers for decimal strings, Ethereum quantities, fixed-width hexadecimal, reading by type, bytes in either order and ruint's form, and generic traits |
+| `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any bit width | Any width in a native integer of up to 128 bits or in limbs of 8, 16, 32, 64 or 128 bits, and with the `std` or the `alloc` feature in a `Box`, updated in place, or shared in an `Rc`, an `Arc` or a `triomphe::Arc`, with a default storage, the aliases `u0`–`u1024` and `i0`–`i1024`, constants, checked construction, also from slices of limbs, comparison, also with the native integers both ways, hashing, the text of the native integers, parsed in every radix and written in decimal, binary, octal, hexadecimal and scientific notation, the bytes in either order, in arrays whose length is part of the type or in slices and buffers, with the byte order of whole bytes, the arithmetic of the native integers in every overflow form with the operators, division, powers, roots, logarithms, greatest common divisor, least common multiple, extended greatest common divisor, inverse modulo `2^Bits` and Montgomery's product included, the bit operations and shifts with their operators, the casts between any widths and signs and with the native integers, with `From` and `TryFrom` by direction, the conversions with `f64` and `f32`, truncating, saturating, rounded by a mode or exact, with `From` where lossless, serde, as numbers up to 128 bits and decimal strings above, with helpers for decimal strings, Ethereum quantities, fixed-width hexadecimal, reading by type, bytes in either order and ruint's form, and generic traits |
 | `NonZeroUint<Bits, Repr>` and `NonZeroInt<Bits, Repr>`: non-zero integers of any bit width | Any width in the native `NonZero` of a native integer, whose niche makes `Option` free, or in limbs, or over a heap storage, whose pointer keeps `Option` free, with the aliases `NonZeroU1`–`NonZeroU1024` and `NonZeroI1`–`NonZeroI1024`, the methods of the native `NonZero` integers, the byte order of whole bytes, the division of `Uint` by `NonZeroUint`, which cannot panic, `TryFrom` of the integer, the conversions with the native `NonZero` integers by direction, the casts into any integer and, checking for zero, from any integer, serde as their integers, and generic traits |
 | Floating-point types for standard formats such as `f16`, `bf16` and `f128` | Planned |
 | Atomic versions of the integer types | Planned |
@@ -330,10 +330,10 @@ method builds only the integers that it returns, none when it returns `None` or 
 that takes its integer by value, as the casts between the signs do, stores its result in that
 allocation, while a cast, such as `checked_cast`, builds its target from the words of the source and
 frees a source given by value. Results cross the stack by value, while multiplication, division,
-remainder, exponentiation, greatest common divisor, least common multiple, and extended greatest
-common divisor move working space larger than `WORK_STACK` (default `1024` bytes on
-`target_os = "none"` / `"espidf"`, `65_536` bytes elsewhere, overridable via
-`--cfg numo_work_stack="..."`) onto the heap when `std` or `alloc` is enabled; `small-stack`
+remainder, exponentiation, greatest common divisor, least common multiple, extended greatest
+common divisor, `inv_ring`, and the Montgomery products move working space larger than `WORK_STACK`
+(default `1024` bytes on `target_os = "none"` / `"espidf"`, `65_536` bytes elsewhere, overridable
+via `--cfg numo_work_stack="..."`) onto the heap when `std` or `alloc` is enabled; `small-stack`
 extends the same limit to inline array integers' operators and trait methods. `From` moves a
 `Box<[L; N]>` out of an integer, and into one whose width fills the array, without a copy, and `ArrayInteger`
 reads and builds the limbs. serde writes and reads a boxed integer as the inline integer of its
@@ -387,6 +387,10 @@ assert_eq!(sum.to_string(), "8");
   constant-time crate such as `crypto-bigint`. Every panic reports the caller, as the operators of
   the native integers do, but that of `pow`, which reports a line in `core` as the native `pow`
   does.
+- The inverse modulo `2^Bits` and Montgomery's product of `Uint`: `inv_ring`, and `mul_redc` and
+  `square_redc` with `R = 2^Bits` in every storage and `inv` the negated inverse of the modulus
+  modulo `2^64`, which panic for an `inv` that does not belong to the modulus, as for every even
+  modulus, and have checked forms. Their time depends on the values: they are not for secrets.
 - The bit operations of the native integers at the width `Bits`, as `const fn`s: the counts of
   ones and zeros, leading and trailing, the highest and the lowest one and their isolation, the
   bit reversal, the rotations, the shifts in every overflow form, the unbounded shifts and the exact

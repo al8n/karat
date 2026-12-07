@@ -413,6 +413,12 @@ FEATURES
     `checked_lcm` and `extended_gcd` run in variable time (binary reduction up to 128 bits and
     Lehmer's cosequence step above, moving working space above `WORK_STACK` to the heap like
     products and divisions).
+  - `inv_ring`, the inverse modulo `2^Bits`, and Montgomery's product and square, `mul_redc` and
+    `square_redc`, with `checked_mul_redc` and `checked_square_redc`, for `Uint` in every storage,
+    as `const fn`s of the inline ones and in `UnsignedMath`. `R` is `2^Bits` whatever the storage,
+    `inv` is the negated inverse of the modulus modulo `2^64`, checked in every build, and every
+    operand has a defined result, below the modulus when `self` is. The product takes CIOS below
+    2048 bits of 64-bit limbs and the faster products with a reduction by rows from there.
   - `unchecked_add`, `unchecked_sub`, `unchecked_mul`, `unchecked_div_exact`, `unchecked_shl` and
     `unchecked_shr`, and `unchecked_neg` for `Int`, as `const unsafe fn`s of every storage: the
     caller guarantees that the `checked_*` method of the same operation would return `Some`, and the
@@ -536,7 +542,8 @@ FEATURES
     same width, the type that `SignedFixedInteger::Unsigned` also names; `ExtendedGcd`, requiring
     `IntegerMath`, with `extended_gcd` and the associated type `Coefficient`, the `Int` of the same
     width and storage size (`Int` implements it at every width, and `Uint` at every width except
-    one bit); `UnsignedMath`, with `is_multiple_of`, `is_power_of_two` and the next power of two;
+    one bit); `UnsignedMath`, with `is_multiple_of`, `is_power_of_two`, the next power of two,
+    `inv_ring` and the Montgomery products;
     and `SignedMath`, with `checked_isqrt`. The sealed traits `IntegerBits`, with the bit methods of
     both kinds, `UnsignedBits`, with `bit_width`, `cast_signed` and the associated type `Signed`,
     the `Int` of the same width in a storage of the same size, and `SignedBits`, with

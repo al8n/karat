@@ -182,9 +182,10 @@ mod traits;
 /// [working-space policy](crate#working-space) — such as [`isqrt`](Self::isqrt), roots, logarithms,
 /// and text formatting — compute on the stack: the square root of a 65536-bit integer takes about
 /// 100 KiB of stack in an optimized build. Multiplication, division, remainder, exponentiation,
-/// greatest common divisor, least common multiple, and extended greatest common divisor move
-/// working space above [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is
-/// enabled (see [Working space](crate#working-space)).
+/// greatest common divisor, least common multiple, extended greatest common divisor,
+/// [`inv_ring`](Self::inv_ring), and the Montgomery products move working space above
+/// [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is enabled (see
+/// [Working space](crate#working-space)).
 ///
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
@@ -365,6 +366,62 @@ mod traits;
 /// assert_eq!(top.trailing_zeros(), 199);
 /// const LOW: u7 = u7::MAX.bitand(u7::new(0b11));
 /// assert_eq!(LOW, u7::new(3));
+/// ```
+///
+/// # Modular arithmetic
+///
+/// [`inv_ring`](Self::inv_ring) returns the multiplicative inverse of an odd value modulo `2^Bits`
+/// (and `Some(ZERO)` at zero bits, where `1` modulo `2^0` is zero), or `None` for an even value.
+/// [`mul_redc`](Self::mul_redc) and [`square_redc`](Self::square_redc) compute Montgomery's product
+/// `self * rhs * 2^-Bits` and square `self * self * 2^-Bits` modulo an odd `modulus`, with radix
+/// `R = 2^Bits` whatever the storage: the same operands, `modulus` and `inv` give the same result
+/// in every native, array and heap storage. `inv` is the negated inverse `-modulus^-1` modulo
+/// `2^64` (or modulo `2^Bits` below 64 bits), computed once for a modulus as
+/// `modulus.inv_ring().unwrap().wrapping_neg().wrapping_cast::<u64>()`. If `inv` does not belong to
+/// `modulus`, as for every even or zero modulus, [`mul_redc`](Self::mul_redc) and
+/// [`square_redc`](Self::square_redc) panic in every build, reporting the caller, while
+/// [`checked_mul_redc`](Self::checked_mul_redc) and
+/// [`checked_square_redc`](Self::checked_square_redc) return `None`. Every operand of `Bits` bits
+/// has a defined result congruent to the Montgomery product: below `modulus` whenever
+/// `self < modulus` (whatever `rhs` is), and below `self` when `self >= modulus`, so an unreduced
+/// `self` gives an unreduced result (`u7::MAX.mul_redc(&u7::MAX, &u7::ONE, u64::MAX)` is `126`).
+/// Each inline storage has the five methods as `const fn`s, and
+/// [`UnsignedMath`](crate::UnsignedMath) gives them to generic code and heap storages.
+///
+/// The time and the memory accesses of `inv_ring` and of the Montgomery products depend on the
+/// values, so they are not for a secret, such as a private key: `crypto-bigint` has constant-time
+/// integers and Montgomery forms.
+///
+/// ```
+/// use numo::{Uint, typenum::U200, u7};
+///
+/// // 30 * 40 and 30^2 modulo 101 in Montgomery's form with `R = 2^7 = 128`: `R^2` modulo 101 is
+/// // 22, by which `mul_redc` enters the form, and `mul_redc` by `1` leaves it.
+/// let m = u7::new(101);
+/// assert_eq!(m.inv_ring(), Some(u7::new(109)));
+/// let inv = m.inv_ring().unwrap().wrapping_neg().wrapping_cast::<u64>();
+/// assert_eq!(inv, 19);
+/// let a = u7::new(30).mul_redc(&u7::new(22), &m, inv);
+/// let b = u7::new(40).mul_redc(&u7::new(22), &m, inv);
+/// assert_eq!((a, b), (u7::new(2), u7::new(70)));
+/// assert_eq!(a.mul_redc(&b, &m, inv).mul_redc(&u7::ONE, &m, inv), u7::new(89));
+/// assert_eq!(a.square_redc(&m, inv).mul_redc(&u7::ONE, &m, inv), u7::new(92));
+///
+/// // Even moduli have no inverse modulo `2^7`, and an unreduced `self` returns a congruent value
+/// // below `self`.
+/// assert_eq!(u7::new(100).inv_ring(), None);
+/// assert_eq!(a.checked_mul_redc(&b, &u7::new(100), inv), None);
+/// assert_eq!(u7::MAX.mul_redc(&u7::MAX, &u7::ONE, u64::MAX), u7::new(126));
+///
+/// // `R = 2^200` is the same in four 64-bit limbs and in 25 bytes.
+/// let m_words = Uint::<U200, [u64; 4]>::MAX;
+/// let m_bytes = Uint::<U200, [u8; 25]>::MAX;
+/// let x_words = m_words - Uint::<U200, [u64; 4]>::from(2u8);
+/// let x_bytes = m_bytes - Uint::<U200, [u8; 25]>::from(2u8);
+/// assert_eq!(
+///   x_words.square_redc(&m_words, 1).to_string(),
+///   x_bytes.square_redc(&m_bytes, 1).to_string()
+/// );
 /// ```
 ///
 /// # Text

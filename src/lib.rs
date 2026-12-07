@@ -217,7 +217,9 @@
 //! bit) the extended greatest common divisor,
 //! `carrying_mul` and `carrying_mul_add`, the low and the high half of `self * rhs + carry + add`,
 //! whose low half for `Int` is the `Uint` of the same width, `carrying_add`, `borrowing_sub`,
-//! `is_multiple_of` and the next power of two for `Uint`, `abs` and its forms, `unsigned_abs`,
+//! `is_multiple_of`, the next power of two, `inv_ring` (the inverse modulo `2^Bits`), and
+//! Montgomery's product and square `mul_redc` and `square_redc` (with `checked_mul_redc` and
+//! `checked_square_redc`) for `Uint`, `abs` and its forms, `unsigned_abs`,
 //! `signum`, `checked_isqrt`, and `carrying_add` and `borrowing_sub`, whose flag is an overflow of
 //! the range, for `Int`, and the operators `+`, `-`, `*`, `/` and `%`, which panic or wrap on
 //! overflow as the native integers do (see [Overflow](Uint#overflow)): `/` and `%` panic on a zero
@@ -402,7 +404,8 @@
 //! # Working space
 //!
 //! Wide-integer multiplication, division, remainder, exponentiation, greatest common divisor,
-//! least common multiple, and extended greatest common divisor allocate working space
+//! least common multiple, extended greatest common divisor, `inv_ring`, and the Montgomery
+//! products (`mul_redc`, `square_redc`, and their checked forms) allocate working space
 //! ("scratch" and "working space" refer to the same temporary buffers) on the heap when a closed
 //! byte bound exceeds [`WORK_STACK`], `std` or `alloc` is enabled, and either the call is on a
 //! heap storage (`Box`, `Rc`, `Arc`, or `triomphe::Arc`) or the `small-stack` feature is enabled
@@ -415,8 +418,8 @@
 //!
 //! Without `std` or `alloc` (including with `triomphe` alone), and for inherent `const fn`s, native
 //! integers, and decimals, working space stays on the stack; above the stack budget (`WORK_STACK`,
-//! or the target default under `"0"` and `"max"`), stack-only products and `overflowing_pow` fall
-//! back to plain low-stack basecase algorithms.
+//! or the target default under `"0"` and `"max"`), stack-only products, `overflowing_pow`,
+//! `inv_ring`, `mul_redc`, and `square_redc` fall back to plain low-stack basecase algorithms.
 //!
 //! [`WORK_STACK`] defaults to `1024` bytes (1 KiB) on `target_os = "none"` and
 //! `target_os = "espidf"`, and `65_536` bytes (64 KiB) elsewhere, and can be overridden at build
@@ -455,6 +458,9 @@
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `extended_gcd` | 5 arrays (6 from 32 limbs; 0 up to 128 bits) | 3 | never (up to 65536 bits) | above 1600 bits |
+//! | `inv_ring` | 5 arrays (1 below 41 limbs; 0 up to 1 limb; plain fallback: 1) | 1 | never (up to 65536 bits) | above 2560 bits |
+//! | `mul_redc`, `checked_mul_redc` | 5 arrays (0 below 32 limbs; plain fallback: 0) | 1 | never (up to 65536 bits) | above 1984 bits |
+//! | `square_redc`, `checked_square_redc` | 5 arrays (2 below 43 limbs; plain fallback: 2) | 1 | never (up to 65536 bits) | above 2688 bits |
 //!
 //! # `typenum`
 //!
