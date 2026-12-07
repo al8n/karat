@@ -12,7 +12,8 @@ pub use bits::FieldOf;
 pub use bytes::{ByteArray, FromByteArray, IntegerByteOrder, IntegerBytes};
 pub use cast::{BoundedCastFrom, CheckedCastFrom, TruncateFrom, WidenFrom};
 pub use digits::UnsignedDigits;
-pub use error::{FromFloatError, TryNewError};
+pub use error::{FromFloatError, ParseBitsError, TryNewError};
+pub use fixed_bits::FixedBits;
 pub use float::IntegerFloat;
 pub use literal::IntegerLiteral;
 pub use traits::{
@@ -55,6 +56,7 @@ mod nonzero;
 mod cast;
 mod compare;
 mod convert;
+mod fixed_bits;
 #[cfg(any(
   feature = "std",
   feature = "alloc",

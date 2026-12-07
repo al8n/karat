@@ -47,10 +47,11 @@ use serde_core::{
 };
 
 use super::{
-  Int, NonZeroInt, NonZeroUint, Saturating, Uint, Wrapping,
+  Int, NonZeroInt, NonZeroUint, ParseBitsError, Saturating, Uint, Wrapping,
   cast::{CastSource, CheckedTarget, try_cast},
 };
 use crate::{
+  format::{check_fixed_hex, hex_digit, hex_word, write_fixed_hex_digits},
   int::parse_errors,
   layout::Token,
   serde::{
@@ -717,28 +718,6 @@ where
   serializer.collect_str(&format_args!("{value:#x}"))
 }
 
-/// The value of `byte` as a hexadecimal digit of either case, or `None` for any other byte, among
-/// them a sign, `_`, whitespace and every byte of a character outside ASCII.
-fn hex_digit(byte: u8) -> Option<u64> {
-  match byte {
-    b'0'..=b'9' => Some(u64::from(byte - b'0')),
-    b'a'..=b'f' => Some(u64::from(byte - b'a') + 10),
-    b'A'..=b'F' => Some(u64::from(byte - b'A') + 10),
-    _ => None,
-  }
-}
-
-/// The 64-bit word at `index` of the value whose hexadecimal digits, most significant first, are
-/// `digits`, every one of which [`hex_digit`] reads: the sixteen digits of the word, counted from
-/// the end of the text, or as many of them as there are, and zero beyond the digits.
-fn hex_word(digits: &[u8], index: usize) -> u64 {
-  // The digits of the words below `index` end the text.
-  let end = digits.len().saturating_sub(index.saturating_mul(16));
-  digits[end.saturating_sub(16)..end]
-    .iter()
-    .fold(0, |word, &digit| word << 4 | hex_digit(digit).unwrap_or(0))
-}
-
 /// The value in `T` of the bytes `text` of a QUANTITY, as go-ethereum's `hexutil` decodes a number,
 /// or the error of the first of its rules that `text` breaks, in this order: the prefix `0x` or
 /// `0X`, which the empty string lacks too; at least one digit; no leading zero, unless the digits
@@ -860,48 +839,18 @@ helper_impls!(Quantity for Uint: UintRepr);
 helper_impls!(Quantity for nonzero NonZeroUint: NonZeroUintRepr);
 helper_impls!(Quantity for natives u8, u16, u32, u64, u128);
 
-/// The lowercase hexadecimal digits, by value.
-const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
-
 /// The text of a value that `fixed_hex` writes: `0x` and the lowercase hexadecimal digits of its
 /// `Bits` bits, two for each byte of the width, the most significant first, read from the words of
 /// the casts, with the bits from `Bits` up as zeros, so that a negative `Int` writes the pattern of
-/// its bits, zero-padded, and zero bits write `0x`. It writes the digits itself, through a buffer
-/// on the stack, a chunk at a time, as a formatting width cannot pad the text: `core::fmt` panics
-/// on a width above `u16::MAX`, which the text of a width above 262128 bits exceeds.
+/// its bits, zero-padded, and zero bits write `0x`. It streams the digits through a 64-byte stack
+/// buffer without formatter padding, since `core::fmt` panics on a formatting width above
+/// `u16::MAX`, which the text of a width above 262128 bits exceeds.
 struct FixedHexText<'a, T>(&'a T);
 
 impl<T: CastSource> fmt::Display for FixedHexText<'_, T> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let bits = u64::from(T::BITS);
-    // The digits still to write, two for each byte of the width, counted in `u64`, which holds the
-    // count of every width below `2^32` bits. Digit `k` holds bits `4k` to `4k + 3`, in word
-    // `k / 16`.
-    let mut digits = 2 * bits.div_ceil(8);
-    let mut buf = [0; 64];
-    let mut len = 0;
     f.write_str("0x")?;
-    while digits > 0 {
-      let index = (digits - 1) / 16;
-      // The bits of the word from `Bits` up count as zeros.
-      let valid = bits.saturating_sub(64 * index);
-      let mask = if valid >= 64 {
-        u64::MAX
-      } else {
-        (1 << valid) - 1
-      };
-      let word = self.0.word(usize::try_from(index).map_err(|_| fmt::Error)?) & mask;
-      while digits > 16 * index {
-        digits -= 1;
-        buf[len] = HEX_DIGITS[((word >> (4 * (digits % 16))) & 0xf) as usize];
-        len += 1;
-        if len == buf.len() {
-          f.write_str(core::str::from_utf8(&buf).map_err(|_| fmt::Error)?)?;
-          len = 0;
-        }
-      }
-    }
-    f.write_str(core::str::from_utf8(&buf[..len]).map_err(|_| fmt::Error)?)
+    write_fixed_hex_digits(T::BITS, false, |index| self.0.word(index), f)
   }
 }
 
@@ -922,27 +871,12 @@ where
 /// that is not zero. The digits are the pattern of the `Bits` bits of the value, which the casts
 /// read in two's complement for a signed `T`.
 fn parse_fixed_hex<T: CheckedTarget>(text: &[u8]) -> Result<T, Rejection> {
-  let digits = match text {
-    [b'0', b'x' | b'X', digits @ ..] => digits,
-    _ => return Err(Rejection::Text(FIXED_HEX_PREFIX)),
-  };
-  // The digits of the width, counted in `u64`, which holds them and every length of a text, so
-  // that no count overflows and no length is cast to `u32`.
-  let count = 2 * u64::from(T::BITS.div_ceil(8));
-  if digits.len() as u64 != count {
-    return Err(Rejection::Digits(count));
-  }
-  if !digits.iter().all(|&digit| hex_digit(digit).is_some()) {
-    return Err(Rejection::Parse(parse_errors::INVALID_DIGIT));
-  }
-  // The first byte holds the bits of the width above its last whole byte, one to eight, and zeros
-  // above them. Zero bits have no digits, and so no first byte.
-  if let [high, low, ..] = digits {
-    let first = hex_digit(*high).unwrap_or(0) << 4 | hex_digit(*low).unwrap_or(0);
-    if first >> ((T::BITS - 1) % 8 + 1) != 0 {
-      return Err(Rejection::Parse(parse_errors::POS_OVERFLOW));
-    }
-  }
+  let digits = check_fixed_hex(text, T::BITS).map_err(|error| match error {
+    ParseBitsError::Prefix => Rejection::Text(FIXED_HEX_PREFIX),
+    ParseBitsError::Length => Rejection::Digits(2 * u64::from(T::BITS.div_ceil(8))),
+    ParseBitsError::InvalidDigit => Rejection::Parse(parse_errors::INVALID_DIGIT),
+    ParseBitsError::Overflow => Rejection::Parse(parse_errors::POS_OVERFLOW),
+  })?;
   T::from_words(|index| hex_word(digits, index)).ok_or(Rejection::Parse(parse_errors::ZERO))
 }
 
