@@ -173,7 +173,9 @@ mod traits;
 /// the mixed signed and unsigned arithmetic methods of
 /// [`UnsignedFixedInteger`](crate::UnsignedFixedInteger) and
 /// [`SignedFixedInteger`](crate::SignedFixedInteger) build the one integer that they return (none
-/// on `None`, and none before a `strict_*` panic), and [`widening_mul`](Self::widening_mul) returns
+/// on `None`, and none before a `strict_*` panic), `extract_u8` to `extract_i128` of
+/// [`IntegerBits`](crate::IntegerBits) build the one integer that they return (and none before an
+/// out-of-range panic), and [`widening_mul`](Self::widening_mul) returns
 /// an inline integer in the default storage of its width (using heap working space only above
 /// [`WORK_STACK`](crate::WORK_STACK) with `std` or `alloc`); [`ModularOps::pow_mod`] of three
 /// integers in a `Box` builds one allocation, its result, and — when `std` or `alloc` is enabled —
@@ -325,7 +327,11 @@ mod traits;
 /// [`unbounded_shr`](Self::unbounded_shr), and the exact shifts [`shl_exact`](Self::shl_exact) and
 /// [`shr_exact`](Self::shr_exact), which follow the native methods, still unstable
 /// ([#144336](https://github.com/rust-lang/rust/issues/144336)). [`bit`](Self::bit) reads a bit and
-/// [`set_bit`](Self::set_bit) writes one, and [`cast_signed`](Self::cast_signed) reads the bits as
+/// [`set_bit`](Self::set_bit) writes one, [`extract_u8`](Self::extract_u8) to
+/// [`extract_u128`](Self::extract_u128) and [`extract_i8`](Self::extract_i8) to
+/// [`extract_i128`](Self::extract_i128), bounded by [`FieldOf`], read `Bits` bits of a native
+/// integer from a `u32` bit offset (panicking if `start_bit + Bits` exceeds the source's width),
+/// and [`cast_signed`](Self::cast_signed) reads the bits as
 /// the [`Int`] of the same width in a storage of the same size. Every count, index and rotation
 /// stays within the `Bits` bits, whatever the storage holds: `u7::MAX.leading_ones()` is 7, and
 /// [`reverse_bits`](Self::reverse_bits) works at a width that is not a whole number of bytes. The
@@ -381,6 +387,7 @@ mod traits;
 /// assert_eq!(u7::new(3).shl_exact(6), None);
 /// // SAFETY: 5 is below 7 bits, so `checked_shl` would return `Some`.
 /// assert_eq!(unsafe { u7::new(3).unchecked_shl(5) }, u7::new(96));
+/// assert_eq!(u7::extract_u16(0b1101_0110_0100, 4), u7::new(0b101_0110));
 /// assert_eq!(u7::MAX.cast_signed(), i7::new(-1));
 /// assert_eq!(top.trailing_zeros(), 199);
 /// const LOW: u7 = u7::MAX.bitand(u7::new(0b11));
@@ -1008,7 +1015,10 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// well.
 ///
 /// As for [`Uint`], in a native integer [`new`](Self::new) and [`try_new`](Self::try_new) create a
-/// value and [`value`](Self::value) returns it, and in an array [`from_limbs`](Self::from_limbs)
+/// value and [`value`](Self::value) returns it, while [`to_bits`](Self::to_bits) returns its
+/// `Bits`-bit two's-complement pattern as the unsigned native integer of the storage's size (zeros
+/// above `Bits`) and [`from_bits`](Self::from_bits) and [`try_from_bits`](Self::try_from_bits) read
+/// such a pattern back; in an array [`from_limbs`](Self::from_limbs)
 /// creates a value from any bit pattern of a width that fills its limbs, and
 /// [`checked_from_limbs`](Self::checked_from_limbs) from the limbs of any width, checking that
 /// they hold a value of `Bits` bits. Values compare, hash and format by their numeric value.
@@ -1050,6 +1060,9 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 ///
 /// // 7 bits in the default storage, an `i8`, from -64 to 63, which the alias `i7` names.
 /// assert_eq!(i7::new(-5).value(), -5i8);
+/// assert_eq!(i7::new(-5).to_bits(), 0x7bu8);
+/// assert_eq!(i7::from_bits(0x7b), i7::new(-5));
+/// assert!(i7::try_from_bits(0x80).is_err());
 /// assert_eq!(i7::MIN.value(), -64);
 /// assert!(i7::try_new(64).is_err());
 /// assert_eq!(Int::<U7>::MIN, i7::MIN);
@@ -1102,8 +1115,12 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// storage holds above them, so `i7::new(-1).count_ones()` is 7, the right shifts are arithmetic
 /// and copy the sign, and the rotations and [`reverse_bits`](Self::reverse_bits) move the sign bit
 /// like any other, so they can change the sign. [`set_bit`](Self::set_bit) at bit `Bits - 1` sets
-/// or clears the sign, and [`cast_unsigned`](Self::cast_unsigned) reads the bits as the [`Uint`] of
-/// the same width in a storage of the same size. The traits [`IntegerBits`](crate::IntegerBits) and
+/// or clears the sign, [`extract_u8`](Self::extract_u8) to [`extract_i128`](Self::extract_i128)
+/// read the `Bits` bits of a field in two's complement (whose top bit is the sign), and
+/// [`cast_unsigned`](Self::cast_unsigned) reads the bits as the [`Uint`] of
+/// the same width in a storage of the same size (with [`to_bits`](Self::to_bits),
+/// [`from_bits`](Self::from_bits) and [`try_from_bits`](Self::try_from_bits) for the raw unsigned
+/// pattern on a native storage). The traits [`IntegerBits`](crate::IntegerBits) and
 /// [`SignedBits`](crate::SignedBits) give generic code the bit methods, and the operators and the
 /// bitwise `const fn`s are those of [`Uint`].
 ///
@@ -1135,6 +1152,7 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// assert_eq!(i7::MIN >> 3u32, i7::new(-8));
 /// // SAFETY: 6 is below 7 bits, so `checked_shr` would return `Some`.
 /// assert_eq!(unsafe { i7::MIN.unchecked_shr(6) }, -i7::ONE);
+/// assert_eq!(i7::extract_u16(0x07b0, 4), i7::new(-5));
 /// assert_eq!(i7::new(-2).cast_unsigned(), u7::new(126));
 /// assert_eq!(i7::new(1).rotate_right(1), i7::MIN);
 /// let mut value = i7::ZERO;

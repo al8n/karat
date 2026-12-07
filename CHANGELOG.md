@@ -485,6 +485,21 @@ FEATURES
     amount overflows and no rotation takes a remainder by zero. `set_bit` on the sign bit of `Int`
     changes the sign. The strict shifts panic in every build with the messages of the native ones,
     `set_bit` panics on an index of `Bits` or more, and every panic reports the caller.
+  - Bit-field extraction from the native integers and raw bit patterns of `Int` over native
+    storages: `extract_u8`, `extract_u16`, `extract_u32`, `extract_u64`, `extract_u128`,
+    `extract_i8`, `extract_i16`, `extract_i32`, `extract_i64` and `extract_i128` on `Uint` and
+    `Int`, as `const fn`s of every inline storage and in `IntegerBits` for every storage, reading
+    `Bits` bits from a `u32` bit offset (`start_bit`) unsigned for `Uint` and in two's complement
+    for `Int` (`wrapping_cast_from(value.unbounded_shr(start_bit))`). Each method requires
+    `Self: FieldOf<Source>`, a public sealed trait that rejects a target wider than its source at
+    compile time with a diagnostic, and panics with `"the bit field is outside the source"`,
+    reporting the caller, if `start_bit + Bits` exceeds the width of `Source` (building only the
+    returned integer on a heap storage, and none before an out-of-range panic). On `Int` over a
+    native storage (`i8` to `i128`), the `const fn`s `to_bits`, `from_bits` and `try_from_bits`
+    convert with the `Bits`-bit two's-complement pattern in the unsigned native integer of the
+    storage's size (zeros above `Bits`, panicking or returning `TryNewError` if any bit at `Bits`
+    or above is set), and `cast_unsigned` and `cast_signed` carry the doc aliases `to_bits` and
+    `from_bits`.
   - The operators `!`, `&`, `|` and `^` in every form of values and references, and `&=`, `|=` and
     `^=` for a value and a reference, for every storage; they cannot overflow. The operators `<<`
     and `>>`, arithmetic for `Int`, with every primitive integer as the amount, by value and by

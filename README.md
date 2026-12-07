@@ -357,9 +357,11 @@ assert_eq!(sum.to_string(), "8");
 
 - `const` items and methods: `BITS`, `ZERO`, `MIN` and `MAX`, and `ONE` from one bit for `Uint`
   and from two bits for `Int`; for a native integer, `new`, which panics if the value does not fit,
-  `try_new`, which returns an error instead, and `value`; for an array, `from_limbs` for a width
-  that fills its limbs, `checked_from_limbs` for any width, which returns `None` unless the limbs
-  hold a value of `Bits` bits, `checked_from_limbs_slice`, `wrapping_from_limbs_slice`,
+  `try_new`, which returns an error instead, and `value`, and for `Int` over a native integer
+  `to_bits`, `from_bits` and `try_from_bits`, which convert with the `Bits`-bit two's-complement
+  pattern in the unsigned native integer of the storage's size; for an array, `from_limbs` for a
+  width that fills its limbs, `checked_from_limbs` for any width, which returns `None` unless the
+  limbs hold a value of `Bits` bits, `checked_from_limbs_slice`, `wrapping_from_limbs_slice`,
   `overflowing_from_limbs_slice`, `saturating_from_limbs_slice` and `strict_from_limbs_slice`,
   which read a slice of limbs of any length as the slices of bytes are read, and `to_limbs`,
   `as_limbs` and `into_limbs`; `is_zero` and `is_one`, plus `is_negative` and `is_positive` for
@@ -448,6 +450,37 @@ assert_eq!(sum.to_string(), "8");
   `|`, `^`, `<<` and `>>`, with an amount of any primitive integer type, and their compound
   assignments work for every storage; a shift amount that is `Bits` or more, or negative, overflows
   as the native shifts do, and `bitand`, `bitor`, `bitxor` and `not` serve constant contexts.
+- Bit-field extraction from the ten native integers (`u8` to `u128` and `i8` to `i128`), as
+  `const fn`s of the inline storages and through `IntegerBits` for every storage: `extract_u8` to
+  `extract_u128` and `extract_i8` to `extract_i128` read `Bits` bits starting at a `u32` bit offset
+  (`start_bit`), unsigned for `Uint` and in two's complement for `Int` (panicking if
+  `start_bit + Bits` exceeds the source's width, and allocating at most the returned integer on a
+  heap storage, none before a panic). The sealed `FieldOf<Source>` bound rejects a field wider than
+  its source at compile time. On `Int` over a native storage (`i8` to `i128`), `to_bits`,
+  `from_bits` and `try_from_bits` convert directly with the `Bits`-bit two's-complement pattern in
+  the unsigned native integer of the same size (`cast_unsigned` and `cast_signed` are the typed
+  forms for every storage).
+
+  ```rust
+  use numo::{BitWidth, FieldOf, IntegerBits, Uint, i7, typenum::U7, u7};
+
+  const FIELD: u7 = u7::extract_u16(0b1101_0110_0100, 4);
+  assert_eq!(FIELD, u7::new(0b101_0110));
+  assert_eq!(i7::extract_i16(-0x50, 4), i7::new(-5));
+  assert_eq!(i7::new(-5).to_bits(), 0x7b);
+  assert_eq!(i7::from_bits(0x7b), i7::new(-5));
+  assert!(i7::try_from_bits(0x80).is_err());
+
+  fn unpack<B>(word: u32, start_bit: u32) -> Uint<B>
+  where
+    B: BitWidth,
+    Uint<B>: FieldOf<u32>,
+  {
+    Uint::<B>::extract_u32(word, start_bit)
+  }
+
+  assert_eq!(unpack::<U7>(0x07b0, 4), u7::new(0x7b));
+  ```
 - Numeric equality, ordering and hashing, where the hash depends only on the value and `Bits`,
   whatever the storage, and `Default`, which is zero. `PartialEq` and `PartialOrd` with each native
   integer, both ways, compare the values as integers, whatever the widths and the signs, as in
@@ -557,9 +590,10 @@ assert_eq!(
   (u256::from(5u64), i256::from(1), i256::from(-2)),
 );
 ```
-- A width that its storage cannot hold, `2^32` bits or more, or a width written with leading zero
-  bits, which no `typenum` constant or operator gives, is rejected during type checking, and so is a
-  width of more than 65536 bits without an explicit storage.
+- A width that its storage cannot hold, `2^32` bits or more, a width written with leading zero
+  bits, which no `typenum` constant or operator gives, or a bit field wider than its source integer
+  (`FieldOf`) is rejected during type checking, and so is a width of more than 65536 bits without
+  an explicit storage.
 - `NonZeroUint<Bits, Repr>` and `NonZeroInt<Bits, Repr>` hold the values of `Bits` bits that are
   not zero, in the native `NonZero` of a native storage, such as `core::num::NonZero<u8>`, whose
   niche gives `Option` the size of the integer, or in an array of limbs; without `Repr`, the

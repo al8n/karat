@@ -252,8 +252,10 @@ macro_rules! field_table {
       /// bit of the field: equivalent to `Self::wrapping_cast_from(value.unbounded_shr(start_bit))`
       /// (see [`wrapping_cast_from`](crate::BoundedCastFrom::wrapping_cast_from)) wherever the
       /// field lies within `value`. Zero bits return zero for every `start_bit` from `0` through
-      /// `8`. Note: the standard library's unstable `extract_bits` is a different, mask-based
-      /// bit-gather operation.
+      /// `8`. The [`FieldOf`](crate::FieldOf) bound rejects a target wider than 8 bits at compile
+      /// time; code generic over `B: BitWidth` states `where Uint<B>: FieldOf<u8>` (or
+      /// `Int<B>: FieldOf<u8>`). Note: the standard library's unstable `extract_bits` is a
+      /// different, mask-based bit-gather operation.
       ///
       /// # Panics
       ///
