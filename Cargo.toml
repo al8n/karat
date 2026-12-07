@@ -83,6 +83,7 @@ single_use_lifetimes = "warn"
 unsafe_op_in_unsafe_fn = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(all_tests)',
+  'cfg(numo_work_stack, values("0", "256", "512", "1k", "2k", "4k", "8k", "16k", "32k", "64k", "128k", "256k", "max"))',
 ] }
 
 [workspace.lints.clippy]

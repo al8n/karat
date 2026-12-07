@@ -582,6 +582,103 @@ pub use width::{
   LimbArray, Limbs, NonZeroIntRepr, NonZeroUintRepr, UintRepr, UintReprMut, WholeBytes,
 };
 
+/// Clamps a byte limit to `usize::MAX` on 16-bit targets so `WORK_STACK` compiles without
+/// overflowing `usize`.
+#[cfg(target_pointer_width = "16")]
+const fn cap_work_stack(bytes: u32) -> usize {
+  if bytes > u16::MAX as u32 {
+    usize::MAX
+  } else {
+    bytes as usize
+  }
+}
+
+/// Converts a byte limit to `usize` on 32-bit and 64-bit targets.
+#[cfg(not(target_pointer_width = "16"))]
+const fn cap_work_stack(bytes: u32) -> usize {
+  bytes as usize
+}
+
+/// The target default working-space budget in bytes when `numo_work_stack` is not set.
+const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "espidf")) {
+  1024
+} else {
+  cap_work_stack(65_536)
+};
+
+/// Maximum working space, in bytes, that an arithmetic operation places on the stack when a heap
+/// allocator is enabled, set by `--cfg numo_work_stack="..."`.
+///
+/// The default is `1024` (1 KiB) on `target_os = "none"` and `target_os = "espidf"`, and `65_536`
+/// (64 KiB) on every other target. Supported `--cfg numo_work_stack="..."` values are `"0"`,
+/// `"256"`, `"512"`, `"1k"`, `"2k"`, `"4k"`, `"8k"`, `"16k"`, `"32k"`, `"64k"`, `"128k"`,
+/// `"256k"`, and `"max"` (`usize::MAX`).
+///
+/// When an operation on a heap storage, or on any storage with the `small-stack` feature, needs a
+/// buffer whose closed-form byte bound exceeds `WORK_STACK`, it allocates that working space on the
+/// heap and frees it before returning; otherwise, or without `std` or `alloc`, it uses the stack.
+///
+/// ```
+/// if cfg!(any(target_os = "none", target_os = "espidf")) {
+///   assert_eq!(numo::WORK_STACK, 1024);
+/// } else {
+///   assert_eq!(numo::WORK_STACK, 65_536);
+/// }
+/// ```
+///
+/// A binary or library that relies on a lower limit can assert the configured value at compile
+/// time:
+///
+/// ```ignore
+/// // Built with RUSTFLAGS='--cfg numo_work_stack="4k"'
+/// const _: () = assert!(numo::WORK_STACK == 4096);
+/// ```
+pub const WORK_STACK: usize = if cfg!(numo_work_stack = "0") {
+  0
+} else if cfg!(numo_work_stack = "256") {
+  256
+} else if cfg!(numo_work_stack = "512") {
+  512
+} else if cfg!(numo_work_stack = "1k") {
+  1024
+} else if cfg!(numo_work_stack = "2k") {
+  2048
+} else if cfg!(numo_work_stack = "4k") {
+  4096
+} else if cfg!(numo_work_stack = "8k") {
+  8192
+} else if cfg!(numo_work_stack = "16k") {
+  16_384
+} else if cfg!(numo_work_stack = "32k") {
+  32_768
+} else if cfg!(numo_work_stack = "64k") {
+  cap_work_stack(65_536)
+} else if cfg!(numo_work_stack = "128k") {
+  cap_work_stack(131_072)
+} else if cfg!(numo_work_stack = "256k") {
+  cap_work_stack(262_144)
+} else if cfg!(numo_work_stack = "max") {
+  usize::MAX
+} else {
+  DEFAULT_WORK_STACK
+};
+
+/// Stack budget, in bytes, used by stack-only product shells to choose between their fast
+/// algorithms and low-stack fallbacks. Under `"0"` and `"max"`, it falls back to the target
+/// default (`1024` on bare-metal/ESP-IDF, `65_536` elsewhere) because stack-only paths still run
+/// without a heap or inside `const` evaluation.
+pub(crate) const TABLE_BUDGET: usize = if cfg!(any(numo_work_stack = "0", numo_work_stack = "max"))
+{
+  DEFAULT_WORK_STACK
+} else {
+  WORK_STACK
+};
+
+/// Maximum local buffer, in bytes, used by working-space kernels for short operands of wide
+/// storages: at most `1024` bytes, capped at `WORK_STACK` so `numo_work_stack = "0"` keeps short
+/// stack scratch off the stack when spilling to the heap is enabled.
+pub(crate) const LOCAL_WORK: usize = if WORK_STACK < 1024 { WORK_STACK } else { 1024 };
+
 pub mod aliases;
 #[cfg(feature = "arbitrary")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
