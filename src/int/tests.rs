@@ -3018,3 +3018,340 @@ mod float {
     assert_eq!(int::i128::float_bits(0, FloatFormat::F32), 0);
   }
 }
+
+/// The modular arithmetic of the unsigned native layers (`int::u8` through `int::u128`):
+/// `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod` and `inv_mod`, against `u128` and
+/// `num-bigint` oracles across `m = 0`, `m = 1`, `m = MAX`, powers of two, composite even moduli,
+/// primes and full-width operands, plus exhaustive `u8` sweeps and `const` items.
+mod modular {
+  use std::{vec, vec::Vec};
+
+  use num_bigint::BigInt;
+
+  use crate::{bigint, int};
+
+  /// `base^exp mod m` in `u128` for operands up to `u64::MAX` (`m >= 1`).
+  fn oracle_pow_in_u128(mut base: u128, mut exp: u128, m: u128) -> u128 {
+    if m == 1 {
+      return 0;
+    }
+    let mut acc = 1u128;
+    base %= m;
+    while exp != 0 {
+      if exp & 1 == 1 {
+        acc = (acc * base) % m;
+      }
+      exp >>= 1;
+      if exp != 0 {
+        base = (base * base) % m;
+      }
+    }
+    acc
+  }
+
+  /// Multiplicative inverse of `v` modulo `m` in `u128` for `1 <= m <= u64::MAX`, via the
+  /// extended Euclidean algorithm in `i128` (`Some(0)` when `m == 1`).
+  fn oracle_inv_in_u128(v: u128, m: u128) -> Option<u128> {
+    if m == 1 {
+      return Some(0);
+    }
+    let (mut r0, mut r1) = (m as i128, (v % m) as i128);
+    let (mut t0, mut t1) = (0i128, 1i128);
+    while r1 != 0 {
+      let q = r0 / r1;
+      (r0, r1) = (r1, r0 - q * r1);
+      (t0, t1) = (t1, t0 - q * t1);
+    }
+    if r0 != 1 {
+      None
+    } else {
+      Some(t0.rem_euclid(m as i128) as u128)
+    }
+  }
+
+  /// Structured and pseudo-random samples of `$uint`, including `0`, `1`, `2`, powers of two,
+  /// composite even values, odd primes and `MAX`.
+  macro_rules! native_samples {
+    ($uint:ident, $prime:expr) => {{
+      let half = $uint::BITS / 2;
+      let top = $uint::BITS - 1;
+      let mut values: Vec<$uint> = vec![
+        0,
+        1,
+        2,
+        3,
+        (1 << half) - 1,
+        1 << half,
+        (1 << half) + 1,
+        (3 << (half - 1)),
+        (1 << top) - 1,
+        1 << top,
+        (1 << top) + 1,
+        $prime,
+        $uint::MAX - 2,
+        $uint::MAX - 1,
+        $uint::MAX,
+      ];
+      let extra = match bigint::tier() {
+        bigint::Tier::Full => 16,
+        bigint::Tier::Debug => 4,
+        bigint::Tier::Miri => 0,
+      };
+      let mut state = 0x9e37_79b9_7f4a_7c15_u64 ^ u64::from($uint::BITS);
+      let mut next_u64 = || {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+      };
+      for _ in 0..extra {
+        let raw = (u128::from(next_u64()) << 64) | u128::from(next_u64());
+        values.push(raw as $uint);
+      }
+      values.sort_unstable();
+      values.dedup();
+      if bigint::tier().is_miri() {
+        vec![0, 1, 2, 1 << top, $prime, $uint::MAX - 1, $uint::MAX]
+      } else {
+        values
+      }
+    }};
+  }
+
+  /// Checks all six modular functions of `int::$uint` (`$uint` in `u8..=u64`) against both the
+  /// `u128` oracle and `num-bigint`.
+  macro_rules! check_up_to_u64 {
+    ($fn_name:ident, $uint:ident, $prime:expr) => {
+      #[inline(never)]
+      fn $fn_name() {
+        let values = native_samples!($uint, $prime);
+        let bigs: Vec<BigInt> = values.iter().copied().map(BigInt::from).collect();
+
+        for &a in &values {
+          assert_eq!(int::$uint::neg_mod(a, 0), None);
+          assert_eq!(int::$uint::inv_mod(a, 0), None);
+          for &b in &values {
+            assert_eq!(int::$uint::add_mod(a, b, 0), None);
+            assert_eq!(int::$uint::sub_mod(a, b, 0), None);
+            assert_eq!(int::$uint::mul_mod(a, b, 0), None);
+            assert_eq!(int::$uint::pow_mod(a, b, 0), None);
+          }
+        }
+
+        for (&m, m_big) in values.iter().zip(&bigs) {
+          if m == 0 {
+            continue;
+          }
+          let mu = u128::from(m);
+          let mi = mu as i128;
+          for (&a, a_big) in values.iter().zip(&bigs) {
+            let au = u128::from(a);
+            let exp_neg = (-(au as i128)).rem_euclid(mi) as u128;
+            assert_eq!(int::$uint::neg_mod(a, m), Some(exp_neg as $uint));
+            assert_eq!(BigInt::from(exp_neg), (-a_big).rem_euclid(m_big));
+
+            let exp_inv = oracle_inv_in_u128(au, mu);
+            assert_eq!(
+              int::$uint::inv_mod(a, m),
+              Some(exp_inv.map(|v| v as $uint)),
+              "inv_mod({a}, {m})"
+            );
+            assert_eq!(exp_inv.map(BigInt::from), a_big.modinv(m_big));
+
+            for (&b, b_big) in values.iter().zip(&bigs) {
+              let bu = u128::from(b);
+              let exp_add = (au + bu) % mu;
+              let exp_sub = (au as i128 - bu as i128).rem_euclid(mi) as u128;
+              let exp_mul = (au * bu) % mu;
+              let exp_pow = oracle_pow_in_u128(au, bu, mu);
+
+              assert_eq!(int::$uint::add_mod(a, b, m), Some(exp_add as $uint));
+              assert_eq!(int::$uint::sub_mod(a, b, m), Some(exp_sub as $uint));
+              assert_eq!(int::$uint::mul_mod(a, b, m), Some(exp_mul as $uint));
+              assert_eq!(
+                int::$uint::pow_mod(a, b, m),
+                Some(exp_pow as $uint),
+                "pow_mod({a}, {b}, {m})"
+              );
+
+              assert_eq!(BigInt::from(exp_add), (a_big + b_big) % m_big);
+              assert_eq!(BigInt::from(exp_sub), (a_big - b_big).rem_euclid(m_big));
+              assert_eq!(BigInt::from(exp_mul), (a_big * b_big) % m_big);
+              assert_eq!(BigInt::from(exp_pow), a_big.modpow(b_big, m_big));
+            }
+          }
+        }
+      }
+    };
+  }
+
+  check_up_to_u64!(check_u8_samples, u8, 251);
+  check_up_to_u64!(check_u16_samples, u16, 65_521);
+  check_up_to_u64!(check_u32_samples, u32, (1u32 << 31) - 1);
+  check_up_to_u64!(check_u64_samples, u64, (1u64 << 61) - 1);
+
+  /// Checks all six modular functions of `int::u128` against `num-bigint`.
+  #[inline(never)]
+  fn check_u128_samples() {
+    let values = native_samples!(u128, (1u128 << 127) - 1);
+    let bigs: Vec<BigInt> = values.iter().copied().map(BigInt::from).collect();
+
+    for &a in &values {
+      assert_eq!(int::u128::neg_mod(a, 0), None);
+      assert_eq!(int::u128::inv_mod(a, 0), None);
+      for &b in &values {
+        assert_eq!(int::u128::add_mod(a, b, 0), None);
+        assert_eq!(int::u128::sub_mod(a, b, 0), None);
+        assert_eq!(int::u128::mul_mod(a, b, 0), None);
+        assert_eq!(int::u128::pow_mod(a, b, 0), None);
+      }
+    }
+
+    for (&m, m_big) in values.iter().zip(&bigs) {
+      if m == 0 {
+        continue;
+      }
+      for (&a, a_big) in values.iter().zip(&bigs) {
+        let neg = int::u128::neg_mod(a, m).expect("nonzero modulus");
+        assert_eq!(BigInt::from(neg), (-a_big).rem_euclid(m_big));
+
+        let inv = int::u128::inv_mod(a, m).expect("nonzero modulus");
+        assert_eq!(inv.map(BigInt::from), a_big.modinv(m_big));
+
+        for (&b, b_big) in values.iter().zip(&bigs) {
+          let sum = int::u128::add_mod(a, b, m).expect("nonzero modulus");
+          let diff = int::u128::sub_mod(a, b, m).expect("nonzero modulus");
+          let prod = int::u128::mul_mod(a, b, m).expect("nonzero modulus");
+          let pow = int::u128::pow_mod(a, b, m).expect("nonzero modulus");
+
+          assert_eq!(BigInt::from(sum), (a_big + b_big) % m_big);
+          assert_eq!(BigInt::from(diff), (a_big - b_big).rem_euclid(m_big));
+          assert_eq!(BigInt::from(prod), (a_big * b_big) % m_big);
+          assert_eq!(
+            BigInt::from(pow),
+            a_big.modpow(b_big, m_big),
+            "u128 pow_mod({a}, {b}, {m})"
+          );
+        }
+      }
+    }
+  }
+
+  /// Exhaustive `u8` check against integer trial/search oracles (every `(a, m)` pair in `Debug`
+  /// and `Full`, every `(a, b, m)` triple in `Full`, strided triples across every modulus in
+  /// `Debug`, and boundary triples under Miri), with zero `BigInt` allocations.
+  #[test]
+  fn u8_modular_exhaustive() {
+    if !bigint::tier().is_miri() {
+      for a in 0..=u8::MAX {
+        assert_eq!(int::u8::neg_mod(a, 0), None);
+        assert_eq!(int::u8::inv_mod(a, 0), None);
+      }
+      for m in 1..=u8::MAX {
+        let mu = u32::from(m);
+        for a in 0..=u8::MAX {
+          let au = u32::from(a);
+          let exp_neg = ((mu - (au % mu)) % mu) as u8;
+          assert_eq!(int::u8::neg_mod(a, m), Some(exp_neg));
+          let exp_inv = if m == 1 {
+            Some(0u8)
+          } else {
+            (0..mu).find(|&x| (au * x) % mu == 1).map(|x| x as u8)
+          };
+          assert_eq!(int::u8::inv_mod(a, m), Some(exp_inv));
+        }
+      }
+    }
+
+    let moduli: Vec<u8> = if bigint::tier().is_miri() {
+      vec![0, 1, 2, 3, 16, 101, 127, 128, 254, 255]
+    } else {
+      (0..=u8::MAX).collect()
+    };
+    let operands: Vec<u8> = match bigint::tier() {
+      bigint::Tier::Full => (0..=u8::MAX).collect(),
+      bigint::Tier::Debug => {
+        let mut ops: Vec<u8> = (0..=u8::MAX).step_by(15).collect();
+        ops.extend([0, 1, 2, 127, 128, 253, 254, 255]);
+        ops.sort_unstable();
+        ops.dedup();
+        ops
+      }
+      bigint::Tier::Miri => vec![0, 1, 2, 3, 16, 101, 127, 128, 254, 255],
+    };
+
+    for &m in &moduli {
+      if m == 0 {
+        for &a in &operands {
+          assert_eq!(int::u8::neg_mod(a, 0), None);
+          assert_eq!(int::u8::inv_mod(a, 0), None);
+          for &b in &operands {
+            assert_eq!(int::u8::add_mod(a, b, 0), None);
+            assert_eq!(int::u8::sub_mod(a, b, 0), None);
+            assert_eq!(int::u8::mul_mod(a, b, 0), None);
+            assert_eq!(int::u8::pow_mod(a, b, 0), None);
+          }
+        }
+        continue;
+      }
+      let mu = u128::from(m);
+      let mi = i32::from(m);
+      for &a in &operands {
+        let au = u128::from(a);
+        if bigint::tier().is_miri() {
+          let exp_neg = (-i32::from(a)).rem_euclid(mi) as u8;
+          assert_eq!(int::u8::neg_mod(a, m), Some(exp_neg));
+          assert_eq!(
+            int::u8::inv_mod(a, m),
+            Some(oracle_inv_in_u128(au, mu).map(|v| v as u8))
+          );
+        }
+        for &b in &operands {
+          let bu = u128::from(b);
+          let exp_add = ((au + bu) % mu) as u8;
+          let exp_sub = (i32::from(a) - i32::from(b)).rem_euclid(mi) as u8;
+          let exp_mul = ((au * bu) % mu) as u8;
+          let exp_pow = oracle_pow_in_u128(au, bu, mu) as u8;
+
+          assert_eq!(int::u8::add_mod(a, b, m), Some(exp_add));
+          assert_eq!(int::u8::sub_mod(a, b, m), Some(exp_sub));
+          assert_eq!(int::u8::mul_mod(a, b, m), Some(exp_mul));
+          assert_eq!(int::u8::pow_mod(a, b, m), Some(exp_pow));
+        }
+      }
+    }
+  }
+
+  /// Checks `int::u8` through `int::u128` against `u128` and `num-bigint` oracles, and in `const`
+  /// items.
+  #[test]
+  #[cfg_attr(
+    all(miri, target_pointer_width = "32"),
+    ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+  )]
+  fn native_layers_modular_arithmetic() {
+    const U8_POW: Option<u8> = int::u8::pow_mod(3, 100, 101);
+    const U16_INV: Option<Option<u16>> = int::u16::inv_mod(3, 65_521);
+    const U32_SUB: Option<u32> = int::u32::sub_mod(5, 19, 101);
+    const U64_ADD: Option<u64> = int::u64::add_mod(u64::MAX, u64::MAX, u64::MAX - 1);
+    const U64_NEG: Option<u64> = int::u64::neg_mod(u64::MAX, u64::MAX - 1);
+    const U128_MUL: Option<u128> = int::u128::mul_mod(u128::MAX, u128::MAX, u128::MAX - 1);
+    const U128_INV_ZERO: Option<Option<u128>> = int::u128::inv_mod(3, 0);
+    const U128_INV_NONE: Option<Option<u128>> = int::u128::inv_mod(6, 15);
+
+    assert_eq!(U8_POW, Some(1));
+    assert_eq!(U16_INV, Some(Some(43_681)));
+    assert_eq!(U32_SUB, Some(87));
+    assert_eq!(U64_ADD, Some(2));
+    assert_eq!(U64_NEG, Some(u64::MAX - 2));
+    assert_eq!(U128_MUL, Some(1));
+    assert_eq!(U128_INV_ZERO, None);
+    assert_eq!(U128_INV_NONE, Some(None));
+
+    check_u8_samples();
+    check_u16_samples();
+    check_u32_samples();
+    check_u64_samples();
+    check_u128_samples();
+  }
+}

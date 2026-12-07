@@ -1186,6 +1186,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 5,
         division_halves: 4,
         hensel_halves: 2,
+        whole_inverse: 2,
       },
       Thresholds {
         karatsuba: 3,
@@ -1197,6 +1198,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 5,
         division_halves: 4,
         hensel_halves: 3,
+        whole_inverse: 3,
       },
       Thresholds {
         karatsuba: 4,
@@ -1208,6 +1210,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 6,
         division_halves: 5,
         hensel_halves: 4,
+        whole_inverse: 4,
       },
     ];
 
@@ -3582,6 +3585,7 @@ macro_rules! limb_layer_tests {
       square_toom3: 32,
       division_halves: 4,
       hensel_halves: 4,
+      whole_inverse: 4,
     };
 
     /// Checks `gcd_need`, `checked_lcm_need` and `extended_gcd_need` against their closed-form
@@ -4810,17 +4814,22 @@ macro_rules! limb_layer_tests {
       assert_eq!(add_mod_bound(0, THRESHOLDS), 0);
       assert_eq!(neg_mod_bound(0, THRESHOLDS), 0);
       assert_eq!(inv_mod_bound(0, THRESHOLDS), 0);
+      assert_eq!(pow_mod_bound(0, THRESHOLDS), 0);
       let widest = if cfg!(miri) { 64 } else { 1024 };
       for n in 0..=widest {
         let mm_bound = mul_mod_bound(n, THRESHOLDS);
         let am_bound = add_mod_bound(n, THRESHOLDS);
         let nm_bound = neg_mod_bound(n, THRESHOLDS);
         let im_bound = inv_mod_bound(n, THRESHOLDS);
+        let pm_bound = pow_mod_bound(n, THRESHOLDS);
         assert!(mm_bound <= mul_mod_arrays(n) * n, "mul_mod arrays {n}");
         assert!(am_bound <= add_mod_arrays(n) * n, "add_mod arrays {n}");
         assert!(nm_bound <= neg_mod_arrays(n) * n, "neg_mod arrays {n}");
         assert!(im_bound <= inv_mod_arrays(n) * n, "inv_mod arrays {n}");
+        assert!(pm_bound <= pow_mod_arrays(n) * n, "pow_mod arrays {n}");
         if n >= 1 {
+          let cap = table_arrays(n) * n;
+          let max_exp_bits = B.saturating_mul(n as u32);
           for mn in [1, n / 2, n.saturating_sub(THRESHOLDS.division_halves), n] {
             if mn == 0 || mn > n {
               continue;
@@ -4840,6 +4849,27 @@ macro_rules! limb_layer_tests {
                 "inv_mod need n={n} mn={mn}"
               );
             }
+            let mod_bits = B * mn as u32;
+            for exp_bits in [1, 2, 17, max_exp_bits] {
+              assert!(
+                pow_mod_need(n, exp_bits, mod_bits, 0, cap, THRESHOLDS) <= pm_bound,
+                "pow_mod odd need n={n} mn={mn} exp_bits={exp_bits}"
+              );
+              if mod_bits >= 2 {
+                assert!(
+                  pow_mod_need(n, exp_bits, mod_bits, mod_bits - 1, cap, THRESHOLDS) <= pm_bound,
+                  "pow_mod 2^t need n={n} mn={mn}"
+                );
+              }
+              if mod_bits >= 3 {
+                for t_bits in [1, (mod_bits / 2).max(1), mod_bits - 2] {
+                  assert!(
+                    pow_mod_need(n, exp_bits, mod_bits, t_bits, cap, THRESHOLDS) <= pm_bound,
+                    "pow_mod even need n={n} mn={mn} t_bits={t_bits}"
+                  );
+                }
+              }
+            }
           }
         }
       }
@@ -4849,10 +4879,14 @@ macro_rules! limb_layer_tests {
           let am_bound = add_mod_bound(n, THRESHOLDS);
           let nm_bound = neg_mod_bound(n, THRESHOLDS);
           let im_bound = inv_mod_bound(n, THRESHOLDS);
+          let pm_bound = pow_mod_bound(n, THRESHOLDS);
           assert!(mm_bound <= mul_mod_arrays(n) * n);
           assert!(am_bound <= add_mod_arrays(n) * n);
           assert!(nm_bound <= neg_mod_arrays(n) * n);
           assert!(im_bound <= inv_mod_arrays(n) * n);
+          assert!(pm_bound <= pow_mod_arrays(n) * n);
+          let cap = table_arrays(n) * n;
+          let max_exp_bits = B.saturating_mul(n as u32);
           for mn in [1, n / 2, n - THRESHOLDS.division_halves, n] {
             assert!(mul_mod_need(n, n, mn, THRESHOLDS) <= mm_bound);
             let rem_n = rem_slice_need(n, mn, THRESHOLDS);
@@ -4861,8 +4895,256 @@ macro_rules! limb_layer_tests {
               assert!(mn + rem_n <= am_bound);
             }
             assert!(inv_mod_need(n, mn, THRESHOLDS) <= im_bound);
+            let mod_bits = B * mn as u32;
+            assert!(pow_mod_need(n, max_exp_bits, mod_bits, 0, cap, THRESHOLDS) <= pm_bound);
+            if mod_bits >= 3 {
+              let half_t = (mod_bits / 2).max(1);
+              assert!(pow_mod_need(n, max_exp_bits, mod_bits, half_t, cap, THRESHOLDS) <= pm_bound);
+            }
           }
         }
+      }
+    }
+
+    /// Checks `window_bits`, `window_width`, `table_arrays_for`, `heap_window` across stack and
+    /// heap budgets (`0`, `1 KiB`, `64 KiB`, small caps, and `N = 0`), and `window_step` squaring
+    /// and lookup counts.
+    #[test]
+    fn window_steps() {
+      assert_eq!(window_bits(0), 1);
+      assert_eq!(window_bits(7), 1);
+      assert_eq!(window_bits(8), 2);
+      assert_eq!(window_bits(25), 2);
+      assert_eq!(window_bits(26), 3);
+      assert_eq!(window_bits(81), 3);
+      assert_eq!(window_bits(82), 4);
+      assert_eq!(window_bits(241), 4);
+      assert_eq!(window_bits(242), 5);
+      assert_eq!(window_bits(673), 5);
+      assert_eq!(window_bits(674), 6);
+      assert_eq!(window_bits(1793), 6);
+      assert_eq!(window_bits(1794), 7);
+      assert_eq!(window_bits(4609), 7);
+      assert_eq!(window_bits(4610), 8);
+      assert_eq!(window_bits(11_521), 8);
+      assert_eq!(window_bits(11_522), 9);
+      assert_eq!(window_bits(28_161), 9);
+      assert_eq!(window_bits(28_162), 10);
+      assert_eq!(window_bits(65_536), 10);
+
+      assert_eq!(window_width(65_536, 1), 1);
+      assert_eq!(window_width(65_536, 2), 2);
+      assert_eq!(window_width(65_536, 8), 4);
+      assert_eq!(window_width(65_536, 64), 7);
+      assert_eq!(window_width(65_536, 128), 8);
+      assert_eq!(window_width(65_536, 512), 10);
+
+      // `N = 0` always yields `K = 1` without dividing by zero.
+      assert_eq!(table_arrays_for(0, 0), 1);
+      assert_eq!(table_arrays_for(0, 1024), 1);
+      assert_eq!(table_arrays(0), 1);
+
+      // Under 1 KiB and 64 KiB budgets, check the expected entries across widths for 64-bit limbs.
+      if B == 64 {
+        assert_eq!(table_arrays_for(4, 1024), 16);
+        assert_eq!(table_arrays_for(16, 1024), 8);
+        assert_eq!(table_arrays_for(32, 1024), 4);
+        assert_eq!(table_arrays_for(64, 1024), 2);
+        assert_eq!(table_arrays_for(128, 1024), 1);
+
+        // At 4096 bits (`64` limbs = 512 bytes) under 1 KiB (`16 KiB` = 32 entries -> w = 6).
+        assert_eq!(heap_window(4096, 64, 1024), 6);
+        // Small byte budgets cap `heap_window` down to `1`.
+        assert_eq!(heap_window(4096, 64, 0), 1);
+        assert_eq!(heap_window(4096, 64, 32), 1);
+        assert_eq!(heap_window(4096, 64, 64), 2);
+
+        #[cfg(not(target_pointer_width = "16"))]
+        {
+          assert_eq!(table_arrays_for(0, 65_536), 1);
+          assert_eq!(table_arrays_for(4, 65_536), 16);
+          assert_eq!(table_arrays_for(16, 65_536), 32);
+          assert_eq!(table_arrays_for(32, 65_536), 64);
+          assert_eq!(table_arrays_for(64, 65_536), 64);
+          assert_eq!(table_arrays_for(128, 65_536), 64);
+          assert_eq!(table_arrays_for(256, 65_536), 32);
+          assert_eq!(table_arrays_for(512, 65_536), 16);
+          assert_eq!(table_arrays_for(1024, 65_536), 8);
+
+          // Heap windows (capped at `16 * budget` bytes):
+          // At 4096 bits (`64` limbs = 512 bytes) under 64 KiB (`1 MiB` heap cap = 2048 entries):
+          // exponents of 17, 256, and 4096 bits get windows 2, 5, and 7.
+          assert_eq!(heap_window(17, 64, 65_536), 2);
+          assert_eq!(heap_window(256, 64, 65_536), 5);
+          assert_eq!(heap_window(4096, 64, 65_536), 7);
+          // At 65536 bits (`1024` limbs = 8 KiB) under 64 KiB (`1 MiB` = 128 entries -> w = 8).
+          assert_eq!(heap_window(65_536, 1024, 65_536), 8);
+          // At 32768 bits (`512` limbs = 4 KiB) under 64 KiB (`1 MiB` = 256 entries -> w = 9).
+          assert_eq!(heap_window(32_768, 512, 65_536), 9);
+        }
+      }
+
+      assert_eq!(heap_window(4096, 0, 1024), 1);
+
+      // Hand-check `window_step` over `0b1011_0001 = 0xb1` (8 bits) with `window = 3`:
+      // Step 1 from top=8: window `101` (5 -> entry 2), 3 bits consumed, next top=5.
+      // Step 2 from top=5: bit 4 is `1`, bits 4..2 = `100` -> trims 2 zeros to `1` (entry 0),
+      //   1 squaring, next top=4.
+      // Step 3 from top=4: 3 zero bits (`000`) + bit 0 `1` -> 4 squarings, entry 0, next top=0.
+      let sample: [Limb; 2] = from_u128(0xb1);
+      assert_eq!(window_step(&sample, 8, 3), (3, Some(2), 5));
+      assert_eq!(window_step(&sample, 5, 3), (1, Some(0), 4));
+      assert_eq!(window_step(&sample, 4, 3), (4, Some(0), 0));
+
+      let high_zero: [Limb; 2] = from_u128(0b0100);
+      assert_eq!(window_step(&high_zero, 4, 3), (2, Some(0), 2));
+      assert_eq!(window_step(&high_zero, 2, 3), (2, None, 0));
+    }
+
+    /// Checks `pow_mod`, `pow_mod_at(..., Work::Heap)`, and `pow_mod_in` on exact-need
+    /// `Limb::MAX`-filled and zero-filled slices across lowered thresholds (forcing Karatsuba,
+    /// whole-inverse `redc_n`, rows, pure powers of two, and composite even CRT at `1..=4` limbs).
+    fn check_powers_at<const N: usize>(seed: u64) {
+      let mut rng = Rng(seed);
+      let zero = [0; N];
+      let one_val = one::<N>();
+      let max_val = [Limb::MAX; N];
+      assert_eq!(pow_mod(&one_val, &one_val, &zero), None);
+      assert_eq!(
+        pow_mod_at(&one_val, &one_val, &zero, crate::layout::Work::Heap),
+        None
+      );
+
+      let t_karatsuba_whole = Thresholds {
+        karatsuba: 2,
+        square_karatsuba: 2,
+        low_product: 2,
+        whole_inverse: 2,
+        ..THRESHOLDS
+      };
+      let t_whole_1 = Thresholds {
+        karatsuba: 1,
+        square_karatsuba: 1,
+        low_product: 1,
+        whole_inverse: 1,
+        ..THRESHOLDS
+      };
+      let threshold_sets = [THRESHOLDS, LOWERED[0], t_karatsuba_whole, t_whole_1];
+
+      let mut moduli = vec![one_val, max_val];
+      if Limb::MAX >= 2 {
+        for small in [2u128, 3, 4, 6, 8, 12, 15, 24] {
+          if let Some(m) = bigint::to_limbs_of::<Limb, N>(&BigInt::from(small), false) {
+            moduli.push(m);
+          }
+        }
+      }
+      // Pure powers of two `2^t` across limb boundaries, and composite `odd * 2^t`.
+      for t_bits in [1, B / 2, B - 1, B, B + 1, (B * N as u32).saturating_sub(1)] {
+        if t_bits >= 1 && t_bits < B * N as u32 {
+          moduli.push(pow2::<N>(t_bits));
+          let mut comp = pow2::<N>(t_bits);
+          if t_bits + 2 < B * N as u32 {
+            // `3 * 2^t_bits`
+            let p1 = pow2::<N>(t_bits + 1);
+            comp = overflowing_add(&comp, &p1).0;
+            moduli.push(comp);
+          }
+        }
+      }
+      let draws = if cfg!(miri) { 2 } else { 4 };
+      for len in 1..=N {
+        for _ in 0..draws {
+          let mut odd_m = rng.significant::<N>(len);
+          odd_m[0] |= 1;
+          moduli.push(odd_m);
+          let even_m = rng.significant::<N>(len);
+          moduli.push(even_m);
+        }
+      }
+
+      let mut bases = vec![zero, one_val, max_val];
+      if Limb::MAX >= 2 {
+        for small in [2u128, 3, 4, 6, 8, 12] {
+          if let Some(b) = bigint::to_limbs_of::<Limb, N>(&BigInt::from(small), false) {
+            bases.push(b);
+          }
+        }
+      }
+      for len in 1..=N {
+        bases.push(rng.significant::<N>(len));
+      }
+
+      let mut exps = vec![zero, one_val, max_val];
+      for small in [2u128, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 65, 257] {
+        if let Some(e) = bigint::to_limbs_of::<Limb, N>(&BigInt::from(small), false) {
+          exps.push(e);
+        }
+      }
+      for len in 1..=N {
+        exps.push(rng.significant::<N>(len));
+      }
+
+      for m in &moduli {
+        let big_m = bigint::from_limbs(m, false);
+        let mn = significant_limbs(m);
+        let mod_bits = bit_length(&m[..mn]);
+        let t_bits = lowest_one(m).unwrap_or(0);
+        for b in &bases {
+          let big_b = bigint::from_limbs(b, false);
+          let bn = significant_limbs(b);
+          for e in &exps {
+            let big_e = bigint::from_limbs(e, false);
+            let en = significant_limbs(e);
+            let exp_bits = bit_length(&e[..en]);
+
+            let expected = big_b.modpow(&big_e, &big_m);
+            let got = pow_mod(b, e, m).expect("nonzero modulus");
+            assert_eq!(pow_mod_at(b, e, m, crate::layout::Work::Heap), Some(got));
+            assert_eq!(
+              bigint::from_limbs(&got, false),
+              expected,
+              "pow_mod N={N} b={big_b} e={big_e} m={big_m}"
+            );
+
+            if bn >= 1 && exp_bits >= 1 && mod_bits >= 2 && !is_one(b) {
+              for t in threshold_sets {
+                for cap in [1, 2 * N, table_arrays(N) * N] {
+                  let need = pow_mod_need(bn, exp_bits, mod_bits, t_bits, cap, t);
+                  for fill in [Limb::MAX, 0] {
+                    let mut work = vec![fill; need];
+                    let got_in = pow_mod_in(b, e, m, cap, &mut work, t);
+                    assert_eq!(
+                      got_in, got,
+                      "pow_mod_in N={N} cap={cap} b={big_b} e={big_e} m={big_m}"
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn powers_with_lowered_thresholds() {
+      let empty: [Limb; 0] = [];
+      assert_eq!(pow_mod(&empty, &empty, &empty), None);
+      assert_eq!(
+        pow_mod_at(&empty, &empty, &empty, crate::layout::Work::Heap),
+        None
+      );
+
+      check_powers_at::<1>(0x4820_0301);
+      check_powers_at::<2>(0x4820_0302);
+      if !cfg!(miri) {
+        check_powers_at::<3>(0x4820_0303);
+        check_powers_at::<4>(0x4820_0304);
       }
     }
   };

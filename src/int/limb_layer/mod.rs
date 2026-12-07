@@ -83,6 +83,9 @@ macro_rules! limb_layer {
       square_toom3: usize,
       division_halves: usize,
       hensel_halves: usize,
+      /// The modulus's length, in limbs, from which a Montgomery power reduces by the whole
+      /// inverse of the modulus rather than by rows of one limb.
+      whole_inverse: usize,
     }
 
     /// The thresholds of this limb type: a limb of 128 bits costs four products of 64-bit limbs,
@@ -99,6 +102,7 @@ macro_rules! limb_layer {
         square_toom3: 70,
         division_halves: 32,
         hensel_halves: 90,
+        whole_inverse: 47,
       }
     } else {
       Thresholds {
@@ -111,6 +115,7 @@ macro_rules! limb_layer {
         square_toom3: 139,
         division_halves: 64,
         hensel_halves: 180,
+        whole_inverse: 94,
       }
     };
 
@@ -125,6 +130,7 @@ macro_rules! limb_layer {
       square_toom3: usize::MAX,
       division_halves: usize::MAX,
       hensel_halves: usize::MAX,
+      whole_inverse: usize::MAX,
     };
 
     /// One.
@@ -8322,6 +8328,955 @@ macro_rules! limb_layer {
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
       inv_mod(value, modulus)
+    }
+
+    /// Copies `src` into `dst` of equal length.
+    #[inline]
+    const fn copy_limbs(dst: &mut [Limb], src: &[Limb]) {
+      debug_assert!(dst.len() == src.len(), "copy_limbs lengths differ");
+      let mut i = 0;
+      while i < dst.len() {
+        dst[i] = src[i];
+        i += 1;
+      }
+    }
+
+    /// Bit index of the lowest set bit in `limbs`, or `None` if every limb is zero.
+    const fn slice_lowest_one(limbs: &[Limb]) -> Option<u32> {
+      let mut i = 0;
+      while i < limbs.len() {
+        if limbs[i] != 0 {
+          return Some(i as u32 * Limb::BITS + limbs[i].trailing_zeros());
+        }
+        i += 1;
+      }
+      None
+    }
+
+    /// Returns `true` when the unsigned integer represented by `limbs` is at least `threshold`.
+    const fn slice_ge_u32(limbs: &[Limb], threshold: u32) -> bool {
+      let n = slice_significant(limbs);
+      if Limb::BITS >= 32 {
+        if n == 0 {
+          threshold == 0
+        } else if n > 1 {
+          true
+        } else {
+          limbs[0] as u128 >= threshold as u128
+        }
+      } else {
+        let cap = (32 / Limb::BITS) as usize;
+        if n > cap {
+          return true;
+        }
+        let mut val: u32 = 0;
+        let mut i = 0;
+        while i < n {
+          val |= (limbs[i] as u32) << (Limb::BITS * i as u32);
+          i += 1;
+        }
+        val >= threshold
+      }
+    }
+
+    /// The window for an exponent of `bits` bits, 1 to 10: GMP's table of the bit lengths from
+    /// which each wider window costs fewer multiplications (`mpn/generic/powm.c`).
+    const fn window_bits(bits: u32) -> u32 {
+      const STARTS: [u32; 9] = [7, 25, 81, 241, 673, 1793, 4609, 11521, 28161];
+      let mut k = 0;
+      while k < STARTS.len() && bits > STARTS[k] {
+        k += 1;
+      }
+      k as u32 + 1
+    }
+
+    /// The window for an exponent of `bits` bits with a table of `entries` entries: GMP's, capped
+    /// at what the table holds (`2^(window - 1) <= entries`).
+    const fn window_width(bits: u32, entries: usize) -> u32 {
+      let mut window = window_bits(bits);
+      while window > 1 && (1usize << (window - 1)) > entries {
+        window -= 1;
+      }
+      window
+    }
+
+    /// The arrays of the window table at `n` limbs for a byte budget of `budget`, a power of two
+    /// from 1 to 64: `1` at no limbs (guarding the division by zero), and otherwise the entries
+    /// `2^(w - 1)` for an exponent of the storage's own width, capped at what `budget` holds.
+    const fn table_arrays_for(n: usize, budget: usize) -> usize {
+      if n == 0 {
+        return 1;
+      }
+      let width_bits = if n > (u32::MAX / Limb::BITS) as usize {
+        u32::MAX
+      } else {
+        Limb::BITS * n as u32
+      };
+      let wanted: usize = 1usize << (window_bits(width_bits) - 1);
+      let fit = budget / n.saturating_mul(LIMB_BYTES);
+      let mut arrays: usize = 64;
+      while arrays > 1 && (arrays > wanted || arrays > fit) {
+        arrays /= 2;
+      }
+      arrays
+    }
+
+    /// The arrays of the stack window table at `n` limbs under `TABLE_BUDGET`.
+    const fn table_arrays(n: usize) -> usize {
+      table_arrays_for(n, $crate::TABLE_BUDGET)
+    }
+
+    /// The maximum table limbs on the heap for a byte budget of `budget` (`16 * budget` bytes,
+    /// computed without overflowing narrow `usize`).
+    #[cfg(any(test, feature = "std", feature = "alloc"))]
+    const fn heap_table_limbs(budget: usize) -> usize {
+      (budget / LIMB_BYTES)
+        .saturating_mul(16)
+        .saturating_add(((budget % LIMB_BYTES) * 16) / LIMB_BYTES)
+    }
+
+    /// The window width for an exponent of `exp_bits` bits, a modulus of `mod_limbs` significant
+    /// limbs, and a table capacity of `table_cap_limbs` limbs.
+    const fn window_for_limbs(exp_bits: u32, mod_limbs: usize, table_cap_limbs: usize) -> u32 {
+      if mod_limbs == 0 {
+        1
+      } else {
+        window_width(exp_bits, table_cap_limbs / mod_limbs)
+      }
+    }
+
+    /// The window width on the heap for an exponent of `exp_bits` bits, a modulus of `mod_limbs`
+    /// significant limbs, and a byte budget of `budget` (capped at `16 * budget` bytes).
+    #[cfg(test)]
+    const fn heap_window(exp_bits: u32, mod_limbs: usize, budget: usize) -> u32 {
+      window_for_limbs(exp_bits, mod_limbs, heap_table_limbs(budget))
+    }
+
+    /// The number of bits of the value of `limbs`, up to its highest one.
+    const fn bit_length(limbs: &[Limb]) -> u32 {
+      let mut i = limbs.len();
+      while i > 0 {
+        i -= 1;
+        if limbs[i] != 0 {
+          return i as u32 * Limb::BITS + (Limb::BITS - limbs[i].leading_zeros());
+        }
+      }
+      0
+    }
+
+    /// The bit of `exp` at `index`.
+    #[inline]
+    const fn exp_bit(exp: &[Limb], index: u32) -> bool {
+      ((exp[(index / Limb::BITS) as usize] >> (index % Limb::BITS)) & 1) == 1
+    }
+
+    /// The `count` bits of `exp` from index `low` up, at most 10, as an integer.
+    const fn exp_bits(exp: &[Limb], low: u32, count: u32) -> u32 {
+      let mut value = 0;
+      let mut i = count;
+      while i > 0 {
+        i -= 1;
+        value = (value << 1) | exp_bit(exp, low + i) as u32;
+      }
+      value
+    }
+
+    /// The next step of a left-to-right sliding window over the bits of `exp` below index `top`,
+    /// at most `window` bits wide: the squarings, one for each zero above the next one and one for
+    /// each bit of the window; the window's odd value `v` as the entry `v >> 1` of the table of
+    /// odd powers, if a one remains; and the index below the bits that the step takes.
+    const fn window_step(exp: &[Limb], mut top: u32, window: u32) -> (u32, Option<usize>, u32) {
+      let mut squarings = 0;
+      while top > 0 && !exp_bit(exp, top - 1) {
+        squarings += 1;
+        top -= 1;
+      }
+      if top == 0 {
+        return (squarings, None, 0);
+      }
+      let width = if top < window { top } else { window };
+      let mut low = top - width;
+      let mut bits = exp_bits(exp, low, width);
+      // The window ends in its lowest one: the zeros below it are the next step's squarings.
+      let zeros = bits.trailing_zeros();
+      bits >>= zeros;
+      low += zeros;
+      (squarings + (top - low), Some((bits >> 1) as usize), low)
+    }
+
+    /// The odd modulus of a Montgomery power with what its reduction reads, for `R = 2^(B * n)`
+    /// and the modulus's `n` limbs.
+    #[derive(Clone, Copy)]
+    struct Montgomery<'a> {
+      modulus: &'a [Limb],
+      inverse: &'a [Limb],
+      limb_inverse: Limb,
+      thresholds: Thresholds,
+    }
+
+    /// `t / R` modulo the modulus, into `out`, for `t` of `2 * n` limbs below `modulus * R`: by
+    /// rows of one limb below `whole_inverse`, and from it by the whole inverse (GMP's subtractive
+    /// `redc_n`). `rest` holds `q * m` (`2 * n` limbs) and the products' scratch when `n` is at
+    /// least `whole_inverse`.
+    const fn montgomery_reduce(
+      out: &mut [Limb],
+      t: &mut [Limb],
+      ctx: Montgomery<'_>,
+      rest: &mut [Limb],
+    ) {
+      let n = out.len();
+      let bits = n as u32 * Limb::BITS;
+      if n < ctx.thresholds.whole_inverse {
+        let over = montgomery_rows(t, ctx.modulus, ctx.limb_inverse, bits);
+        montgomery_finish(out, t, over, ctx.modulus, bits);
+        return;
+      }
+      let (qm, scratch) = rest.split_at_mut(2 * n);
+      let (low, high) = t.split_at_mut(n);
+      {
+        let (q, _) = qm.split_at_mut(n);
+        low_product(q, low, ctx.inverse, scratch, ctx.thresholds);
+        copy_limbs(low, q);
+      }
+      multiply(qm, low, ctx.modulus, scratch, ctx.thresholds);
+      copy_limbs(out, high);
+      if sub_assign(out, qm.split_at(n).1) {
+        let carry = add_n(out, ctx.modulus);
+        debug_assert!(carry, "the modulus added back cancels the borrow");
+      }
+    }
+
+    /// `acc * factor / R` modulo the modulus, into `acc`: below the Karatsuba threshold by CIOS
+    /// into `work[..n]`, and from it by `multiply` into `work[..2 * n]` followed by
+    /// `montgomery_reduce`.
+    const fn montgomery_mul(
+      acc: &mut [Limb],
+      factor: &[Limb],
+      ctx: Montgomery<'_>,
+      work: &mut [Limb],
+    ) {
+      let n = acc.len();
+      if n < ctx.thresholds.karatsuba {
+        let (out, _) = work.split_at_mut(n);
+        montgomery_cios(
+          out,
+          acc,
+          factor,
+          ctx.modulus,
+          ctx.limb_inverse,
+          n as u32 * Limb::BITS,
+        );
+        copy_limbs(acc, out);
+      } else {
+        let (t, rest) = work.split_at_mut(2 * n);
+        multiply(t, acc, factor, rest, ctx.thresholds);
+        montgomery_reduce(acc, t, ctx, rest);
+      }
+    }
+
+    /// `acc^2 / R` modulo the modulus, into `acc`: `square` into `work[..2 * n]` followed by
+    /// `montgomery_reduce`.
+    const fn montgomery_square(acc: &mut [Limb], ctx: Montgomery<'_>, work: &mut [Limb]) {
+      let n = acc.len();
+      let (t, rest) = work.split_at_mut(2 * n);
+      square(t, acc, rest, ctx.thresholds);
+      montgomery_reduce(acc, t, ctx, rest);
+    }
+
+    /// Exact limbs of working space that `power_odd_region` touches for a base of `bn` limbs, an
+    /// exponent of `exp_bits` bits (`>= 2`), an odd modulus of `n` limbs (`>= 1`), and a table
+    /// capacity of `table_cap_limbs` limbs.
+    const fn power_odd_need(
+      bn: usize,
+      exp_bits: u32,
+      n: usize,
+      table_cap_limbs: usize,
+      t: Thresholds,
+    ) -> usize {
+      let inv_len = if n >= t.whole_inverse { n } else { 0 };
+      let inv_init = if n >= t.whole_inverse {
+        n + invert_odd_scratch(n, t)
+      } else {
+        0
+      };
+      let w = window_for_limbs(exp_bits, n, table_cap_limbs);
+      let table_len = (1usize << (w - 1)).saturating_mul(n);
+      let base_red = if n >= 2 && bn >= n {
+        rem_slice_need(bn, n, t)
+      } else {
+        0
+      };
+      let to_mont = rem_wide_total_need(2 * n, n, t);
+      let step = if n >= t.whole_inverse {
+        4 * n
+          + larger(
+            low_product_need(n, t),
+            larger(multiply_need(n, n, t), square_need(n, t)),
+          )
+      } else {
+        let mul_s = if n < t.karatsuba {
+          0
+        } else {
+          multiply_need(n, n, t)
+        };
+        2 * n + larger(square_need(n, t), mul_s)
+      };
+      inv_len + larger(inv_init, table_len + larger(base_red, larger(to_mont, step)))
+    }
+
+    /// `base^exp` modulo the odd trimmed `odd_mod` (`> 1`), into `acc` (of length `odd_mod.len()`),
+    /// by Montgomery's reduction with `R = 2^(B * n)` and a left-to-right sliding window over odd
+    /// powers in `work`. Requires `bit_length(exp) >= 2`.
+    const fn power_odd_region(
+      acc: &mut [Limb],
+      base: &[Limb],
+      exp: &[Limb],
+      odd_mod: &[Limb],
+      table_cap_limbs: usize,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let n = odd_mod.len();
+      let exp_bits = bit_length(exp);
+      debug_assert!(
+        n >= 1
+          && acc.len() == n
+          && exp_bits >= 2
+          && work.len() >= power_odd_need(base.len(), exp_bits, n, table_cap_limbs, t),
+        "the working space is short"
+      );
+      let inv_len = if n >= t.whole_inverse { n } else { 0 };
+      let (inv_whole, after_inv) = work.split_at_mut(inv_len);
+      if n >= t.whole_inverse {
+        let (e_buf, inv_sc) = after_inv.split_at_mut(n);
+        invert_odd(inv_whole, odd_mod, e_buf, inv_sc, t);
+      }
+      let w = window_for_limbs(exp_bits, n, table_cap_limbs);
+      let entries = 1usize << (w - 1);
+      let (table, step_work) = after_inv.split_at_mut(entries * n);
+      residue_into(acc, base, odd_mod, step_work, t);
+      let rn = slice_significant(acc);
+      if rn == 0 {
+        return;
+      }
+      let mut i = 0;
+      while i < n {
+        step_work[i] = 0;
+        i += 1;
+      }
+      let mut j = 0;
+      while j < rn {
+        step_work[n + j] = acc[j];
+        j += 1;
+      }
+      rem_wide_in(table.split_at_mut(n).0, step_work, n + rn, odd_mod, t);
+      let ctx = Montgomery {
+        modulus: odd_mod,
+        inverse: inv_whole,
+        limb_inverse: inverse_of_odd_limb(odd_mod[0]).wrapping_neg(),
+        thresholds: t,
+      };
+      if w > 1 {
+        copy_limbs(acc, table.split_at(n).0);
+        montgomery_square(acc, ctx, step_work);
+        let mut idx = 1;
+        while idx < entries {
+          let (done, rest_table) = table.split_at_mut(idx * n);
+          let (entry, _) = rest_table.split_at_mut(n);
+          copy_limbs(entry, done.split_at((idx - 1) * n).1);
+          montgomery_mul(entry, acc, ctx, step_work);
+          idx += 1;
+        }
+      }
+      let (_, first, mut top) = window_step(exp, exp_bits, w);
+      let first_idx = match first {
+        Some(idx) => idx,
+        None => unreachable!(),
+      };
+      copy_limbs(acc, part(table, first_idx * n, n));
+      while top > 0 {
+        let (squarings, entry, next) = window_step(exp, top, w);
+        let mut s = 0;
+        while s < squarings {
+          montgomery_square(acc, ctx, step_work);
+          s += 1;
+        }
+        if let Some(entry_idx) = entry {
+          montgomery_mul(acc, part(table, entry_idx * n, n), ctx, step_work);
+        }
+        top = next;
+      }
+      let (t_buf, rest) = step_work.split_at_mut(2 * n);
+      let (low, high) = t_buf.split_at_mut(n);
+      copy_limbs(low, acc);
+      let mut k = 0;
+      while k < n {
+        high[k] = 0;
+        k += 1;
+      }
+      montgomery_reduce(acc, t_buf, ctx, rest);
+    }
+
+    /// `acc * factor` modulo `2^(B * acc.len())`, into `acc`, using `work` for the product and
+    /// `low_product`'s scratch.
+    const fn low_mul(acc: &mut [Limb], factor: &[Limb], thresholds: Thresholds, work: &mut [Limb]) {
+      let n = acc.len();
+      let (t, scratch) = work.split_at_mut(n);
+      low_product(t, acc, factor, scratch, thresholds);
+      copy_limbs(acc, t);
+    }
+
+    /// `acc^2` modulo `2^(B * acc.len())`, into `acc`, using `work` for the product and
+    /// `low_product`'s scratch.
+    const fn low_square(acc: &mut [Limb], thresholds: Thresholds, work: &mut [Limb]) {
+      let n = acc.len();
+      let (t, scratch) = work.split_at_mut(n);
+      low_product(t, acc, acc, scratch, thresholds);
+      copy_limbs(acc, t);
+    }
+
+    /// Exact limbs of working space that `power_two_region` touches for an exponent of `exp_bits`
+    /// bits, `len_two = ceil(t_bits / B)` limbs, and a table capacity of `table_cap_limbs` limbs.
+    const fn power_two_need(
+      exp_bits: u32,
+      len_two: usize,
+      table_cap_limbs: usize,
+      t: Thresholds,
+    ) -> usize {
+      let w = window_for_limbs(exp_bits, len_two, table_cap_limbs);
+      let table_len = (1usize << (w - 1)).saturating_mul(len_two);
+      table_len + len_two + low_product_need(len_two, t)
+    }
+
+    /// `base^exp` modulo `2^t_bits` (`t_bits >= 1`), into `out` (of length
+    /// `ceil(t_bits / B)`), by a sliding window with low products and an overflow-free
+    /// trailing-zero cutoff (`exp >= ceil(t_bits / z)`). Requires `bit_length(exp) >= 2`.
+    const fn power_two_region(
+      out: &mut [Limb],
+      base: &[Limb],
+      exp: &[Limb],
+      t_bits: u32,
+      table_cap_limbs: usize,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let len_two = t_bits.div_ceil(Limb::BITS) as usize;
+      let exp_bits = bit_length(exp);
+      debug_assert!(
+        t_bits >= 1
+          && out.len() == len_two
+          && exp_bits >= 2
+          && work.len() >= power_two_need(exp_bits, len_two, table_cap_limbs, t),
+        "the working space is short"
+      );
+      match slice_lowest_one(base) {
+        None => {
+          let mut i = 0;
+          while i < len_two {
+            out[i] = 0;
+            i += 1;
+          }
+          return;
+        }
+        Some(low_one) if low_one >= t_bits => {
+          let mut i = 0;
+          while i < len_two {
+            out[i] = 0;
+            i += 1;
+          }
+          return;
+        }
+        Some(low_one) if low_one > 0 => {
+          let threshold = t_bits.div_ceil(low_one);
+          if slice_ge_u32(exp, threshold) {
+            let mut i = 0;
+            while i < len_two {
+              out[i] = 0;
+              i += 1;
+            }
+            return;
+          }
+        }
+        Some(_) => {}
+      }
+      let w = window_for_limbs(exp_bits, len_two, table_cap_limbs);
+      let entries = 1usize << (w - 1);
+      let (table, step_work) = work.split_at_mut(entries * len_two);
+      let mut i = 0;
+      while i < len_two {
+        table[i] = if i < base.len() { base[i] } else { 0 };
+        i += 1;
+      }
+      let rem_bits = t_bits % Limb::BITS;
+      if rem_bits != 0 {
+        table[len_two - 1] &= ((1 as Limb) << rem_bits) - 1;
+      }
+      if w > 1 {
+        copy_limbs(out, table.split_at(len_two).0);
+        low_square(out, t, step_work);
+        let mut idx = 1;
+        while idx < entries {
+          let (done, rest_table) = table.split_at_mut(idx * len_two);
+          let (entry, _) = rest_table.split_at_mut(len_two);
+          copy_limbs(entry, done.split_at((idx - 1) * len_two).1);
+          low_mul(entry, out, t, step_work);
+          idx += 1;
+        }
+      }
+      let (_, first, mut top) = window_step(exp, exp_bits, w);
+      let first_idx = match first {
+        Some(idx) => idx,
+        None => unreachable!(),
+      };
+      copy_limbs(out, part(table, first_idx * len_two, len_two));
+      while top > 0 {
+        let (squarings, entry, next) = window_step(exp, top, w);
+        let mut s = 0;
+        while s < squarings {
+          low_square(out, t, step_work);
+          s += 1;
+        }
+        if let Some(entry_idx) = entry {
+          low_mul(out, part(table, entry_idx * len_two, len_two), t, step_work);
+        }
+        top = next;
+      }
+      if rem_bits != 0 {
+        out[len_two - 1] &= ((1 as Limb) << rem_bits) - 1;
+      }
+    }
+
+    /// Exact limbs of working space that `pow_mod_in` touches for a nonzero base of `bn`
+    /// significant limbs, an exponent of `exp_bits` bits (`>= 1`), a modulus above one of
+    /// `mod_bits` bits (`>= 2`) with `t_bits` trailing zeros, and a table capacity of
+    /// `table_cap_limbs` limbs.
+    const fn pow_mod_need(
+      bn: usize,
+      exp_bits: u32,
+      mod_bits: u32,
+      t_bits: u32,
+      table_cap_limbs: usize,
+      t: Thresholds,
+    ) -> usize {
+      let mn = mod_bits.div_ceil(Limb::BITS) as usize;
+      if exp_bits == 1 {
+        return rem_slice_need(bn, mn, t);
+      }
+      if exp_bits == 2 {
+        let base_div = if mn >= 2 && bn >= mn {
+          rem_slice_need(bn, mn, t)
+        } else {
+          0
+        };
+        let sq_phase = 2 * mn + square_need(mn, t);
+        let mul_phase = 2 * mn + multiply_need(mn, mn, t);
+        let rem_phase = rem_wide_total_need(2 * mn, mn, t);
+        return mn + larger(larger(base_div, sq_phase), larger(mul_phase, rem_phase));
+      }
+      if t_bits == 0 {
+        return power_odd_need(bn, exp_bits, mn, table_cap_limbs, t);
+      }
+      let len_two = t_bits.div_ceil(Limb::BITS) as usize;
+      if mod_bits == t_bits + 1 {
+        return power_two_need(exp_bits, len_two, table_cap_limbs, t);
+      }
+      let n_odd = (mod_bits - t_bits).div_ceil(Limb::BITS) as usize;
+      let combine_need = if len_two == 1 {
+        0
+      } else {
+        3 * len_two
+          + larger(
+            larger(invert_odd_scratch(len_two, t), low_product_need(len_two, t)),
+            n_odd + len_two + multiply_need(n_odd, len_two, t),
+          )
+      };
+      n_odd
+        + len_two
+        + larger(
+          power_two_need(exp_bits, len_two, table_cap_limbs, t),
+          larger(
+            power_odd_need(bn, exp_bits, n_odd, table_cap_limbs, t),
+            combine_need,
+          ),
+        )
+    }
+
+    /// Closed-form bound on `pow_mod_need` for any operands of a storage of `n` limbs under
+    /// `table_arrays(n)` table arrays: zero at no limbs, `(K + 5) * n` below `t.karatsuba` and
+    /// `t.division_halves`, `(K + 6) * n` below `t.division_halves`, `(K + 8) * n` below
+    /// `t.whole_inverse`, and `(K + 10) * n` from there. Saturates on overflow.
+    const fn pow_mod_bound(n: usize, t: Thresholds) -> usize {
+      if n == 0 {
+        return 0;
+      }
+      let k = table_arrays(n);
+      if n < smaller(t.karatsuba, t.division_halves) {
+        n.saturating_mul(k.saturating_add(5))
+      } else if n < t.division_halves {
+        n.saturating_mul(k.saturating_add(6))
+      } else if n < t.whole_inverse {
+        n.saturating_mul(k.saturating_add(8))
+      } else {
+        n.saturating_mul(k.saturating_add(10))
+      }
+    }
+
+    /// Working arrays declared by `pow_mod` for a storage of `n` limbs: none at no limbs, and
+    /// `table_arrays(n) + 10` otherwise.
+    const fn pow_mod_arrays(n: usize) -> usize {
+      if n == 0 {
+        0
+      } else {
+        table_arrays(n) + 10
+      }
+    }
+
+    /// `base^exp` modulo `modulus` (`modulus > 1`, `base > 0`, `exp > 0`), computed in `out` and
+    /// `work` of at least `pow_mod_need` limbs: direct products for 1-bit and 2-bit exponents,
+    /// windowed Montgomery reduction for odd moduli, windowed low products for pure powers of two,
+    /// and Chinese Remainder Theorem recombination over `odd * 2^t` for composite even moduli.
+    const fn pow_mod_in<const N: usize>(
+      base: &[Limb; N],
+      exp: &[Limb; N],
+      modulus: &[Limb; N],
+      table_cap_limbs: usize,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let (bn, en, mn) = (
+        significant_limbs(base),
+        significant_limbs(exp),
+        significant_limbs(modulus),
+      );
+      let exp_bits = bit_length(exp.split_at(en).0);
+      let mod_bits = bit_length(modulus.split_at(mn).0);
+      let t_bits = match lowest_one(modulus) {
+        Some(z) => z,
+        None => 0,
+      };
+      debug_assert!(
+        bn >= 1
+          && exp_bits >= 1
+          && mod_bits >= 2
+          && work.len() >= pow_mod_need(bn, exp_bits, mod_bits, t_bits, table_cap_limbs, t),
+        "the working space is short"
+      );
+      let mut out = [0; N];
+      if exp_bits == 1 {
+        residue_into(
+          out.split_at_mut(mn).0,
+          base.split_at(bn).0,
+          modulus.split_at(mn).0,
+          work,
+          t,
+        );
+        return out;
+      }
+      if exp_bits == 2 {
+        let (b_red, rest) = work.split_at_mut(mn);
+        residue_into(b_red, base.split_at(bn).0, modulus.split_at(mn).0, rest, t);
+        let rn = slice_significant(b_red);
+        if rn == 0 {
+          return out;
+        }
+        if rn == 1 && b_red[0] == 1 {
+          out[0] = 1;
+          return out;
+        }
+        let (sq, sq_sc) = rest.split_at_mut(2 * rn);
+        square(sq, b_red.split_at(rn).0, sq_sc, t);
+        rem_wide_in(
+          out.split_at_mut(mn).0,
+          rest,
+          2 * rn,
+          modulus.split_at(mn).0,
+          t,
+        );
+        if (exp[0] & 1) == 0 {
+          return out;
+        }
+        let sn = slice_significant(out.split_at(mn).0);
+        if sn == 0 {
+          return out;
+        }
+        let (prod, mul_sc) = rest.split_at_mut(sn + rn);
+        multiply(prod, out.split_at(sn).0, b_red.split_at(rn).0, mul_sc, t);
+        rem_wide_in(
+          out.split_at_mut(mn).0,
+          rest,
+          sn + rn,
+          modulus.split_at(mn).0,
+          t,
+        );
+        return out;
+      }
+      if t_bits == 0 {
+        power_odd_region(
+          out.split_at_mut(mn).0,
+          base.split_at(bn).0,
+          exp.split_at(en).0,
+          modulus.split_at(mn).0,
+          table_cap_limbs,
+          work,
+          t,
+        );
+        return out;
+      }
+      let len_two = t_bits.div_ceil(Limb::BITS) as usize;
+      if mod_bits == t_bits + 1 {
+        power_two_region(
+          out.split_at_mut(len_two).0,
+          base.split_at(bn).0,
+          exp.split_at(en).0,
+          t_bits,
+          table_cap_limbs,
+          work,
+          t,
+        );
+        return out;
+      }
+      let n_odd = (mod_bits - t_bits).div_ceil(Limb::BITS) as usize;
+      let (odd_mod, after_odd) = work.split_at_mut(n_odd);
+      let (r2, rest) = after_odd.split_at_mut(len_two);
+      shift_right_padded(odd_mod, modulus.split_at(mn).0, t_bits);
+      power_two_region(
+        r2,
+        base.split_at(bn).0,
+        exp.split_at(en).0,
+        t_bits,
+        table_cap_limbs,
+        rest,
+        t,
+      );
+      power_odd_region(
+        out.split_at_mut(n_odd).0,
+        base.split_at(bn).0,
+        exp.split_at(en).0,
+        odd_mod,
+        table_cap_limbs,
+        rest,
+        t,
+      );
+      let common = smaller(len_two, n_odd);
+      let _ = sub_assign(r2, out.split_at(common).0);
+      let rem_bits = t_bits % Limb::BITS;
+      if rem_bits != 0 {
+        r2[len_two - 1] &= ((1 as Limb) << rem_bits) - 1;
+      }
+      if slice_significant(r2) == 0 {
+        return out;
+      }
+      if len_two == 1 {
+        let inv0 = inverse_of_odd_limb(odd_mod[0]);
+        let mut x0 = r2[0].wrapping_mul(inv0);
+        if rem_bits != 0 {
+          x0 &= ((1 as Limb) << rem_bits) - 1;
+        }
+        if x0 != 0 {
+          let carry = mul_limb_add(out.split_at_mut(n_odd).0, odd_mod, x0);
+          if carry != 0 {
+            debug_assert!(n_odd < mn, "CRT limb carry exceeded modulus");
+            out[n_odd] = carry;
+          }
+        }
+        return out;
+      }
+      let (odd_pad, after_pad) = rest.split_at_mut(len_two);
+      let (inv_buf, after_inv) = after_pad.split_at_mut(len_two);
+      let (x_buf, sc) = after_inv.split_at_mut(len_two);
+      let mut i = 0;
+      while i < common {
+        odd_pad[i] = odd_mod[i];
+        i += 1;
+      }
+      while i < len_two {
+        odd_pad[i] = 0;
+        i += 1;
+      }
+      invert_odd(inv_buf, odd_pad, x_buf, sc, t);
+      low_product(x_buf, r2, inv_buf, sc, t);
+      if rem_bits != 0 {
+        x_buf[len_two - 1] &= ((1 as Limb) << rem_bits) - 1;
+      }
+      let xn = slice_significant(x_buf);
+      if xn > 0 {
+        let (prod, mul_sc) = sc.split_at_mut(n_odd + xn);
+        multiply(prod, odd_mod, x_buf.split_at(xn).0, mul_sc, t);
+        if n_odd + xn > mn {
+          debug_assert!(prod[mn] == 0, "CRT product exceeded modulus");
+        }
+        let plen = smaller(n_odd + xn, mn);
+        let carry = add_assign(out.split_at_mut(mn).0, prod.split_at(plen).0);
+        debug_assert!(!carry, "CRT sum overflowed modulus limbs");
+      }
+      out
+    }
+
+    /// `pow_mod_in` with `A = K + 10` arrays of the storage as its working space (`K` table
+    /// arrays), or with the local buffer for short operands of a wide storage.
+    const fn pow_mod_on<const N: usize, const A: usize>(
+      base: &[Limb; N],
+      exp: &[Limb; N],
+      modulus: &[Limb; N],
+      table_arrays_k: usize,
+    ) -> [Limb; N] {
+      let table_cap_limbs = table_arrays_k.saturating_mul(N);
+      if const { A.saturating_mul(N) > LOCAL_LIMBS } {
+        let (bn, en, mn) = (
+          significant_limbs(base),
+          significant_limbs(exp),
+          significant_limbs(modulus),
+        );
+        let exp_bits = bit_length(exp.split_at(en).0);
+        let mod_bits = bit_length(modulus.split_at(mn).0);
+        let t_bits = match lowest_one(modulus) {
+          Some(z) => z,
+          None => 0,
+        };
+        let need = pow_mod_need(bn, exp_bits, mod_bits, t_bits, table_cap_limbs, THRESHOLDS);
+        if need <= LOCAL_LIMBS {
+          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+          return pow_mod_in(
+            base,
+            exp,
+            modulus,
+            table_cap_limbs,
+            local.split_at_mut(need).0,
+            THRESHOLDS,
+          );
+        }
+      }
+      let mut work: [[Limb; N]; A] = [[0; N]; A];
+      pow_mod_in(
+        base,
+        exp,
+        modulus,
+        table_cap_limbs,
+        work.as_flattened_mut(),
+        THRESHOLDS,
+      )
+    }
+
+    /// `base^exp` modulo `modulus`, or `None` if `modulus` is zero (`0` at `modulus == 1`, `1` at
+    /// `exp == 0` when `modulus > 1`).
+    pub(crate) const fn pow_mod<const N: usize>(
+      base: &[Limb; N],
+      exp: &[Limb; N],
+      modulus: &[Limb; N],
+    ) -> Option<[Limb; N]> {
+      let mn = significant_limbs(modulus);
+      if mn == 0 {
+        return None;
+      }
+      if is_one(modulus) {
+        return Some([0; N]);
+      }
+      let en = significant_limbs(exp);
+      if en == 0 {
+        return Some(one());
+      }
+      let bn = significant_limbs(base);
+      if bn == 0 {
+        return Some([0; N]);
+      }
+      if is_one(base) {
+        return Some(one());
+      }
+      if en == 1
+        && exp[0] == 1
+        && !rem_slice_takes_work(base.split_at(bn).0, modulus.split_at(mn).0)
+      {
+        let mut out = [0; N];
+        residue_into(
+          out.split_at_mut(mn).0,
+          base.split_at(bn).0,
+          modulus.split_at(mn).0,
+          &mut [],
+          THRESHOLDS,
+        );
+        return Some(out);
+      }
+      const {
+        assert!(pow_mod_bound(N, THRESHOLDS) <= pow_mod_arrays(N).saturating_mul(N))
+      };
+      Some(if const { table_arrays(N) == 64 } {
+        pow_mod_on::<N, 74>(base, exp, modulus, 64)
+      } else if const { table_arrays(N) == 32 } {
+        pow_mod_on::<N, 42>(base, exp, modulus, 32)
+      } else if const { table_arrays(N) == 16 } {
+        pow_mod_on::<N, 26>(base, exp, modulus, 16)
+      } else if const { table_arrays(N) == 8 } {
+        pow_mod_on::<N, 18>(base, exp, modulus, 8)
+      } else if const { table_arrays(N) == 4 } {
+        pow_mod_on::<N, 14>(base, exp, modulus, 4)
+      } else if const { table_arrays(N) == 2 } {
+        pow_mod_on::<N, 12>(base, exp, modulus, 2)
+      } else {
+        pow_mod_on::<N, 11>(base, exp, modulus, 1)
+      })
+    }
+
+    /// `base^exp` modulo `modulus`, placing working space according to `place` (with the heap
+    /// window table capped at `16 * TABLE_BUDGET` bytes).
+    pub(crate) fn pow_mod_at<const N: usize>(
+      base: &[Limb; N],
+      exp: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      let mn = significant_limbs(modulus);
+      if mn == 0 {
+        return None;
+      }
+      if is_one(modulus) {
+        return Some([0; N]);
+      }
+      let en = significant_limbs(exp);
+      if en == 0 {
+        return Some(one());
+      }
+      let bn = significant_limbs(base);
+      if bn == 0 {
+        return Some([0; N]);
+      }
+      if is_one(base) {
+        return Some(one());
+      }
+      if en == 1
+        && exp[0] == 1
+        && !rem_slice_takes_work(base.split_at(bn).0, modulus.split_at(mn).0)
+      {
+        let mut out = [0; N];
+        residue_into(
+          out.split_at_mut(mn).0,
+          base.split_at(bn).0,
+          modulus.split_at(mn).0,
+          &mut [],
+          THRESHOLDS,
+        );
+        return Some(out);
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(pow_mod_arrays(N), N) } {
+        const {
+          assert!(pow_mod_bound(N, THRESHOLDS) <= pow_mod_arrays(N).saturating_mul(N))
+        };
+        let exp_bits = bit_length(exp.split_at(en).0);
+        let mod_bits = bit_length(modulus.split_at(mn).0);
+        let t_bits = match lowest_one(modulus) {
+          Some(z) => z,
+          None => 0,
+        };
+        let cap_limbs = const { heap_table_limbs($crate::TABLE_BUDGET) };
+        let need = pow_mod_need(bn, exp_bits, mod_bits, t_bits, cap_limbs, THRESHOLDS);
+        return Some(with_work(need, |work| {
+          pow_mod_in(base, exp, modulus, cap_limbs, work, THRESHOLDS)
+        }));
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      pow_mod(base, exp, modulus)
     }
 
     /// Zero-extends or truncates `value` to `M` limbs.

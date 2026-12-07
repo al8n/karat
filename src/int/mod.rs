@@ -653,6 +653,16 @@ macro_rules! native {
         Some(Some(if odd { t0 } else { modulus - t0 }))
       }
 
+      /// `base^exp` modulo `modulus`, or `None` if `modulus` is zero (`0` at `modulus == 1`, `1`
+      /// at `exp == 0` when `modulus > 1`).
+      #[inline]
+      pub(crate) const fn pow_mod(base: $uint, exp: $uint, modulus: $uint) -> Option<$uint> {
+        match super::unsigned::$limbs::pow_mod(&[base], &[exp], &[modulus]) {
+          Some([power]) => Some(power),
+          None => None,
+        }
+      }
+
       /// `!value` modulo `2^bits`: every bit below index `bits` flipped. Requires `bits <= BITS`
       /// and `value < 2^bits`.
       #[inline]
