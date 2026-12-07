@@ -2604,6 +2604,7 @@ mod heap;
 mod kernels;
 mod limbs;
 mod modular;
+mod modular_int;
 mod montgomery;
 mod nonzero;
 mod nonzero_casts;

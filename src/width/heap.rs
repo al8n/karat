@@ -1002,6 +1002,41 @@ macro_rules! heap_storage {
       }
 
       #[inline]
+      fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as IntCore>::add_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
+          .map(int)
+      }
+
+      #[inline]
+      fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as IntCore>::sub_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
+          .map(int)
+      }
+
+      #[inline]
+      fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as IntCore>::mul_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
+          .map(int)
+      }
+
+      #[inline]
+      fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as IntCore>::neg_mod(self.borrow(), modulus.borrow(), token).map(int)
+      }
+
+      #[inline]
+      fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Option<Self>> {
+        <[L; N] as IntCore>::pow_mod(self.borrow(), exp.borrow(), modulus.borrow(), token)
+          .map(|power| power.map(int))
+      }
+
+      #[inline]
+      fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>> {
+        <[L; N] as IntCore>::inv_mod(self.borrow(), modulus.borrow(), token)
+          .map(|inverse| inverse.map(int))
+      }
+
+      #[inline]
       fn lend_nonzero<B>(nonzero: &Int<B, Self>, _: Token) -> View<'_, Int<B, Self>> {
         View::Lent(nonzero)
       }

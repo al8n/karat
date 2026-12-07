@@ -388,17 +388,19 @@ assert_eq!(sum.to_string(), "8");
   constant-time crate such as `crypto-bigint`. Every panic reports the caller, as the operators of
   the native integers do, but that of `pow`, which reports a line in `core` as the native `pow`
   does.
-- The arithmetic modulo a modulus of `Uint`, through `ModularOps`: `reduce_mod`, `add_mod`,
-  `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod` and `inv_mod`, as `const fn`s of the inline storages,
-  on any operands (including values at or above the modulus), with a panic for a zero modulus in
-  every build and a `checked_*` form of each; and the inverse modulo `2^Bits` and Montgomery's
-  product of `Uint`: `inv_ring`, and `mul_redc` and `square_redc` with `R = 2^Bits` in every
-  storage and `inv` the negated inverse of the modulus modulo `2^64`, which panic for an `inv` that
-  does not belong to the modulus, as for every even modulus, and have checked forms. Their time
-  depends on the values: they are not for secrets.
+- The arithmetic modulo a modulus of `Uint` and `Int`, through `ModularOps`: `reduce_mod`,
+  `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod` and `inv_mod`, as `const fn`s of the inline
+  storages, on any operands (including negative values and values at or above the modulus),
+  counting a modulus by its magnitude `|modulus|` with results in `0..|modulus|`, raising the
+  modular inverse to `|exp|` for a negative `exp` on `Int` (panicking when no inverse exists), with
+  a panic for a zero modulus in every build and a `checked_*` form of each; and the inverse modulo
+  `2^Bits` and Montgomery's product of `Uint`: `inv_ring`, and `mul_redc` and `square_redc` with
+  `R = 2^Bits` in every storage and `inv` the negated inverse of the modulus modulo `2^64`, which
+  panic for an `inv` that does not belong to the modulus, as for every even modulus, and have
+  checked forms. Their time depends on the values: they are not for secrets.
 
   ```rust
-  use numo::u7;
+  use numo::{i7, u7};
 
   let p = u7::new(101);
   assert_eq!(u7::new(3).pow_mod(&u7::new(100), &p), u7::ONE);
@@ -406,6 +408,10 @@ assert_eq!(sum.to_string(), "8");
   assert_eq!(u7::new(100).add_mod(&u7::new(100), &p), u7::new(99));
   assert_eq!(u7::MAX.mul_mod(&u7::MAX, &u7::new(10)), u7::new(9));
   assert_eq!(u7::new(5).checked_mul_mod(&u7::new(6), &u7::ZERO), None);
+
+  assert_eq!(i7::new(-3).reduce_mod(&i7::new(5)), i7::new(2));
+  assert_eq!(i7::new(3).pow_mod(&i7::new(-1), &i7::new(10)), i7::new(7));
+  assert_eq!(i7::new(-1).inv_mod(&i7::MIN), Some(i7::MAX));
   ```
 - The bit operations of the native integers at the width `Bits`, as `const fn`s: the counts of
   ones and zeros, leading and trailing, the highest and the lowest one and their isolation, the
@@ -502,7 +508,7 @@ assert_eq!(sum.to_string(), "8");
   `OverflowingOps`, `CheckedOps`, `WrappingOps`, `SaturatingOps`, `StrictOps` and `UncheckedOps` the
   arithmetic, `IntegerMath`, `ExtendedGcd`, `UnsignedMath` and `SignedMath` the functions without
   an overflow prefix, such as `pow`, `isqrt`, `ilog10`, `gcd`, `lcm` and `extended_gcd`,
-  `IntegerBits`, `UnsignedBits` and `SignedBits` the
+  `ModularOps` the arithmetic modulo a modulus, `IntegerBits`, `UnsignedBits` and `SignedBits` the
   bit operations, `IntegerBytes`, `ByteArray`, `FromByteArray` and `IntegerByteOrder` the bytes,
   `CheckedCastFrom`, `BoundedCastFrom`, `WidenFrom` and `TruncateFrom`, which the target implements,
   the casts, and `IntegerFloat` the conversions with the floats; with the bound `B: BitWidth`, such

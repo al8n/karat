@@ -219,9 +219,9 @@
 //! whose low half for `Int` is the `Uint` of the same width, `carrying_add`, `borrowing_sub`,
 //! `is_multiple_of`, the next power of two, `inv_ring` (the inverse modulo `2^Bits`),
 //! Montgomery's product and square `mul_redc` and `square_redc` (with `checked_mul_redc` and
-//! `checked_square_redc`), and the arithmetic modulo a modulus (`reduce_mod`, `add_mod`, `sub_mod`,
-//! `neg_mod`, `mul_mod`, `pow_mod` and `inv_mod`, each with a `checked_*` form) for `Uint`, `abs`
-//! and its forms, `unsigned_abs`,
+//! `checked_square_redc`) for `Uint`, the arithmetic modulo a modulus (`reduce_mod`, `add_mod`,
+//! `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod` and `inv_mod`, each with a `checked_*` form, with a
+//! modulus counted by its magnitude) for `Uint` and `Int`, `abs` and its forms, `unsigned_abs`,
 //! `signum`, `checked_isqrt`, and `carrying_add` and `borrowing_sub`, whose flag is an overflow of
 //! the range, for `Int`, and the operators `+`, `-`, `*`, `/` and `%`, which panic or wrap on
 //! overflow as the native integers do (see [Overflow](Uint#overflow)): `/` and `%` panic on a zero
@@ -278,8 +278,7 @@
 //! [`FromLimbs`] the construction of each kind. The bound `B: BitWidth` gives `Uint<B>` and
 //! `Int<B>` [`FixedInteger`], [`IntegerAssign`] and [`ConstFixedInteger`], the sign traits, the
 //! families, the math traits ([`ExtendedGcd`] for `Int<B>` at every width and for `Uint<B>` except
-//! at one bit), the bit traits, [`IntegerBytes`], the casts and [`IntegerFloat`]; `Uint<B>`
-//! [`ModularOps`];
+//! at one bit), [`ModularOps`], the bit traits, [`IntegerBytes`], the casts and [`IntegerFloat`];
 //! [`IntegerOne`] and [`ConstIntegerOne`] with a width that holds one; and [`IntegerByteOrder`]
 //! with `B: WholeBytes`. The trait methods are not `const`, so constant contexts call the inherent
 //! `const fn`s, which a concrete type reaches without importing a trait.
@@ -470,6 +469,9 @@
 //! | `mul_mod`, `checked_mul_mod` | 4 arrays (5 from 32 limbs, 7 from 64; 2 at 1 limb) | 1 | never (up to 65536 bits) | above 1984 bits |
 //! | `inv_mod`, `checked_inv_mod` | 6 arrays (7 from 32 limbs; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 1344 bits |
 //! | `pow_mod`, `checked_pow_mod` | `K + 10` arrays (`K` in `1..=64` by budget; 0 at 0 limbs) | 1 | above 7040 bits | above 256 bits |
+//!
+//! The arithmetic modulo a modulus takes the same working space on `Int` as on `Uint`, except that
+//! `mul_mod` of `Int` at one limb takes none.
 //!
 //! # `typenum`
 //!

@@ -544,7 +544,7 @@ macro_rules! native {
 
       /// `value` modulo `modulus`, with no division for a reduced value. Requires `modulus != 0`.
       #[inline]
-      const fn residue(value: $uint, modulus: $uint) -> $uint {
+      pub(super) const fn residue(value: $uint, modulus: $uint) -> $uint {
         if value < modulus {
           value
         } else {
@@ -1555,6 +1555,114 @@ macro_rules! native {
           y = y.wrapping_neg();
         }
         (gcd, x, y)
+      }
+
+      /// `value` modulo `modulus`, the magnitude of a modulus, from zero to `modulus - 1`, as
+      /// `rem_euclid` gives it. Requires `modulus != 0`.
+      #[inline]
+      const fn residue(value: $int, modulus: $uint) -> $uint {
+        let magnitude = super::$uint::residue(value.unsigned_abs(), modulus);
+        if value < 0 && magnitude != 0 {
+          modulus - magnitude
+        } else {
+          magnitude
+        }
+      }
+
+      /// `lhs + rhs` modulo `|modulus|`, from zero to `|modulus| - 1`, or `None` if `modulus` is
+      /// zero.
+      #[inline]
+      pub(crate) const fn add_mod(lhs: $int, rhs: $int, modulus: $int) -> Option<$int> {
+        let modulus = modulus.unsigned_abs();
+        if modulus == 0 {
+          return None;
+        }
+        let (lhs, rhs) = (residue(lhs, modulus), residue(rhs, modulus));
+        match super::$uint::add_mod(lhs, rhs, modulus) {
+          Some(sum) => Some(sum.cast_signed()),
+          None => None,
+        }
+      }
+
+      /// `lhs - rhs` modulo `|modulus|`, from zero to `|modulus| - 1`, or `None` if `modulus` is
+      /// zero.
+      #[inline]
+      pub(crate) const fn sub_mod(lhs: $int, rhs: $int, modulus: $int) -> Option<$int> {
+        let modulus = modulus.unsigned_abs();
+        if modulus == 0 {
+          return None;
+        }
+        let (lhs, rhs) = (residue(lhs, modulus), residue(rhs, modulus));
+        match super::$uint::sub_mod(lhs, rhs, modulus) {
+          Some(difference) => Some(difference.cast_signed()),
+          None => None,
+        }
+      }
+
+      /// `-value` modulo `|modulus|`, from zero to `|modulus| - 1`, or `None` if `modulus` is
+      /// zero.
+      #[inline]
+      pub(crate) const fn neg_mod(value: $int, modulus: $int) -> Option<$int> {
+        let modulus = modulus.unsigned_abs();
+        if modulus == 0 {
+          return None;
+        }
+        match super::$uint::neg_mod(residue(value, modulus), modulus) {
+          Some(negation) => Some(negation.cast_signed()),
+          None => None,
+        }
+      }
+
+      /// `lhs * rhs` modulo `|modulus|`, from zero to `|modulus| - 1`, or `None` if `modulus` is
+      /// zero.
+      #[inline]
+      pub(crate) const fn mul_mod(lhs: $int, rhs: $int, modulus: $int) -> Option<$int> {
+        let modulus = modulus.unsigned_abs();
+        if modulus == 0 {
+          return None;
+        }
+        let (lhs, rhs) = (residue(lhs, modulus), residue(rhs, modulus));
+        match super::$uint::mul_mod(lhs, rhs, modulus) {
+          Some(product) => Some(product.cast_signed()),
+          None => None,
+        }
+      }
+
+      /// The inverse of `value` modulo `|modulus|`, from zero to `|modulus| - 1`, `Some(None)` if
+      /// they have a common factor, or `None` if `modulus` is zero; zero at `|modulus| == 1`.
+      #[inline]
+      pub(crate) const fn inv_mod(value: $int, modulus: $int) -> Option<Option<$int>> {
+        let modulus = modulus.unsigned_abs();
+        if modulus == 0 {
+          return None;
+        }
+        match super::$uint::inv_mod(residue(value, modulus), modulus) {
+          Some(Some(inverse)) => Some(Some(inverse.cast_signed())),
+          Some(None) => Some(None),
+          None => None,
+        }
+      }
+
+      /// `base^exp` modulo `|modulus|`, from zero to `|modulus| - 1`, a negative `exp` raising the
+      /// inverse of `base` to `|exp|`: `Some(None)` if `exp` is negative and `base` has no inverse,
+      /// or `None` if `modulus` is zero (zero at `|modulus| == 1`).
+      #[inline]
+      pub(crate) const fn pow_mod(base: $int, exp: $int, modulus: $int) -> Option<Option<$int>> {
+        let modulus = modulus.unsigned_abs();
+        if modulus == 0 {
+          return None;
+        }
+        let mut base = residue(base, modulus);
+        if exp < 0 {
+          base = match super::$uint::inv_mod(base, modulus) {
+            Some(Some(inverse)) => inverse,
+            _ => return Some(None),
+          };
+        }
+        match super::$uint::pow_mod(base, exp.unsigned_abs(), modulus) {
+          Some(power) => Some(Some(power.cast_signed())),
+          None => None,
+        }
       }
 
       /// `!value`: every bit flipped, which keeps the copies of the sign, or zero for zero bits.

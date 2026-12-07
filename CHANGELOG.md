@@ -419,14 +419,18 @@ FEATURES
     `inv` is the negated inverse of the modulus modulo `2^64`, checked in every build, and every
     operand has a defined result, below the modulus when `self` is. The product takes CIOS below
     2048 bits of 64-bit limbs and the faster products with a reduction by rows from there.
-  - `ModularOps`, the arithmetic modulo a modulus, for `Uint` in every storage, as `const fn`s of
-    the inline ones: `reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod` and
-    `inv_mod`, with a `checked_*` form of each. Every operand may be at or above the modulus; a zero
-    modulus panics in every build, with the message of the native remainder, and the checked forms
-    return `None`; at the modulus one every result is zero, and `inv_mod` returns `Some(0)`.
-    `pow_mod` takes Montgomery's reduction with a sliding window for an odd modulus and the power
-    modulo each part for an even one, moving working space above `WORK_STACK` to the heap (with its
-    heap window table capped at sixteen times the table budget). Their time depends on the values.
+  - `ModularOps`, the arithmetic modulo a modulus, for `Uint` and `Int` in every storage, as
+    `const fn`s of the inline ones: `reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`,
+    `pow_mod` and `inv_mod`, with a `checked_*` form of each. A modulus counts by its magnitude
+    `|modulus|` (`MIN` included) with every defined result in `0..|modulus|`, and every operand may
+    be negative or at or above `|modulus|`; a zero modulus panics in every build, with the message
+    of the native remainder, and the checked forms return `None`; on `Int`, a negative `exp` in
+    `pow_mod` raises the modular inverse of `self` to `|exp|`, panicking when no inverse exists
+    while `checked_pow_mod` returns `None`; at `|modulus| == 1` every result is zero, and `inv_mod`
+    returns `Some(0)`. `pow_mod` takes Montgomery's reduction with a sliding window for an odd
+    modulus and the power modulo each part for an even one, moving working space above `WORK_STACK`
+    to the heap (with its heap window table capped at sixteen times the table budget). Their time
+    depends on the values.
   - `unchecked_add`, `unchecked_sub`, `unchecked_mul`, `unchecked_div_exact`, `unchecked_shl` and
     `unchecked_shr`, and `unchecked_neg` for `Int`, as `const unsafe fn`s of every storage: the
     caller guarantees that the `checked_*` method of the same operation would return `Some`, and the
@@ -558,7 +562,7 @@ FEATURES
     `cast_unsigned`, which returns the `Magnitude` of `IntegerMath`. These need only the storage
     traits `UintRepr` and `IntRepr`. The unsafe methods of the traits have the
     contract of the inherent ones. The bound `B: BitWidth` gives `Uint<B>` and `Int<B>` the
-    families and the operators, `ExtendedGcd` on `Int<B>` and with
+    families and the operators, `ModularOps`, `ExtendedGcd` on `Int<B>` and with
     `B: IsNotEqual<U1, Output = True>` on `Uint<B>`, and `IntegerOne` and `ConstIntegerOne` with
     `B: NonZero` for `Uint<B>` or `B: IsGreater<U1, Output = True>` for `Int<B>`. The sealed storage
     traits `UintReprMut` and `IntReprMut`, which every native integer and array implements and
