@@ -395,7 +395,8 @@
 //! `core::num::NonZero<u8>`, whose niche gives `Option` the size of the integer, or the array
 //! itself. Without `Repr`, the storage is that of the default storage, so `NonZeroUint<U7>` holds a
 //! `NonZero<u8>`, and [`NonZeroOf<T>`](NonZeroOf) names the non-zero integer of the integer `T`, as
-//! in `NonZeroOf<u7>`. In each storage, `new` makes a value of the integer of the same width and
+//! in `NonZeroOf<u7>` or `NonZeroOf<u8>` (`core::num::NonZero<u8>`). In each storage, `new` makes a
+//! value of the integer of the same width and
 //! storage, returning `None` for zero, `new_unchecked`, a `const unsafe fn`, leaves that check to
 //! the caller, and `get` returns it; `from_str_radix` and `FromStr` parse a value as the integer
 //! does, with the error of the kind `Zero` for zero, as the native `NonZero` integers do, [`n!`]
@@ -409,11 +410,14 @@
 //! zero, and the conversions with the native `NonZero` integers go by the directions of the
 //! integers with the native integers. The casts take them as sources, into any integer, and as
 //! targets of the casts that check, which return `None` for zero, and of `widen` from a non-zero
-//! integer (see [Conversions](NonZeroUint#conversions)). Generic code reaches them through traits
-//! in two layers, as for the integers: [`FixedNonZero`], [`UnsignedNonZero`], [`SignedNonZero`]
-//! and [`NonZeroLimits`], which every storage implements, and [`ConstNonZeroLimits`], with the
-//! constants `MIN` and `MAX`; [`IntegerNonZero`] relates an integer to its non-zero integer, and
-//! [`IntegerByteOrder`] gives them the byte order, as it gives the integers.
+//! integer (see [Conversions](NonZeroUint#conversions)). Generic code reaches them, and
+//! [`core::num::NonZero`] of `u8` to `u128` and `i8` to `i128`, through traits in two layers, as
+//! for the integers: [`FixedNonZero`], [`UnsignedNonZero`], [`SignedNonZero`] and
+//! [`NonZeroLimits`], which every storage and native `NonZero` implements, and
+//! [`ConstNonZeroLimits`], with the constants `MIN` and `MAX`; [`IntegerNonZero`] relates an
+//! integer (`Uint`, `Int`, or `u8` to `u128` and `i8` to `i128`) to its non-zero integer, and
+//! [`IntegerByteOrder`] gives `NonZeroUint` and `NonZeroInt` the byte order, as it gives the
+//! integers.
 //!
 //! ```
 //! use numo::{NonZeroOf, NonZeroUint, n, typenum::U7, u7};

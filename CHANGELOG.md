@@ -844,6 +844,19 @@ FEATURES
     `IntegerBytes`, `ByteArray`, `FromByteArray`, `IntegerByteOrder`, `UnsignedDigits` (on `u8` to
     `u128`) and `IntegerFloat`, automatically enabling `Wrapping<uN>` and `Saturating<iN>`
     trait-bounded inherent constants and methods.
+- Non-zero integer trait implementations on `core::num::NonZero` of the ten fixed-width native
+  integers (`u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64` and `i128`) and
+  `IntegerNonZero` on those ten integers:
+  - `core::num::NonZero<u8>` to `NonZero<u128>` implement `FixedNonZero` (`Integer = uN`),
+    `UnsignedNonZero` (`Signed = core::num::NonZero<iN>`), `NonZeroLimits` and `ConstNonZeroLimits`,
+    and `core::num::NonZero<i8>` to `NonZero<i128>` implement `FixedNonZero` (`Integer = iN`),
+    `SignedNonZero` (`Unsigned = core::num::NonZero<uN>`), `NonZeroLimits` and `ConstNonZeroLimits`,
+    matching `NonZeroUint<UN, NonZero<uN>>` and `NonZeroInt<UN, NonZero<iN>>` identically.
+  - `u8` to `u128` and `i8` to `i128` implement `IntegerNonZero` with
+    `NonZero = core::num::NonZero<Self>`, so `NonZeroOf<u8>` is `core::num::NonZero<u8>`.
+  - `FixedNonZero::new_unchecked` on `core::num::NonZero` checks its value in every build and panics
+    on zero (reporting the caller, with no `unsafe` code), matching the generic implementations on
+    `NonZeroUint` and `NonZeroInt`.
 - The arithmetic methods of `Decimal`, `Uint` and `Int`, inherent and in the traits, take the
   receiver and the operands by reference, as in `a.checked_add(&b)`, so that a call does not copy a
   wide value, while the operators keep the signatures of their standard traits. The casts, between
