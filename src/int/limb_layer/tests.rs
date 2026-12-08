@@ -5829,7 +5829,9 @@ macro_rules! limb_layer_tests {
     fn parse_magnitude_skips_underscores_only_when_enabled() {
       use core::num::IntErrorKind;
 
-      let kind = |res: Result<_, core::num::ParseIntError>| res.map_err(|err| *err.kind());
+      fn kind<T>(res: Result<T, core::num::ParseIntError>) -> Result<T, IntErrorKind> {
+        res.map_err(|err| *err.kind())
+      }
 
       // Zero limbs (`N = 0`) and zero-bit limits (`limit = 0`), single and multiple chunks.
       assert_eq!(parse_magnitude::<0, true>(b"_0_0__", 10, 0, false, false), Ok([]));
