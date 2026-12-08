@@ -356,6 +356,43 @@ jobs:
       #   run: valgrind --error-exitcode=1 --leak-check=full --show-leak-kinds=all ./target/debug/foo
       #   working-directory: integration
 
+  # Guards the transparent view module under Miri with Tree Borrows and Stacked Borrows on 64-bit
+  # and 32-bit Linux while the full Miri workflow in `miri.yml` is paused.
+  miri-views:
+    name: miri-views-${{ matrix.target }}-${{ matrix.model }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-gnu
+          - i686-unknown-linux-gnu
+        model:
+          - tb
+          - sb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache cargo build and registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-miri-views-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-miri-views-${{ matrix.target }}-
+      # The build script of `alloca`, a dependency of `criterion`, compiles C for the target, and
+      # `cargo miri test` builds the dev-dependencies.
+      - name: Install the 32-bit C headers
+        if: matrix.target == 'i686-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib
+      - name: Miri (views)
+        run: |
+          bash ci/miri_views.sh ${{ matrix.target }} ${{ matrix.model }}
+
   coverage:
     name: coverage
     runs-on: ubuntu-latest

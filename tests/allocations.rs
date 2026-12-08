@@ -1486,6 +1486,215 @@ mod boxed {
       target.copy_le_bytes_to(&mut short);
     });
   }
+
+  /// Zero-copy views (`from_ref`, `from_mut`, slice/array views, `from_vec`, `into_inner_vec`,
+  /// `from_boxed_slice`, `into_inner_boxed_slice`, `from_rc_slice`, `into_inner_rc_slice`,
+  /// `from_arc_slice`, `into_inner_arc_slice`) allocate and free nothing across `Wrapping`,
+  /// `Saturating` and `FixedBits`, and dropping round-tripped collections of `Box`-backed integers
+  /// frees each inner allocation and collection buffer once.
+  #[test]
+  fn transparent_views_do_not_allocate_or_free_and_drop_once() {
+    type BoxBits = FixedBits<U256, Box<[u64; 4]>>;
+    type InlineBits = FixedBits<U256, [u64; 4]>;
+    type ZeroUint = Uint<U0, [u64; 0]>;
+    type ZeroBits = FixedBits<U0, [u64; 0]>;
+
+    // Reference, slice and array views over `Box`-backed integers allocate and free nothing.
+    let mut single = boxed(42);
+    let mut single_int = boxed_int(-42);
+    let mut arr = [boxed(1), boxed(2)];
+    let mut arr_int = [boxed_int(-1), boxed_int(2)];
+    allocates!(0, 0; {
+      let _ = Wrapping::from_ref(&single);
+      let _ = Wrapping::from_mut(&mut single);
+      let _ = Saturating::from_ref(&single_int);
+      let _ = Saturating::from_mut(&mut single_int);
+      let _ = BoxBits::from_ref(&single);
+      let _ = BoxBits::from_mut(&mut single);
+
+      let ws = Wrapping::from_slice(&arr);
+      let _ = Wrapping::as_inner_slice(ws);
+      let wsm = Wrapping::from_slice_mut(&mut arr);
+      let _ = Wrapping::as_inner_slice_mut(wsm);
+      let wa = Wrapping::from_array_ref(&arr);
+      let _ = Wrapping::as_inner_array(wa);
+      let wam = Wrapping::from_array_mut(&mut arr);
+      let _ = Wrapping::as_inner_array_mut(wam);
+
+      let ss = Saturating::from_slice(&arr_int);
+      let _ = Saturating::as_inner_slice(ss);
+      let ssm = Saturating::from_slice_mut(&mut arr_int);
+      let _ = Saturating::as_inner_slice_mut(ssm);
+      let sa = Saturating::from_array_ref(&arr_int);
+      let _ = Saturating::as_inner_array(sa);
+      let sam = Saturating::from_array_mut(&mut arr_int);
+      let _ = Saturating::as_inner_array_mut(sam);
+
+      let bs = BoxBits::from_slice(&arr);
+      let _ = BoxBits::as_inner_slice(bs);
+      let bsm = BoxBits::from_slice_mut(&mut arr);
+      let _ = BoxBits::as_inner_slice_mut(bsm);
+      let ba = BoxBits::from_array_ref(&arr);
+      let _ = BoxBits::as_inner_array(ba);
+      let bam = BoxBits::from_array_mut(&mut arr);
+      let _ = BoxBits::as_inner_array_mut(bam);
+    });
+
+    // Inline and zero-sized integers through `Vec`, `Box<[T]>`, `Rc<[T]>` and `Arc<[T]>`.
+    let inline_vec = black_box(vec![
+      Inline::from(1u64),
+      Inline::from(2u64),
+      Inline::from(3u64),
+    ]);
+    let w_in = allocates!(0, 0; Wrapping::from_vec(inline_vec));
+    let inline_vec = allocates!(0, 0; Wrapping::into_inner_vec(w_in));
+    let s_in = allocates!(0, 0; Saturating::from_vec(inline_vec));
+    let inline_vec = allocates!(0, 0; Saturating::into_inner_vec(s_in));
+    let b_in = allocates!(0, 0; InlineBits::from_vec(inline_vec));
+    let inline_vec = allocates!(0, 0; InlineBits::into_inner_vec(b_in));
+    allocates!(0, 1; drop(inline_vec));
+
+    let zst_vec = black_box(vec![ZeroUint::ZERO; 5]);
+    let w_zst = allocates!(0, 0; Wrapping::from_vec(zst_vec));
+    let zst_vec = allocates!(0, 0; Wrapping::into_inner_vec(w_zst));
+    let s_zst = allocates!(0, 0; Saturating::from_vec(zst_vec));
+    let zst_vec = allocates!(0, 0; Saturating::into_inner_vec(s_zst));
+    let b_zst = allocates!(0, 0; ZeroBits::from_vec(zst_vec));
+    allocates!(0, 0; drop(b_zst));
+
+    let small_box: Box<[Uint<U7>]> = black_box(Box::from([Uint::<U7>::new(5), Uint::<U7>::new(9)]));
+    let w_sb = allocates!(0, 0; Wrapping::from_boxed_slice(small_box));
+    let small_box = allocates!(0, 0; Wrapping::into_inner_boxed_slice(w_sb));
+    let s_sb = allocates!(0, 0; Saturating::from_boxed_slice(small_box));
+    let small_box = allocates!(0, 0; Saturating::into_inner_boxed_slice(s_sb));
+    let b_sb = allocates!(0, 0; FixedBits::from_boxed_slice(small_box));
+    let small_box = allocates!(0, 0; FixedBits::into_inner_boxed_slice(b_sb));
+    allocates!(0, 1; drop(small_box));
+
+    // `Vec` of `Box`-backed integers with `capacity > len`: `[0, 0]` across all conversions, and
+    // `[0, len + 1]` on drop (each element's `Box<[u64; 4]>` plus the `Vec` buffer).
+    let empty_vec: Vec<Boxed> = black_box(Vec::new());
+    let w_empty = allocates!(0, 0; Wrapping::from_vec(empty_vec));
+    let empty_vec = allocates!(0, 0; Wrapping::into_inner_vec(w_empty));
+    let b_empty = allocates!(0, 0; BoxBits::from_vec(empty_vec));
+    allocates!(0, 0; drop(b_empty));
+
+    let mut v = Vec::with_capacity(8);
+    v.push(boxed(10));
+    v.push(boxed(20));
+    v.push(boxed(30));
+    let v = black_box(v);
+    let buf_ptr = v.as_ptr().cast::<()>();
+    let cap = v.capacity();
+    let elem_addrs = [address(&v[0]), address(&v[1]), address(&v[2])];
+
+    let w_vec = allocates!(0, 0; Wrapping::from_vec(v));
+    assert_eq!(
+      (w_vec.as_ptr().cast::<()>(), w_vec.len(), w_vec.capacity()),
+      (buf_ptr, 3, cap)
+    );
+    let v = allocates!(0, 0; Wrapping::into_inner_vec(w_vec));
+    let s_vec = allocates!(0, 0; Saturating::from_vec(v));
+    let v = allocates!(0, 0; Saturating::into_inner_vec(s_vec));
+    let fb_vec = allocates!(0, 0; BoxBits::from_vec(v));
+    assert_eq!(
+      [
+        address(fb_vec[0].as_uint()),
+        address(fb_vec[1].as_uint()),
+        address(fb_vec[2].as_uint()),
+      ],
+      elem_addrs
+    );
+    let v = allocates!(0, 0; BoxBits::into_inner_vec(fb_vec));
+    allocates!(0, 4; drop(v));
+
+    // Direct drop in each wrapped `Vec` representation frees every element box and the buffer once.
+    let w_raw = black_box(vec![boxed(1), boxed(2), boxed(3)]);
+    let w_drop = allocates!(0, 0; Wrapping::from_vec(w_raw));
+    allocates!(0, 4; drop(w_drop));
+    let s_raw = black_box(vec![boxed_int(-1), boxed_int(2), boxed_int(-3)]);
+    let s_drop = allocates!(0, 0; Saturating::from_vec(s_raw));
+    allocates!(0, 4; drop(s_drop));
+    let mut spare = Vec::with_capacity(6);
+    spare.push(boxed(7));
+    spare.push(boxed(8));
+    let fb_drop = allocates!(0, 0; BoxBits::from_vec(black_box(spare)));
+    allocates!(0, 3; drop(fb_drop));
+
+    // `Box<[T]>` of `Box`-backed integers: `[0, 0]` across conversions, `[0, len + 1]` on drop.
+    let empty_bs: Box<[Boxed]> = black_box(Box::from([]));
+    let w_ebs = allocates!(0, 0; Wrapping::from_boxed_slice(empty_bs));
+    let empty_bs = allocates!(0, 0; Wrapping::into_inner_boxed_slice(w_ebs));
+    allocates!(0, 0; drop(empty_bs));
+
+    let bs: Box<[Boxed]> = black_box(Box::from([boxed(100), boxed(200), boxed(300)]));
+    let bs_ptr = bs.as_ptr().cast::<()>();
+    let w_bs = allocates!(0, 0; Wrapping::from_boxed_slice(bs));
+    assert_eq!(w_bs.as_ptr().cast::<()>(), bs_ptr);
+    let bs = allocates!(0, 0; Wrapping::into_inner_boxed_slice(w_bs));
+    let s_bs = allocates!(0, 0; Saturating::from_boxed_slice(bs));
+    let bs = allocates!(0, 0; Saturating::into_inner_boxed_slice(s_bs));
+    let fb_bs = allocates!(0, 0; BoxBits::from_boxed_slice(bs));
+    assert_eq!(fb_bs.as_ptr().cast::<()>(), bs_ptr);
+    allocates!(0, 4; drop(fb_bs));
+
+    let w_bs_raw: Box<[BoxedInt]> = black_box(Box::from([boxed_int(-5), boxed_int(6)]));
+    let w_bs_int = allocates!(0, 0; Wrapping::from_boxed_slice(w_bs_raw));
+    allocates!(0, 3; drop(w_bs_int));
+    let s_bs_raw: Box<[BoxedInt]> = black_box(Box::from([boxed_int(-5), boxed_int(6)]));
+    let s_bs_int = allocates!(0, 0; Saturating::from_boxed_slice(s_bs_raw));
+    allocates!(0, 3; drop(s_bs_int));
+
+    // `Rc<[T]>` of `Box`-backed integers with a second strong owner and a `Weak`: conversions and
+    // dropping the first strong owner free nothing, dropping the last strong owner frees the 2
+    // inner `Box` allocations, and dropping the `Weak` frees the 1 `RcInner` allocation.
+    let rc: Rc<[Boxed]> = black_box(Rc::from([boxed(11), boxed(22)]));
+    let rc_ptr = rc.as_ptr().cast::<()>();
+    let rc_keep = allocates!(0, 0; Rc::clone(&rc));
+    let rc_weak = allocates!(0, 0; Rc::downgrade(&rc));
+    let w_rc = allocates!(0, 0; Wrapping::from_rc_slice(rc));
+    assert_eq!(w_rc.as_ptr().cast::<()>(), rc_ptr);
+    let rc = allocates!(0, 0; Wrapping::into_inner_rc_slice(w_rc));
+    let s_rc = allocates!(0, 0; Saturating::from_rc_slice(rc));
+    let rc = allocates!(0, 0; Saturating::into_inner_rc_slice(s_rc));
+    let fb_rc = allocates!(0, 0; BoxBits::from_rc_slice(rc));
+    let rc = allocates!(0, 0; BoxBits::into_inner_rc_slice(fb_rc));
+    let fb_rc = allocates!(0, 0; BoxBits::from_rc_slice(rc));
+    assert_eq!(fb_rc.as_ptr().cast::<()>(), rc_ptr);
+    allocates!(0, 0; drop(rc_keep));
+    allocates!(0, 2; drop(fb_rc));
+    assert!(rc_weak.upgrade().is_none());
+    allocates!(0, 1; drop(rc_weak));
+
+    #[cfg(target_has_atomic = "ptr")]
+    {
+      let zst_arc: Arc<[ZeroUint]> = black_box(Arc::from([ZeroUint::ZERO, ZeroUint::ZERO]));
+      let w_za = allocates!(0, 0; Wrapping::from_arc_slice(zst_arc));
+      let zst_arc = allocates!(0, 0; Wrapping::into_inner_arc_slice(w_za));
+      let s_za = allocates!(0, 0; Saturating::from_arc_slice(zst_arc));
+      let zst_arc = allocates!(0, 0; Saturating::into_inner_arc_slice(s_za));
+      let b_za = allocates!(0, 0; ZeroBits::from_arc_slice(zst_arc));
+      allocates!(0, 1; drop(b_za));
+
+      let arc: Arc<[Boxed]> = black_box(Arc::from([boxed(33), boxed(44)]));
+      let arc_ptr = arc.as_ptr().cast::<()>();
+      let arc_keep = allocates!(0, 0; Arc::clone(&arc));
+      let arc_weak = allocates!(0, 0; Arc::downgrade(&arc));
+      let w_arc = allocates!(0, 0; Wrapping::from_arc_slice(arc));
+      assert_eq!(w_arc.as_ptr().cast::<()>(), arc_ptr);
+      let arc = allocates!(0, 0; Wrapping::into_inner_arc_slice(w_arc));
+      let s_arc = allocates!(0, 0; Saturating::from_arc_slice(arc));
+      let arc = allocates!(0, 0; Saturating::into_inner_arc_slice(s_arc));
+      let fb_arc = allocates!(0, 0; BoxBits::from_arc_slice(arc));
+      let arc = allocates!(0, 0; BoxBits::into_inner_arc_slice(fb_arc));
+      let fb_arc = allocates!(0, 0; BoxBits::from_arc_slice(arc));
+      assert_eq!(fb_arc.as_ptr().cast::<()>(), arc_ptr);
+      allocates!(0, 0; drop(arc_keep));
+      allocates!(0, 2; drop(fb_arc));
+      assert!(arc_weak.upgrade().is_none());
+      allocates!(0, 1; drop(arc_weak));
+    }
+  }
 }
 
 /// Emits the checks of a shared storage, the pointer `$pointer` of four limbs at 256 bits, in the

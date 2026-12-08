@@ -431,8 +431,13 @@
 //! allocation and working-space contracts on `Box` and shared pointers); for the native integers,
 //! `core::num`'s wrappers provide the operators. Beyond `core::num`, they implement `From` both
 //! ways with `Uint` and `Int`, `Borrow`/`BorrowMut`/`AsRef`/`AsMut`, `FromStr`, `LowerExp` and
-//! `UpperExp` (`Debug` writes `T` directly), [`n!`] literals, and transparent `Serialize` and
-//! `Deserialize` under `serde`.
+//! `UpperExp` (`Debug` writes `T` directly), [`n!`] literals, zero-copy `const fn` views over
+//! references, slices and arrays (`from_ref`, `from_mut`, `from_slice`, `from_slice_mut`,
+//! `from_array_ref`, `from_array_mut`, `as_inner_slice`, `as_inner_slice_mut`, `as_inner_array`,
+//! `as_inner_array_mut`) and `std`/`alloc` in-place conversions of `Vec`, `Box<[T]>`, `Rc<[T]>`
+//! and `Arc<[T]>` (`from_vec`, `into_inner_vec`, `from_boxed_slice`, `into_inner_boxed_slice`,
+//! `from_rc_slice`, `into_inner_rc_slice`, `from_arc_slice`, `into_inner_arc_slice`), and
+//! transparent `Serialize` and `Deserialize` under `serde`.
 //!
 //! ```
 //! use numo::{Saturating, Wrapping, i7, n, u7};
@@ -442,6 +447,12 @@
 //! assert_eq!(w, Wrapping(u7::ZERO));
 //! assert_eq!(-Wrapping(u7::ONE), Wrapping(u7::MAX));
 //! assert_eq!(Saturating(i7::MIN) / Saturating(i7::new(-1)), Saturating(i7::MAX));
+//!
+//! let mut values = [u7::new(120), u7::MAX];
+//! for item in Wrapping::from_slice_mut(&mut values) {
+//!   *item += u7::new(10);
+//! }
+//! assert_eq!(values, [u7::new(2), u7::new(9)]);
 //! ```
 //!
 //! [`FixedBits<Bits, Repr>`](FixedBits) is a fixed-width array of `Bits` bits with
@@ -449,21 +460,23 @@
 //! keys, masks, digests and bit vectors over any inline or heap storage of `Uint` (with the
 //! eighteen lowercase aliases [`b0`] to [`b4096`], distinct from `typenum`'s uppercase type-level
 //! bits [`typenum::B0`] and [`typenum::B1`]). Its `const fn` bridge (`from_uint`, `as_uint`,
-//! `as_uint_mut`), `into_uint`, `From` and `Borrow`/`BorrowMut`/`AsRef`/`AsMut` cross with `Uint`,
-//! `Ord` compares in big-endian byte order and `Hash` matches `Uint`, `!`, `&`, `|` and `^` work at
-//! `Bits` bits, and `<<` and `>>` by `u32` shift bits out and zeros in, producing `ZERO` for any
-//! shift of `Bits` or more without overflowing. It provides bit queries, rotations, `reverse_bits`,
-//! byte arrays, slices and `swap_bytes`, [`n!`] literals, fixed-width hexadecimal text (`0x` plus
-//! `2 * BYTES` digits on `Display` and `Debug`, raw digits on `LowerHex` and `UpperHex`, all
-//! honouring width, fill and alignment, parsed by `FromStr` with [`ParseBitsError`]), and under
-//! `serde` that same fixed-width `0x` string in every format alongside `serde::{fixed_hex,
-//! be_bytes, le_bytes}`.
+//! `as_uint_mut`), `into_uint`, `From`, `Borrow`/`BorrowMut`/`AsRef`/`AsMut`, and the same
+//! zero-copy reference, slice, array, `Vec` and heap-slice views as `Wrapping` and `Saturating`
+//! cross with `Uint` without cloning or allocating, `Ord` compares in big-endian byte order and
+//! `Hash` matches `Uint`, `!`, `&`, `|` and `^` work at `Bits` bits, and `<<` and `>>` by `u32`
+//! shift bits out and zeros in, producing `ZERO` for any shift of `Bits` or more without
+//! overflowing. It provides bit queries, rotations, `reverse_bits`, byte arrays, slices and
+//! `swap_bytes`, [`n!`] literals, fixed-width hexadecimal text (`0x` plus `2 * BYTES` digits on
+//! `Display` and `Debug`, raw digits on `LowerHex` and `UpperHex`, all honouring width, fill and
+//! alignment, parsed by `FromStr` with [`ParseBitsError`]), and under `serde` that same
+//! fixed-width `0x` string in every format alongside `serde::{fixed_hex, be_bytes, le_bytes}`.
 //!
 //! ```
-//! use numo::{FixedBits, ParseBitsError, b32, b256, n, typenum::U12};
+//! use numo::{FixedBits, ParseBitsError, Uint, b32, b256, n, typenum::U12};
 //!
 //! const MASK: b256 = n!(0xff);
 //! assert_eq!((MASK >> 8u32), b256::ZERO);
+//! assert_eq!(FixedBits::from_ref(&Uint::<U12>::MAX).to_string(), "0x0fff");
 //!
 //! let word: b32 = "0xdeadbeef".parse()?;
 //! assert_eq!(word.swap_bytes().to_string(), "0xefbeadde");
@@ -855,6 +868,7 @@ mod sample;
 #[cfg(feature = "serde")]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
+mod view;
 mod width;
 
 /// The items that the expansions of [`dec!`] and [`n!`] name from the crate that calls them. They

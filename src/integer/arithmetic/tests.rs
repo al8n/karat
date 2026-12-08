@@ -2670,5 +2670,6 @@ mod serde_helpers;
 mod shared;
 mod shifts;
 mod text;
+mod views;
 mod wide;
 mod wrappers;
