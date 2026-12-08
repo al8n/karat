@@ -69,7 +69,7 @@ fn assert_bezout_i128(a: i128, b: i128, g: i128, x: i128, y: i128) {
       "opposite term signs for ({a}, {b}): x={x}, y={y}"
     );
   }
-  let oracle = a.extended_gcd(&b);
+  let oracle = Integer::extended_gcd(&a, &b);
   assert_eq!(
     (g, x, y),
     (oracle.gcd, oracle.x, oracle.y),
@@ -399,8 +399,8 @@ macro_rules! check_wide_type {
             && ia != i128::MIN
             && ib != i128::MIN
           {
-            assert_eq!(BigInt::from(ia.gcd(&ib)), expected_g);
-            let i_ext = ia.extended_gcd(&ib);
+            assert_eq!(BigInt::from(Integer::gcd(&ia, &ib)), expected_g);
+            let i_ext = Integer::extended_gcd(&ia, &ib);
             assert_eq!(
               (expected_g.clone(), big_cx, big_cy),
               (

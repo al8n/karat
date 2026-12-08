@@ -64,6 +64,7 @@ mod fixed_bits;
 ))]
 mod heap;
 mod literal;
+mod natives;
 #[cfg(feature = "serde")]
 mod serde;
 mod text;
