@@ -165,8 +165,8 @@ mod wrappers;
 /// and
 /// the limits, through `zero`, `min_value` and `max_value`, [`IntegerOne`] gives one, and the
 /// traits of the arithmetic, the bits, the bytes, the text and the conversions, and the operators,
-/// work as for an inline storage, as do `BITS`, `BYTES` and the casts, which are inherent for every
-/// storage.
+/// work as for an inline storage, as do `BITS`, `BYTES`, `SIGNED` and the casts, which are
+/// inherent for every storage.
 ///
 /// The limbs live in the allocation, and each result where its operation puts it. In a `Box`, an
 /// operator on two references allocates its result, and an operator with an owned operand stores

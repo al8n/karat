@@ -573,7 +573,8 @@ macro_rules! byte_methods {
   };
 }
 
-/// The bytes of an integer through slices, at any width: [`Uint`] and [`Int`] over every storage.
+/// The bytes of an integer through slices, at any width: [`Uint`] and [`Int`] over every storage,
+/// and `u8` to `u128` and `i8` to `i128`.
 ///
 /// [`BYTES`](Self::BYTES) and the methods are the inherent items of the same names, which a
 /// concrete type reaches without this trait, also in constant contexts: the byte at an index, the
@@ -744,7 +745,8 @@ pub trait IntegerBytes: Sealed + Sized {
 }
 
 /// The bytes of an integer as an array whose length is part of its type: [`Uint`] and [`Int`]
-/// over every storage, up to 8192 bits, where [`Limbs<Bits, u8>`](crate::Limbs) exists.
+/// over every storage, up to 8192 bits, where [`Limbs<Bits, u8>`](crate::Limbs) exists, and `u8`
+/// to `u128` and `i8` to `i128`.
 ///
 /// [`Bytes`](Self::Bytes) is `[u8; BYTES]`, which generic code reads through `AsRef<[u8]>` and
 /// writes through `AsMut<[u8]>`, without a constant for its length. The methods are the inherent
@@ -804,7 +806,8 @@ pub trait ByteArray: IntegerBytes {
 }
 
 /// An integer of whole bytes from its array of bytes, every one of which holds a value: [`Uint`]
-/// and [`Int`] whose `Bits` is [`WholeBytes`], up to 8192 bits.
+/// and [`Int`] whose `Bits` is [`WholeBytes`], up to 8192 bits, and `u8` to `u128` and `i8` to
+/// `i128`.
 ///
 /// The methods are the inherent items of the same names, which never fail.
 ///
@@ -836,8 +839,8 @@ pub trait FromByteArray: ByteArray {
 }
 
 /// The byte order of an integer of whole bytes: [`Uint`] and [`Int`] whose `Bits` is
-/// [`WholeBytes`], over every storage, and the non-zero integers [`NonZeroUint`] and
-/// [`NonZeroInt`] of such a width.
+/// [`WholeBytes`], over every storage, `u8` to `u128` and `i8` to `i128`, and the non-zero
+/// integers [`NonZeroUint`] and [`NonZeroInt`] of such a width.
 ///
 /// The methods are the inherent items of the same names: the reversal of the bytes, and the
 /// conversions of the native integers to and from an order, which convert the value, not a layout.

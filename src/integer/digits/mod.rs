@@ -332,7 +332,7 @@ macro_rules! digit_methods {
   };
 }
 
-/// The digits of an unsigned integer in a base: [`Uint`] over every storage.
+/// The digits of an unsigned integer in a base: [`Uint`] over every storage, and `u8` to `u128`.
 ///
 /// The methods are the inherent items of the same names, which a concrete type reaches without this
 /// trait; the constructors from digits in bytes are also `const fn`s of each inline storage. Two
