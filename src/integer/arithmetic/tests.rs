@@ -2655,6 +2655,7 @@ mod mixed;
 mod modular;
 mod modular_int;
 mod montgomery;
+mod natives;
 mod nonzero;
 mod nonzero_casts;
 mod powers;

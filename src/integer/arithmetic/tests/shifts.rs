@@ -14,14 +14,14 @@ use crate::{IntRepr, UintRepr};
 /// strict and the unchecked ones where the checked ones return a value and `None` elsewhere, and
 /// the unbounded and exact shifts of `IntegerBits`.
 #[derive(Debug, PartialEq)]
-struct Shift<V> {
-  overflowing: [(V, bool); 2],
-  checked: [Option<V>; 2],
-  wrapping: [V; 2],
-  strict: [Option<V>; 2],
-  unchecked: [Option<V>; 2],
-  unbounded: [V; 2],
-  exact: [Option<V>; 2],
+pub(super) struct Shift<V> {
+  pub(super) overflowing: [(V, bool); 2],
+  pub(super) checked: [Option<V>; 2],
+  pub(super) wrapping: [V; 2],
+  pub(super) strict: [Option<V>; 2],
+  pub(super) unchecked: [Option<V>; 2],
+  pub(super) unbounded: [V; 2],
+  pub(super) exact: [Option<V>; 2],
 }
 
 /// The [`Shift`] of `$x`, a reference to a value, at each amount of `$amounts`, which `$value`
@@ -76,7 +76,11 @@ macro_rules! shift_results {
 }
 
 /// The [`Shift`]s of `x` at each amount of `amounts` through the traits.
-fn shifts_through_traits<T, V>(x: &T, amounts: &[u32], value: fn(&T) -> V) -> Vec<Shift<V>>
+pub(super) fn shifts_through_traits<T, V>(
+  x: &T,
+  amounts: &[u32],
+  value: fn(&T) -> V,
+) -> Vec<Shift<V>>
 where
   T: OverflowingOps + CheckedOps + WrappingOps + StrictOps + UncheckedOps + IntegerBits,
 {
