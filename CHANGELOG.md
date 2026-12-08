@@ -295,6 +295,19 @@ FEATURES
     which may then need `#[allow(long_running_const_eval)]`. Far beyond that limit, as for a text
     that fills 65536 bits, the compiler still warns that the evaluation is taking a long time,
     whatever the level of the lint.
+  - `n!`, a compile-time integer literal for `Uint`, `Int`, `NonZeroUint` and `NonZeroInt` over
+    every inline storage and for `u8` to `u128` and `i8` to `i128` (a heap integer converts from an
+    inline one, as in `n!(5 as u256).widen()`). It reads one Rust integer token in decimal or with
+    a lowercase `0x`, `0o` or `0b` prefix and `_` separators, with an optional `-` before it, of
+    the type that its context expects (including `&Self` method operands such as
+    `x.checked_add(&n!(5))`) or that `as` names (`n!(5 as u256)` — no suffix on the token names a
+    type, `n!(1.5)` is not a decimal, and beside an operator or a comparison on either side `as
+    Type` gives the type). A literal that its type does not hold fails to compile (in a `const` or
+    `static` item and with `as Type` when checked, and in a function body without `as Type` when
+    code is generated) with `"the literal is not an integer"`, `"the integer literal is negative,
+    and the type is unsigned"` (`-0` included), `"the integer literal is out of range of the type"`
+    (`0xff` is 255, out of range of `i7` and `Int<U8>`), or `"the integer literal is zero, and the
+    type is non-zero"`.
   - The radix formats `Binary`, `Octal`, `LowerHex` and `UpperHex`, which write the digits of a
     `Uint` and the two's complement of the `Bits` bits of an `Int`, whatever the storage holds
     above them, and the exponent formats `LowerExp` and `UpperExp`, whose precision rounds the
@@ -684,7 +697,8 @@ FEATURES
   - The text of the native `NonZero` integers: `from_str_radix`, a `const fn` of every storage,
     and `FromStr` parse as the integer of the same width and storage does, then return the error
     of the kind `Zero` for zero, after every error of the integer, so that at zero bits every text
-    is an error; the radix and exponent formats write what the integer of the same value writes.
+    is an error; `n!` writes a non-zero literal over any inline storage at compile time (rejecting
+    zero and `-0`); the radix and exponent formats write what the integer of the same value writes.
   - The byte order of the native `NonZero` integers at a width of whole bytes, as `const fn`s of
     every storage: `swap_bytes`, `to_be`, `to_le`, `from_be` and `from_le`, which compute the byte
     order of the integer of the same value, which is not zero, and follow the native methods, still

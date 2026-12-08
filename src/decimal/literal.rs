@@ -10,8 +10,8 @@
 
 use super::ParseErrorKind;
 
-/// The text of one literal of [`dec!`](crate::dec), carried by the unit type that the macro
-/// defines for it.
+/// The text of one literal of [`dec!`](crate::dec) or [`n!`](crate::n), carried by the unit type
+/// that the macro defines for it.
 ///
 /// It is public because the expansion names it from another crate. It is not part of the API, and
 /// may change in any release.

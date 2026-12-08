@@ -5824,6 +5824,118 @@ macro_rules! limb_layer_tests {
       );
       assert_eq!(bigint::from_limbs(&got12, false), exp_pow12);
     }
+
+    #[test]
+    fn parse_magnitude_skips_underscores_only_when_enabled() {
+      use core::num::IntErrorKind;
+
+      fn kind<T>(res: Result<T, core::num::ParseIntError>) -> Result<T, IntErrorKind> {
+        res.map_err(|err| *err.kind())
+      }
+
+      // Zero limbs (`N = 0`) and zero-bit limits (`limit = 0`), single and multiple chunks.
+      assert_eq!(parse_magnitude::<0, true>(b"_0_0__", 10, 0, false, false), Ok([]));
+      assert_eq!(
+        parse_magnitude::<0, true>(b"0000_0000_0000_0000_0000_0000_0000", 10, 0, false, false),
+        Ok([])
+      );
+      assert_eq!(
+        kind(parse_magnitude::<0, false>(b"_0", 10, 0, false, false)),
+        Err(IntErrorKind::InvalidDigit)
+      );
+      assert_eq!(
+        kind(parse_magnitude::<0, true>(b"_1_", 10, 0, false, false)),
+        Err(IntErrorKind::PosOverflow)
+      );
+      assert_eq!(
+        kind(parse_magnitude::<0, true>(b"_1_", 10, 0, false, true)),
+        Err(IntErrorKind::NegOverflow)
+      );
+      assert_eq!(
+        kind(parse_magnitude::<0, true>(
+          b"0000_0000_0000_0000_0001_0000_0000",
+          10,
+          0,
+          false,
+          false,
+        )),
+        Err(IntErrorKind::PosOverflow)
+      );
+
+      // `limit = 0` with `power = true` corresponds to 1 signed bit (`|MIN| = 2^0 = 1`).
+      assert_eq!(parse_magnitude::<1, true>(b"_1_", 2, 0, true, true), Ok([1]));
+      assert_eq!(
+        kind(parse_magnitude::<1, true>(b"_10_", 2, 0, true, true)),
+        Err(IntErrorKind::NegOverflow)
+      );
+      assert_eq!(
+        kind(parse_magnitude::<1, true>(b"_1_", 2, 0, false, false)),
+        Err(IntErrorKind::PosOverflow)
+      );
+
+      // Parity across radixes 2, 8, 10 and 16 with leading, repeated, trailing and multi-chunk `_`.
+      let cases: &[(u32, &[u8], &[u8])] = &[
+        (2, b"_1010_0101__1111_", b"101001011111"),
+        (
+          2,
+          b"_1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_1_",
+          b"10000000000000000000000000000000000000000000000000000000000000001",
+        ),
+        (8, b"_77_00__12_", b"770012"),
+        (10, b"1_000__000_", b"1000000"),
+        (10, b"_12_345_678_901_234_567_890_123_", b"12345678901234567890123"),
+        (16, b"_ff__00_aB_cD_", b"ff00aBcD"),
+        (16, b"_1_2345_6789_abcd_ef01_2345_", b"123456789abcdef012345"),
+      ];
+      let full = 3 * B;
+      for &(radix, separated, plain) in cases {
+        for &(limit, power, negative) in &[
+          (0, false, false),
+          (1, false, false),
+          (B - 1, false, false),
+          (B - 1, true, true),
+          (full - 1, true, true),
+          (full, false, false),
+        ] {
+          assert_eq!(
+            kind(parse_magnitude::<3, true>(separated, radix, limit, power, negative)),
+            kind(parse_magnitude::<3, false>(plain, radix, limit, power, negative)),
+            "radix {radix}, limit {limit}, power {power}"
+          );
+        }
+        assert_eq!(
+          kind(parse_magnitude::<3, false>(separated, radix, full, false, false)),
+          Err(IntErrorKind::InvalidDigit)
+        );
+      }
+
+      // Full-width signed `|MIN| = 2^(3 * B - 1)` in hex/binary, and `|MIN| + 1` overflowing.
+      let mut min_bin = vec![b'_', b'1'];
+      for _ in 0..full - 1 {
+        min_bin.push(b'_');
+        min_bin.push(b'0');
+      }
+      assert_eq!(
+        parse_magnitude::<3, true>(&min_bin, 2, full - 1, true, true),
+        Ok(pow2::<3>(full - 1))
+      );
+      let mut past_min = min_bin;
+      *past_min.last_mut().expect("at least one bit") = b'1';
+      assert_eq!(
+        kind(parse_magnitude::<3, true>(&past_min, 2, full - 1, true, true)),
+        Err(IntErrorKind::NegOverflow)
+      );
+
+      // Invalid byte after `_` vs overflow before an invalid byte.
+      assert_eq!(
+        kind(parse_magnitude::<3, true>(b"1_0z", 10, full, false, false)),
+        Err(IntErrorKind::InvalidDigit)
+      );
+      assert_eq!(
+        kind(parse_magnitude::<1, true>(b"999_999z", 10, 4, false, false)),
+        Err(IntErrorKind::PosOverflow)
+      );
+    }
   };
   (signed unsigned: $unsigned:ident) => {
     use core::cmp::Ordering;

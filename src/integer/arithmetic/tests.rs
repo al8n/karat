@@ -2649,6 +2649,7 @@ mod gcd;
 mod heap;
 mod kernels;
 mod limbs;
+mod literal;
 mod mixed;
 mod modular;
 mod modular_int;
