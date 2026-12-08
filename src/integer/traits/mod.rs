@@ -1093,23 +1093,36 @@ pub trait ModularOps: Sealed + Sized {
 }
 
 /// The bit counts, the highest and the lowest one and their isolation, the bit reversal, the
-/// rotations, the unbounded and exact shifts, and the bit at an index, at the width `Bits`.
+/// rotations, the unbounded and exact shifts, the bit at an index, and bit-field extraction
+/// (`extract_u8` to `extract_i128`, bounded by [`FieldOf`](crate::FieldOf)), at the width `Bits`.
 ///
 /// [`Uint`] and [`Int`] implement it for every storage, with the results of the inherent
 /// `const fn`s of the same names, which a concrete type reaches without this trait, also in
 /// constant contexts. Generic code, such as code over `B: BitWidth`, calls the methods with this
-/// trait in scope. The other shifts, such as [`checked_shl`](CheckedOps::checked_shl), are in the
+/// trait in scope (adding a [`FieldOf`](crate::FieldOf) bound on `Self` for `extract_*`). The other
+/// shifts, such as [`checked_shl`](CheckedOps::checked_shl), are in the
 /// families, beside the other operations of their forms.
 ///
 /// ```
-/// use numo::{BitWidth, IntegerBits, Uint, i7, u7};
+/// use numo::{BitWidth, FieldOf, IntegerBits, Uint, i7, u7};
 ///
 /// // The number of ones of the values.
 /// fn ones<B: BitWidth>(values: &[Uint<B>]) -> u32 {
 ///   values.iter().map(|value| value.count_ones()).sum()
 /// }
 ///
+/// // A bit field extracted from a 32-bit word into any width up to 32 bits.
+/// fn field_of_u32<B>(word: u32, start_bit: u32) -> Uint<B>
+/// where
+///   B: BitWidth,
+///   Uint<B>: FieldOf<u32>,
+/// {
+///   Uint::<B>::extract_u32(word, start_bit)
+/// }
+///
 /// assert_eq!(ones(&[u7::MAX, u7::new(5)]), 9);
+/// assert_eq!(field_of_u32::<numo::typenum::U7>(0x07b0, 4), u7::new(0x7b));
+/// assert_eq!(i7::extract_i16(-0x50, 4), i7::new(-5));
 /// assert_eq!(u7::new(1).leading_zeros(), 6);
 /// // The ones of -1 are its 7 bits, without the copy of the sign that the `i8` holds above them.
 /// assert_eq!(i7::new(-1).count_ones(), 7);
@@ -1127,6 +1140,7 @@ pub trait ModularOps: Sealed + Sized {
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait IntegerBits: Sealed + Sized {
   integer_bits_table!(trait_items![]);
+  field_table!(trait_items![]);
 }
 
 /// The bit methods of [`Uint`] alone: the bit width, and the casts of the bits to [`Int`].
@@ -1829,6 +1843,11 @@ pub(crate) trait Rows: Sized {
 
   /// Returns `true` if `repr`, an inline storage that a row computes, holds zero.
   fn holds_zero(repr: &Self::Inline) -> bool;
+
+  /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if `start + Self::BITS`
+  /// exceeds `source_bits`.
+  #[track_caller]
+  fn field(source: u128, start: u32, source_bits: u32) -> Self;
 }
 
 // The limits come from their words, without a constant. Only `duplicate` clones, and it alone needs
@@ -1866,6 +1885,15 @@ impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
   fn holds_zero(repr: &R::Inline) -> bool {
     <R::Inline as UintCore>::is_zero(repr, Token::new())
   }
+
+  #[inline]
+  #[track_caller]
+  fn field(source: u128, start: u32, source_bits: u32) -> Self {
+    if start as u64 + Self::BITS as u64 > source_bits as u64 {
+      super::arithmetic::domain::bit_field();
+    }
+    Self::wrap(R::from_field_bits(source, start, Self::BITS, Token::new()))
+  }
 }
 
 impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
@@ -1899,6 +1927,15 @@ impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
   #[inline]
   fn holds_zero(repr: &R::Inline) -> bool {
     <R::Inline as IntCore>::is_zero(repr, Token::new())
+  }
+
+  #[inline]
+  #[track_caller]
+  fn field(source: u128, start: u32, source_bits: u32) -> Self {
+    if start as u64 + Self::BITS as u64 > source_bits as u64 {
+      super::arithmetic::domain::bit_field();
+    }
+    Self::wrap(R::from_field_bits(source, start, Self::BITS, Token::new()))
   }
 }
 
@@ -1997,10 +2034,12 @@ impl<B: FitsBits<R>, R: IntRepr> ModularOps for Int<B, R> {
 // The bit methods read no constant either, so they need only the storage trait.
 impl<B: FitsBits<R>, R: UintRepr> IntegerBits for Uint<B, R> {
   integer_bits_table!(generic_items![]);
+  field_table!(generic_items![]);
 }
 
 impl<B: FitsBits<R>, R: IntRepr> IntegerBits for Int<B, R> {
   integer_bits_table!(generic_items![]);
+  field_table!(generic_items![]);
 }
 
 // The signed storage of the size of `R` names the result on `UnsignedFixedInteger`, and needs no

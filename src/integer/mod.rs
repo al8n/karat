@@ -8,6 +8,7 @@ use core::{
   num::ParseIntError,
 };
 
+pub use bits::FieldOf;
 pub use bytes::{ByteArray, FromByteArray, IntegerByteOrder, IntegerBytes};
 pub use cast::{BoundedCastFrom, CheckedCastFrom, TruncateFrom, WidenFrom};
 pub use digits::UnsignedDigits;
@@ -172,7 +173,9 @@ mod traits;
 /// the mixed signed and unsigned arithmetic methods of
 /// [`UnsignedFixedInteger`](crate::UnsignedFixedInteger) and
 /// [`SignedFixedInteger`](crate::SignedFixedInteger) build the one integer that they return (none
-/// on `None`, and none before a `strict_*` panic), and [`widening_mul`](Self::widening_mul) returns
+/// on `None`, and none before a `strict_*` panic), `extract_u8` to `extract_i128` of
+/// [`IntegerBits`](crate::IntegerBits) build the one integer that they return (and none before an
+/// out-of-range panic), and [`widening_mul`](Self::widening_mul) returns
 /// an inline integer in the default storage of its width (using heap working space only above
 /// [`WORK_STACK`](crate::WORK_STACK) with `std` or `alloc`); [`ModularOps::pow_mod`] of three
 /// integers in a `Box` builds one allocation, its result, and — when `std` or `alloc` is enabled —
@@ -324,7 +327,11 @@ mod traits;
 /// [`unbounded_shr`](Self::unbounded_shr), and the exact shifts [`shl_exact`](Self::shl_exact) and
 /// [`shr_exact`](Self::shr_exact), which follow the native methods, still unstable
 /// ([#144336](https://github.com/rust-lang/rust/issues/144336)). [`bit`](Self::bit) reads a bit and
-/// [`set_bit`](Self::set_bit) writes one, and [`cast_signed`](Self::cast_signed) reads the bits as
+/// [`set_bit`](Self::set_bit) writes one, [`extract_u8`](Self::extract_u8) to
+/// [`extract_u128`](Self::extract_u128) and [`extract_i8`](Self::extract_i8) to
+/// [`extract_i128`](Self::extract_i128), bounded by [`FieldOf`], read `Bits` bits of a native
+/// integer from a `u32` bit offset (panicking if `start_bit + Bits` exceeds the source's width),
+/// and [`cast_signed`](Self::cast_signed) reads the bits as
 /// the [`Int`] of the same width in a storage of the same size. Every count, index and rotation
 /// stays within the `Bits` bits, whatever the storage holds: `u7::MAX.leading_ones()` is 7, and
 /// [`reverse_bits`](Self::reverse_bits) works at a width that is not a whole number of bytes. The
@@ -380,6 +387,7 @@ mod traits;
 /// assert_eq!(u7::new(3).shl_exact(6), None);
 /// // SAFETY: 5 is below 7 bits, so `checked_shl` would return `Some`.
 /// assert_eq!(unsafe { u7::new(3).unchecked_shl(5) }, u7::new(96));
+/// assert_eq!(u7::extract_u16(0b1101_0110_0100, 4), u7::new(0b101_0110));
 /// assert_eq!(u7::MAX.cast_signed(), i7::new(-1));
 /// assert_eq!(top.trailing_zeros(), 199);
 /// const LOW: u7 = u7::MAX.bitand(u7::new(0b11));
@@ -1007,7 +1015,10 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// well.
 ///
 /// As for [`Uint`], in a native integer [`new`](Self::new) and [`try_new`](Self::try_new) create a
-/// value and [`value`](Self::value) returns it, and in an array [`from_limbs`](Self::from_limbs)
+/// value and [`value`](Self::value) returns it, while [`to_bits`](Self::to_bits) returns its
+/// `Bits`-bit two's-complement pattern as the unsigned native integer of the storage's size (zeros
+/// above `Bits`) and [`from_bits`](Self::from_bits) and [`try_from_bits`](Self::try_from_bits) read
+/// such a pattern back; in an array [`from_limbs`](Self::from_limbs)
 /// creates a value from any bit pattern of a width that fills its limbs, and
 /// [`checked_from_limbs`](Self::checked_from_limbs) from the limbs of any width, checking that
 /// they hold a value of `Bits` bits. Values compare, hash and format by their numeric value.
@@ -1049,6 +1060,9 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 ///
 /// // 7 bits in the default storage, an `i8`, from -64 to 63, which the alias `i7` names.
 /// assert_eq!(i7::new(-5).value(), -5i8);
+/// assert_eq!(i7::new(-5).to_bits(), 0x7bu8);
+/// assert_eq!(i7::from_bits(0x7b), i7::new(-5));
+/// assert!(i7::try_from_bits(0x80).is_err());
 /// assert_eq!(i7::MIN.value(), -64);
 /// assert!(i7::try_new(64).is_err());
 /// assert_eq!(Int::<U7>::MIN, i7::MIN);
@@ -1101,8 +1115,12 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// storage holds above them, so `i7::new(-1).count_ones()` is 7, the right shifts are arithmetic
 /// and copy the sign, and the rotations and [`reverse_bits`](Self::reverse_bits) move the sign bit
 /// like any other, so they can change the sign. [`set_bit`](Self::set_bit) at bit `Bits - 1` sets
-/// or clears the sign, and [`cast_unsigned`](Self::cast_unsigned) reads the bits as the [`Uint`] of
-/// the same width in a storage of the same size. The traits [`IntegerBits`](crate::IntegerBits) and
+/// or clears the sign, [`extract_u8`](Self::extract_u8) to [`extract_i128`](Self::extract_i128)
+/// read the `Bits` bits of a field in two's complement (whose top bit is the sign), and
+/// [`cast_unsigned`](Self::cast_unsigned) reads the bits as the [`Uint`] of
+/// the same width in a storage of the same size (with [`to_bits`](Self::to_bits),
+/// [`from_bits`](Self::from_bits) and [`try_from_bits`](Self::try_from_bits) for the raw unsigned
+/// pattern on a native storage). The traits [`IntegerBits`](crate::IntegerBits) and
 /// [`SignedBits`](crate::SignedBits) give generic code the bit methods, and the operators and the
 /// bitwise `const fn`s are those of [`Uint`].
 ///
@@ -1134,6 +1152,7 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// assert_eq!(i7::MIN >> 3u32, i7::new(-8));
 /// // SAFETY: 6 is below 7 bits, so `checked_shr` would return `Some`.
 /// assert_eq!(unsafe { i7::MIN.unchecked_shr(6) }, -i7::ONE);
+/// assert_eq!(i7::extract_u16(0x07b0, 4), i7::new(-5));
 /// assert_eq!(i7::new(-2).cast_unsigned(), u7::new(126));
 /// assert_eq!(i7::new(1).rotate_right(1), i7::MIN);
 /// let mut value = i7::ZERO;
@@ -1974,6 +1993,21 @@ macro_rules! array_integers {
         int::unsigned::$lower::is_zero(repr)
       }
 
+      /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
+      /// `start + Self::BITS` exceeds `source_bits`.
+      #[inline]
+      #[track_caller]
+      const fn field(source: u128, start: u32, source_bits: u32) -> Self {
+        if start as u64 + Self::BITS as u64 > source_bits as u64 {
+          arithmetic::domain::bit_field();
+        }
+        Self::wrap(int::unsigned::$lower::extract_bits(
+          source,
+          start,
+          Self::BITS,
+        ))
+      }
+
       overflowing_table!(inherent_items![unsigned, $lower, &]);
       checked_table!(inherent_items![unsigned, $lower, &]);
       wrapping_table!(inherent_items![unsigned, $lower, &]);
@@ -1986,6 +2020,7 @@ macro_rules! array_integers {
       uint_math_table!(inherent_items![unsigned, $lower, &]);
       modular_table!(Uint, inherent_items![unsigned, $lower, &]);
       integer_bits_table!(inherent_items![unsigned, $lower, &]);
+      field_table!(inherent_items![unsigned, $lower, &]);
       uint_bits_table!(inherent_items![unsigned, $lower, &, Int<B, [$limb; N]>]);
       bitwise_table!(inherent_items![unsigned, $lower, &]);
       byte_methods!([unsigned, $lower, &]);
@@ -2280,6 +2315,17 @@ macro_rules! array_integers {
         int::signed::$upper::is_zero(repr)
       }
 
+      /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
+      /// `start + Self::BITS` exceeds `source_bits`.
+      #[inline]
+      #[track_caller]
+      const fn field(source: u128, start: u32, source_bits: u32) -> Self {
+        if start as u64 + Self::BITS as u64 > source_bits as u64 {
+          arithmetic::domain::bit_field();
+        }
+        Self::wrap(int::signed::$upper::extract_bits(source, start, Self::BITS))
+      }
+
       overflowing_table!(inherent_items![signed, $upper, &]);
       checked_table!(inherent_items![signed, $upper, &]);
       wrapping_table!(inherent_items![signed, $upper, &]);
@@ -2293,6 +2339,7 @@ macro_rules! array_integers {
       int_math_table!(inherent_items![signed, $upper, &]);
       modular_table!(Int, inherent_items![signed, $upper, &]);
       integer_bits_table!(inherent_items![signed, $upper, &]);
+      field_table!(inherent_items![signed, $upper, &]);
       int_bits_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       bitwise_table!(inherent_items![signed, $upper, &]);
       byte_methods!([signed, $upper, &]);
@@ -2739,6 +2786,17 @@ macro_rules! native_integers {
         int::$uint::is_zero(*repr)
       }
 
+      /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
+      /// `start + Self::BITS` exceeds `source_bits`.
+      #[inline]
+      #[track_caller]
+      const fn field(source: u128, start: u32, source_bits: u32) -> Self {
+        if start as u64 + Self::BITS as u64 > source_bits as u64 {
+          arithmetic::domain::bit_field();
+        }
+        Self::wrap(int::$uint::extract_bits(source, start, Self::BITS))
+      }
+
       overflowing_table!(inherent_items![$uint]);
       checked_table!(inherent_items![$uint]);
       wrapping_table!(inherent_items![$uint]);
@@ -2751,6 +2809,7 @@ macro_rules! native_integers {
       uint_math_table!(inherent_items![$uint]);
       modular_table!(Uint, inherent_items![$uint]);
       integer_bits_table!(inherent_items![$uint]);
+      field_table!(inherent_items![$uint]);
       uint_bits_table!(inherent_items![$uint, Int<B, $int>]);
       bitwise_table!(inherent_items![$uint]);
       byte_methods!([$uint]);
@@ -2959,6 +3018,47 @@ macro_rules! native_integers {
         }
       }
 
+      /// Returns the `Bits`-bit two's-complement bit pattern of `self` in the unsigned native
+      /// integer of the size of the storage, with zeros above `Bits` (and `0` at zero bits):
+      /// `self.cast_unsigned().value()`.
+      #[must_use]
+      #[inline(always)]
+      pub const fn to_bits(&self) -> $uint {
+        self.cast_unsigned().value()
+      }
+
+      /// Creates an integer from its `Bits`-bit two's-complement bit pattern.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the value does not fit in `Bits` bits"`, as [`new`](Self::new) does, if any
+      /// bit at `Bits` or above is set (any non-zero `bits` at zero bits), so in a constant such a
+      /// pattern fails to compile. [`try_from_bits`](Self::try_from_bits) returns an error instead.
+      #[must_use]
+      #[inline(always)]
+      #[track_caller]
+      pub const fn from_bits(bits: $uint) -> Self {
+        match Self::try_from_bits(bits) {
+          Ok(integer) => integer,
+          Err(_) => panic!("the value does not fit in `Bits` bits"),
+        }
+      }
+
+      /// Creates an integer from its `Bits`-bit two's-complement bit pattern, or returns an error
+      /// if any bit at `Bits` or above is set.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`TryNewError`] if `bits` is `2^Bits` or more (any non-zero `bits` at zero bits).
+      #[inline(always)]
+      pub const fn try_from_bits(bits: $uint) -> Result<Self, TryNewError> {
+        if int::$uint::fits_bits(bits, Self::BITS) {
+          Ok(Self::wrap(int::$uint::cast_signed_bits(bits, Self::BITS)))
+        } else {
+          Err(TryNewError::new(Self::BITS))
+        }
+      }
+
       /// Parses an integer from the digits of `radix` after an optional `+` or `-`, as the native
       /// `from_str_radix` does at the width `Bits`: the ASCII digits and letters of either case
       /// below `radix`, with no whitespace, `_` or prefix.
@@ -3019,6 +3119,17 @@ macro_rules! native_integers {
         int::$int::is_zero(*repr)
       }
 
+      /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
+      /// `start + Self::BITS` exceeds `source_bits`.
+      #[inline]
+      #[track_caller]
+      const fn field(source: u128, start: u32, source_bits: u32) -> Self {
+        if start as u64 + Self::BITS as u64 > source_bits as u64 {
+          arithmetic::domain::bit_field();
+        }
+        Self::wrap(int::$int::extract_bits(source, start, Self::BITS))
+      }
+
       overflowing_table!(inherent_items![$int]);
       checked_table!(inherent_items![$int]);
       wrapping_table!(inherent_items![$int]);
@@ -3032,6 +3143,7 @@ macro_rules! native_integers {
       int_math_table!(inherent_items![$int]);
       modular_table!(Int, inherent_items![$int]);
       integer_bits_table!(inherent_items![$int]);
+      field_table!(inherent_items![$int]);
       int_bits_table!(inherent_items![$int, Uint<B, $uint>]);
       bitwise_table!(inherent_items![$int]);
       byte_methods!([$int]);

@@ -188,7 +188,9 @@
 //! Each type has the constants `BITS`, `ZERO`, `MIN` and `MAX`, and `ONE` from one bit for `Uint`
 //! and from two bits for `Int`. In a native integer, its `const fn` constructors are `new`, which
 //! panics if the value does not fit in `Bits` bits, and `try_new`, which returns [`TryNewError`]
-//! instead, and `value` returns the value. In an array, they are `from_limbs`, for a width that
+//! instead, and `value` returns the value; for `Int` over a native integer, `to_bits`, `from_bits`
+//! and `try_from_bits` convert with the `Bits`-bit two's-complement pattern in the unsigned native
+//! integer of the same size. In an array, they are `from_limbs`, for a width that
 //! fills its limbs, `checked_from_limbs`, which checks that the limbs hold a value of `Bits` bits,
 //! and `checked_from_limbs_slice` with its wrapping, overflowing, saturating and strict forms,
 //! which read a slice of limbs of any length, and `to_limbs` and `as_limbs` return the limbs. Its
@@ -237,7 +239,9 @@
 //! storage: the product of two `u256` is a `u512`. The bit operations of the native integers work
 //! at the width too: the counts of ones and zeros, the highest and the lowest one, the bit
 //! reversal, the rotations, the shifts in every form, the unbounded and the exact shifts, a bit
-//! read and written by its index, and the casts between `Uint` and `Int` of the same width, with
+//! read and written by its index, bit fields extracted from the native integers (`extract_u8` to
+//! `extract_i128`, bounded by [`FieldOf`]), and the casts between `Uint` and `Int` of the same
+//! width, with
 //! the operators `!`, `&`, `|`, `^`, `<<` and `>>`; a shift amount is bounded by `Bits`, and
 //! `bitand`, `bitor`, `bitxor` and `not` do the bitwise operations as `const fn`s for constant
 //! contexts.
@@ -331,6 +335,9 @@
 //! assert_eq!(SMALL.count_ones(), 3);
 //! assert_eq!(SMALL << 1u32, u7::new(72));
 //! assert_eq!(SMALL.checked_shl(7), None);
+//! assert_eq!(u7::extract_u16(0x0640, 4), SMALL);
+//! assert_eq!(i7::new(-5).to_bits(), 0x7b);
+//! assert_eq!(i7::from_bits(0x7b), i7::new(-5));
 //!
 //! // The text of 7 bits, in which 128 overflows.
 //! assert_eq!(format!("{SMALL:#b} {SMALL:x} {SMALL:e}"), "0b1100100 64 1e2");
@@ -650,10 +657,10 @@ pub use decimal::{
 };
 pub use integer::{
   ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
-  ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FixedInteger, FixedNonZero, FromByteArray,
-  FromFloatError, FromLimbs, Int, IntegerAssign, IntegerBits, IntegerByteOrder, IntegerBytes,
-  IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, NativeInteger, NonZeroInt,
-  NonZeroLimits, NonZeroOf, NonZeroUint, OverflowingOps, SaturatingOps, SignedBits,
+  ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FieldOf, FixedInteger, FixedNonZero,
+  FromByteArray, FromFloatError, FromLimbs, Int, IntegerAssign, IntegerBits, IntegerByteOrder,
+  IntegerBytes, IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, NativeInteger,
+  NonZeroInt, NonZeroLimits, NonZeroOf, NonZeroUint, OverflowingOps, SaturatingOps, SignedBits,
   SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, TruncateFrom, TryNewError, Uint,
   UncheckedOps, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero,
   WidenFrom, WrappingOps,

@@ -2537,6 +2537,88 @@ macro_rules! limb_layer_tests {
       every_mixed_signed_of_a_few_bits::<2>();
     }
 
+    /// Checks `extract_bits` in `N` limbs across widths up to `min(B * N, 128)` bits and valid
+    /// starting positions of 128-bit source patterns, against the bit-by-bit model.
+    fn extract_bits_against_bit_model<const N: usize>(sources: &[u128]) {
+      let mut widths = bigint::arithmetic_widths(B, N);
+      widths.extend([0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 65, 127, 128]);
+      widths.retain(|&bits| bits <= B * N as u32 && bits <= 128);
+      widths.sort_unstable();
+      widths.dedup();
+      for bits in widths {
+        let max_start = 128 - bits;
+        let starts: Vec<u32> = if cfg!(miri) {
+          let mut starts = vec![
+            0,
+            1,
+            7,
+            8,
+            31,
+            32,
+            63,
+            64,
+            max_start.saturating_sub(1),
+            max_start,
+          ];
+          starts.retain(|&s| s <= max_start);
+          starts.sort_unstable();
+          starts.dedup();
+          starts
+        } else {
+          bigint::with_ends(
+            (0..=max_start).step_by(7),
+            [
+              0,
+              1,
+              7,
+              8,
+              15,
+              16,
+              31,
+              32,
+              63,
+              64,
+              95,
+              96,
+              max_start.saturating_sub(1),
+              max_start,
+            ]
+            .into_iter()
+            .filter(|&s| s <= max_start),
+          )
+        };
+        for &source in sources {
+          for &start in &starts {
+            let field = bigint::model::pattern(bits, |k| (source >> (start + k)) & 1 == 1);
+            let expected: [Limb; N] = bigint::limbs_of_pattern(&field, false);
+            let got = extract_bits::<N>(source, start, bits);
+            assert_eq!(
+              got,
+              expected,
+              "{source:#x} at {start}..{} in {N} limbs",
+              start + bits
+            );
+            assert!(fits_bits(&got, bits));
+          }
+        }
+      }
+    }
+
+    #[test]
+    fn extract_bits_matches_bit_model() {
+      const EMPTY_AT_END: [Limb; 0] = extract_bits::<0>(u128::MAX, 128, 0);
+      const ONE_NIBBLE: [Limb; 1] = extract_bits::<1>(0xdead_beef, 12, 4);
+      assert!(EMPTY_AT_END.is_empty());
+      assert_eq!(ONE_NIBBLE, [0xb]);
+
+      let sources = bigint::thin(bigint::structured_patterns(128));
+      extract_bits_against_bit_model::<0>(&sources);
+      extract_bits_against_bit_model::<1>(&sources);
+      extract_bits_against_bit_model::<2>(&sources);
+      extract_bits_against_bit_model::<3>(&sources);
+      extract_bits_against_bit_model::<17>(&sources);
+    }
+
     /// Asserts that `halves`, the low and the high half that the layer gives for `exact` at `bits`
     /// bits, are the remainder and the quotient of `exact` divided by `2^bits`, rounded down, and
     /// that both have `bits` bits.
@@ -6707,6 +6789,88 @@ macro_rules! limb_layer_tests {
       every_mixed_unsigned_of_a_few_bits::<2>();
     }
 
+    /// Checks signed `extract_bits` in `N` limbs across widths up to `min(B * N, 128)` bits and
+    /// valid starting positions of 128-bit source patterns, against the bit-by-bit model.
+    fn extract_bits_against_bit_model<const N: usize>(sources: &[u128]) {
+      let mut widths = bigint::arithmetic_widths(B, N);
+      widths.extend([0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 65, 127, 128]);
+      widths.retain(|&bits| bits <= B * N as u32 && bits <= 128);
+      widths.sort_unstable();
+      widths.dedup();
+      for bits in widths {
+        let max_start = 128 - bits;
+        let starts: Vec<u32> = if cfg!(miri) {
+          let mut starts = vec![
+            0,
+            1,
+            7,
+            8,
+            31,
+            32,
+            63,
+            64,
+            max_start.saturating_sub(1),
+            max_start,
+          ];
+          starts.retain(|&s| s <= max_start);
+          starts.sort_unstable();
+          starts.dedup();
+          starts
+        } else {
+          bigint::with_ends(
+            (0..=max_start).step_by(7),
+            [
+              0,
+              1,
+              7,
+              8,
+              15,
+              16,
+              31,
+              32,
+              63,
+              64,
+              95,
+              96,
+              max_start.saturating_sub(1),
+              max_start,
+            ]
+            .into_iter()
+            .filter(|&s| s <= max_start),
+          )
+        };
+        for &source in sources {
+          for &start in &starts {
+            let field = bigint::model::pattern(bits, |k| (source >> (start + k)) & 1 == 1);
+            let expected: [Limb; N] = bigint::limbs_of_pattern(&field, true);
+            let got = extract_bits::<N>(source, start, bits);
+            assert_eq!(
+              got,
+              expected,
+              "{source:#x} at {start}..{} signed in {N} limbs",
+              start + bits
+            );
+            assert!(fits_bits(&got, bits));
+          }
+        }
+      }
+    }
+
+    #[test]
+    fn extract_bits_matches_bit_model() {
+      const EMPTY_AT_END: [Limb; 0] = extract_bits::<0>(u128::MAX, 128, 0);
+      const ONE_NIBBLE: [Limb; 1] = extract_bits::<1>(0xdead_beef, 12, 4);
+      assert!(EMPTY_AT_END.is_empty());
+      assert_eq!(ONE_NIBBLE, [Limb::MAX - 4]);
+
+      let sources = bigint::thin(bigint::structured_patterns(128));
+      extract_bits_against_bit_model::<0>(&sources);
+      extract_bits_against_bit_model::<1>(&sources);
+      extract_bits_against_bit_model::<2>(&sources);
+      extract_bits_against_bit_model::<3>(&sources);
+      extract_bits_against_bit_model::<17>(&sources);
+    }
+
     /// Every value of 0 to 3 bits, or under Miri of 0 to 2, as each operand, the carry and the
     /// addend of `carrying_mul_bits` and `carrying_mul_add_bits` in `N` limbs, and every pair of
     /// values of 0 to 5 bits, or under Miri of 0 to 3, with each carry and borrow, against `i64`
@@ -8765,6 +8929,13 @@ macro_rules! other_limb_tests {
         assert_eq!(
           checked_signed_diff_bits(&a, &b, full_bits).map(|diff| to_u64_limbs(&diff)),
           b64::checked_signed_diff_bits(&wide_a, &wide_b, full_bits)
+        );
+        let source = (rng.next() as u128) << 64 | rng.next() as u128;
+        let field_bits = (rng.next() % (full_bits.min(128) as u64 + 1)) as u32;
+        let field_start = (rng.next() % (129 - field_bits as u64)) as u32;
+        assert_eq!(
+          to_u64_limbs(&extract_bits::<M>(source, field_start, field_bits)),
+          b64::extract_bits::<N>(source, field_start, field_bits)
         );
         assert_eq!(
           inv_ring_bits(&a, full_bits).map(|inv| to_u64_limbs(&inv)),

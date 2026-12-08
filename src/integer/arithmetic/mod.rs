@@ -1950,6 +1950,13 @@ pub(super) mod domain {
     panic!("bit index out of range")
   }
 
+  /// Panics on a bit field whose `start_bit + Bits` exceeds the bits of its source.
+  #[cold]
+  #[track_caller]
+  pub(crate) const fn bit_field() -> ! {
+    panic!("the bit field is outside the source")
+  }
+
   /// Panics on a Montgomery product whose `inv` does not belong to its modulus, in the words of
   /// the other panics.
   #[cold]

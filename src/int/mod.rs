@@ -1147,6 +1147,14 @@ macro_rules! native {
         }
       }
 
+      /// Bits `start..start + bits` of `source`, zero-extended to `BITS` bits: bit `start + k` of
+      /// `source` becomes bit `k`, and every bit from `bits` up is zero. Requires `bits <= BITS`
+      /// and `start + bits <= 128`.
+      #[inline]
+      pub(crate) const fn extract_bits(source: u128, start: u32, bits: u32) -> $uint {
+        zero_extend(source.unbounded_shr(start) as $uint, bits)
+      }
+
       /// The low `bits / 8` bytes of `value` in reverse order: the reversal of the bytes of the
       /// native integer, shifted down by the `BITS - bits` zeros that it moves from above the
       /// width to below it. Requires `bits` to be a multiple of 8, `bits <= BITS` and
@@ -2117,6 +2125,14 @@ macro_rules! native {
           None if slice::fill(bytes, big_endian, true) != 0 => min_of_bits(bits),
           None => max_of_bits(bits),
         }
+      }
+
+      /// Bits `start..start + bits` of `source` in two's complement, sign-extended to `BITS`
+      /// bits, or zero at zero bits: bit `start + k` of `source` becomes bit `k`, and bit
+      /// `bits - 1` is copied above it. Requires `bits <= BITS` and `start + bits <= 128`.
+      #[inline]
+      pub(crate) const fn extract_bits(source: u128, start: u32, bits: u32) -> $int {
+        sign_extend(source.unbounded_shr(start) as $int, bits)
       }
 
       /// The low `bits / 8` bytes of `value` in reverse order, read in two's complement: the

@@ -1,0 +1,17 @@
+error[E0080]: evaluation panicked: the bit field is outside the source
+ --> tests/ui/extract_outside_the_source.rs:4:31
+  |
+4 | const UNSIGNED_PAST_END: u7 = u7::extract_u8(0xff, 2);
+  |                               ^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `UNSIGNED_PAST_END` failed here
+
+error[E0080]: evaluation panicked: the bit field is outside the source
+ --> tests/ui/extract_outside_the_source.rs:5:29
+  |
+5 | const SIGNED_PAST_END: i7 = i7::extract_i8(-1, 2);
+  |                             ^^^^^^^^^^^^^^^^^^^^^ evaluation of `SIGNED_PAST_END` failed here
+
+error[E0080]: evaluation panicked: the value does not fit in `Bits` bits
+ --> tests/ui/extract_outside_the_source.rs:6:36
+  |
+6 | const FROM_BITS_OUT_OF_RANGE: i7 = i7::from_bits(0x80);
+  |                                    ^^^^^^^^^^^^^^^^^^^ evaluation of `FROM_BITS_OUT_OF_RANGE` failed here

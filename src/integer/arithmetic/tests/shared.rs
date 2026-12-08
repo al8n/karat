@@ -590,6 +590,13 @@ macro_rules! common_rows {
       <[L; N] as $core>::from_words(scrambled, bits, Token::new()),
       "from_words of scrambled words"
     );
+    let field_bits = bits.min(128);
+    let max_start = 128 - field_bits;
+    for source in [0, 1, 0xdead_beef_cafe_babe_0123_4567_89ab_cdef, u128::MAX] {
+      for start in [0, 1.min(max_start), max_start / 2, max_start] {
+        row!($core::from_field_bits(source, start, field_bits));
+      }
+    }
     for src in ["", "+", "-", "-0", "0", "1", "-1", "z", "1_0", "-zz"] {
       for radix in [2, 16, 36] {
         row!($core::from_str_radix_bits(src.as_bytes(), radix, bits));
