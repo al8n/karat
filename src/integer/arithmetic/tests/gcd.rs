@@ -10,7 +10,7 @@
 
 use num_bigint::BigInt;
 use num_integer::Integer;
-use typenum::{IsNotEqual, U3, U4, U5, U6, U192, U65536};
+use typenum::{IsNotEqual, U3, U4, U5, U6, U192, U16384, U65536};
 
 use super::*;
 
@@ -464,8 +464,9 @@ wide_frame!(
   4096
 );
 
-/// Checks 65536-bit unsigned and signed `gcd`, `checked_lcm` and `extended_gcd` in dedicated
-/// frames, run only in the optimized `Full` tier.
+/// Checks 65536-bit unsigned and signed `gcd`, `checked_lcm` and `extended_gcd` (1024 limbs of 64
+/// bits, above the 658-limb and 566-limb subquadratic half-GCD thresholds) and 16384-bit byte-limb
+/// `Uint` and `Int` (2048 limbs of 8 bits) in dedicated frames, run in the optimized `Full` tier.
 #[inline(never)]
 fn check_u65536() {
   type U = Uint<U65536>;
@@ -482,6 +483,54 @@ fn check_u65536() {
     (g.to_big(), x.to_big(), y.to_big()),
     (bezout.gcd, bezout.x, bezout.y)
   );
+
+  // Full-width multi-step pair exercising recursive half-GCD, cosequence products, and tie rules.
+  let mut state = 0x7a3c_6553_6001_u64;
+  let mut next_word = || {
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+  };
+  let mut a_limbs = [0u64; 1024];
+  let mut b_limbs = [0u64; 1024];
+  for (al, bl) in a_limbs.iter_mut().zip(&mut b_limbs) {
+    *al = next_word();
+    *bl = next_word();
+  }
+  a_limbs[1023] |= 1u64 << 62;
+  b_limbs[1023] |= 1u64 << 61;
+  let (ua, ub) = (U::from_limbs(a_limbs), U::from_limbs(b_limbs));
+  let (ba, bb) = (ua.to_big(), ub.to_big());
+  let got_g = both!(IntegerMath::gcd(&ua, &ub));
+  assert_eq!(got_g.to_big(), ba.gcd(&bb));
+  let (eg, ex, ey) = both!(ExtendedGcd::extended_gcd(&ua, &ub));
+  let exp_ext = ba.extended_gcd(&bb);
+  assert_eq!(
+    (eg.to_big(), ex.to_big(), ey.to_big()),
+    (exp_ext.gcd, exp_ext.x, exp_ext.y)
+  );
+
+  // Constructed half-GCD ties `(cu * g, cv * g)` with a 700-limb common factor (`>= 658`, so the
+  // `a' == b' == g` tie also survives a subsequent failed half-GCD call at production thresholds).
+  let mut g_limbs = [0u64; 1024];
+  for limb in g_limbs.iter_mut().take(700) {
+    *limb = next_word();
+  }
+  g_limbs[0] |= 1;
+  g_limbs[699] |= 1u64 << 60;
+  let big_g = U::from_limbs(g_limbs).to_big();
+  for (cu, cv) in [(3u8, 2u8), (2, 3), (8, 5), (5, 8)] {
+    let (lhs_big, rhs_big) = (&big_g * cu, &big_g * cv);
+    let (lhs, rhs) = (U::from_big(&lhs_big), U::from_big(&rhs_big));
+    assert_eq!(both!(IntegerMath::gcd(&lhs, &rhs)).to_big(), big_g);
+    let (tg, tx, ty) = both!(ExtendedGcd::extended_gcd(&lhs, &rhs));
+    let t_exp = lhs_big.extended_gcd(&rhs_big);
+    assert_eq!(
+      (tg.to_big(), tx.to_big(), ty.to_big()),
+      (t_exp.gcd, t_exp.x, t_exp.y)
+    );
+  }
 }
 
 #[inline(never)]
@@ -496,6 +545,93 @@ fn check_i65536() {
     (g.to_big(), x.to_big(), y.to_big()),
     (bezout.gcd, bezout.x, bezout.y)
   );
+
+  // Negative/positive 1024-limb pair through signed `gcd` and `extended_gcd`.
+  let mut a_limbs = [0u64; 1024];
+  let mut b_limbs = [0u64; 1024];
+  let mut state = 0x7a3c_6553_6002_u64;
+  for (al, bl) in a_limbs.iter_mut().zip(&mut b_limbs) {
+    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+    *al = state;
+    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+    *bl = state;
+  }
+  a_limbs[1023] &= 0x3fff_ffff_ffff_ffff;
+  a_limbs[1023] |= 0x2000_0000_0000_0000;
+  b_limbs[1023] &= 0x3fff_ffff_ffff_ffff;
+  b_limbs[1023] |= 0x1000_0000_0000_0000;
+  let ia = -I::from_limbs(a_limbs);
+  let ib = I::from_limbs(b_limbs);
+  let (ba, bb) = (ia.to_big(), ib.to_big());
+  assert_eq!(both!(IntegerMath::gcd(&ia, &ib)).to_big(), ba.gcd(&bb));
+  let (sg, sx, sy) = both!(ExtendedGcd::extended_gcd(&ia, &ib));
+  let s_exp = ba.extended_gcd(&bb);
+  assert_eq!(
+    (sg.to_big(), sx.to_big(), sy.to_big()),
+    (s_exp.gcd, s_exp.x, s_exp.y)
+  );
+}
+
+#[inline(never)]
+fn check_u16384_bytes() {
+  type UBytes = Uint<U16384, [u8; 2048]>;
+  let mut state = 0x7a3c_1638_4001_u64;
+  let mut a_limbs = [0u8; 2048];
+  let mut b_limbs = [0u8; 2048];
+  for (al, bl) in a_limbs.iter_mut().zip(&mut b_limbs) {
+    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+    *al = (state >> 56) as u8;
+    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+    *bl = (state >> 56) as u8;
+  }
+  a_limbs[2047] |= 0x40;
+  b_limbs[2047] |= 0x20;
+  let (ua, ub) = (UBytes::from_limbs(a_limbs), UBytes::from_limbs(b_limbs));
+  let (ba, bb) = (
+    bigint::from_limbs(ua.as_limbs(), false),
+    bigint::from_limbs(ub.as_limbs(), false),
+  );
+  let got_g = both!(IntegerMath::gcd(&ua, &ub));
+  assert_eq!(bigint::from_limbs(got_g.as_limbs(), false), ba.gcd(&bb));
+  let (eg, ex, ey) = both!(ExtendedGcd::extended_gcd(&ua, &ub));
+  let exp_ext = ba.extended_gcd(&bb);
+  assert_eq!(
+    (
+      bigint::from_limbs(eg.as_limbs(), false),
+      bigint::from_limbs(ex.as_limbs(), true),
+      bigint::from_limbs(ey.as_limbs(), true),
+    ),
+    (exp_ext.gcd, exp_ext.x, exp_ext.y)
+  );
+}
+
+#[inline(never)]
+fn check_i16384_bytes() {
+  type IBytes = Int<U16384, [u8; 2048]>;
+  let mut g_limbs = [0u8; 2048];
+  let mut state = 0x7a3c_1638_4002_u64;
+  for limb in g_limbs.iter_mut().take(700) {
+    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+    *limb = (state >> 56) as u8;
+  }
+  g_limbs[0] |= 1;
+  g_limbs[699] = 0x35;
+  let big_g = bigint::from_limbs(&g_limbs, true);
+  for (ca, cb) in [(-8i8, 5i8), (5, -8)] {
+    let (ba, bb) = (&big_g * ca, &big_g * cb);
+    let ia = IBytes::from_limbs(bigint::to_limbs_of(&ba, true).expect("fits"));
+    let ib = IBytes::from_limbs(bigint::to_limbs_of(&bb, true).expect("fits"));
+    let (sg, sx, sy) = both!(ExtendedGcd::extended_gcd(&ia, &ib));
+    let s_exp = ba.extended_gcd(&bb);
+    assert_eq!(
+      (
+        bigint::from_limbs(sg.as_limbs(), false),
+        bigint::from_limbs(sx.as_limbs(), true),
+        bigint::from_limbs(sy.as_limbs(), true),
+      ),
+      (s_exp.gcd, s_exp.x, s_exp.y)
+    );
+  }
 }
 
 /// Checks `gcd`, `lcm`, `checked_lcm` and `extended_gcd` across 7 to 4096 bits (and 65536 bits in
@@ -542,6 +678,8 @@ fn widths_match_num_integer_and_num_bigint() {
     check_i4096(wide);
   }
   if tier().is_full() {
+    check_u16384_bytes();
+    check_i16384_bytes();
     check_u65536();
     check_i65536();
   }

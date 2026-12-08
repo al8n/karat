@@ -474,6 +474,15 @@ fn check_i65536() {
 
   let pow_neg = both!(ModularOps::pow_mod(&a, &exp_neg, &m));
   assert_eq!(Some(pow_neg.to_big()), big_pow(&a_big, &en_big, &m_big));
+
+  // Non-invertible 65536-bit signed pair with a 600-limb common factor (`>= 566`).
+  let mut g_limbs = [0u64; 1024];
+  g_limbs[0] = 0x2468_ace1_1357_9bdf;
+  g_limbs[599] = 0x0123_4567_89ab_cdef;
+  let big_g = I::from_limbs(g_limbs).to_big();
+  let (na, nm) = (I::from_big(&(-&big_g * 5i8)), I::from_big(&(-&big_g * 8i8)));
+  assert_eq!(both!(ModularOps::inv_mod(&na, &nm)), None);
+  assert_eq!(both!(ModularOps::checked_pow_mod(&na, &exp_neg, &nm)), None);
 }
 
 /// Checks `Int<U16384, [u8; 2048]>` across signed modular operations in the `Full` tier.

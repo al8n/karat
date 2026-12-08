@@ -2345,11 +2345,24 @@ mod working_space {
       black_box(Boxed65536::from(array))
     };
 
+    let limit48k = usize::try_from(49_152u32).unwrap_or(usize::MAX);
     let limit64k = usize::try_from(65_536u32).unwrap_or(usize::MAX);
-    if !cfg!(miri) && !cfg!(debug_assertions) && numo::WORK_STACK <= limit64k {
+    if !cfg!(miri)
+      && !cfg!(debug_assertions)
+      && numo::WORK_STACK < usize::MAX
+      && numo::WORK_STACK <= limit64k
+    {
       let base65536 = boxed65536(0x1234_5678_9abc_def1, 0, 0x7fff_ffff_ffff_ffff);
       let exp65536 = boxed65536(0xd1b5_4a32_d192_ed03, 0x9e37_79b9_7f4a_7c15, 0);
       let odd65536 = boxed65536(0xd1b5_4a32_d192_ed03, 0, 0x9000_0000_0000_0001);
+      let even_val65536 = boxed65536(10, 0, 0x4000_0000_0000_0000);
+      let even_mod65536 = boxed65536(6, 0, 0x9000_0000_0000_0000);
+      let gcd64k_work = (numo::WORK_STACK < limit48k) as usize;
+      allocates!(1 + gcd64k_work, gcd64k_work; base65536.gcd(&odd65536));
+      allocates!(4, 1; base65536.extended_gcd(&odd65536));
+      assert!(allocates!(2, 1; base65536.inv_mod(&odd65536)).is_some());
+      assert!(allocates!(2, 1; base65536.checked_inv_mod(&odd65536)).is_some());
+      assert!(allocates!(1, 1; even_val65536.inv_mod(&even_mod65536)).is_none());
       allocates!(2, 1; base65536.pow_mod(&exp65536, &odd65536));
       assert!(allocates!(2, 1; base65536.checked_pow_mod(&exp65536, &odd65536)).is_some());
     } else {
