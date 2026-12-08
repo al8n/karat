@@ -1529,7 +1529,8 @@ mod arithmetic_bits {
     ($uint:ident, $int:ident, $sources:expr, $widths:expr) => {{
       let sources: &[u128] = $sources;
       for bits in $widths {
-        let max_start = 128 - bits;
+        let bits: u32 = bits;
+        let max_start: u32 = 128 - bits;
         let starts: Vec<u32> = if cfg!(miri) {
           let mut starts = vec![
             0,

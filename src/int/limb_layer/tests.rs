@@ -2608,7 +2608,7 @@ macro_rules! limb_layer_tests {
     fn extract_bits_matches_bit_model() {
       const EMPTY_AT_END: [Limb; 0] = extract_bits::<0>(u128::MAX, 128, 0);
       const ONE_NIBBLE: [Limb; 1] = extract_bits::<1>(0xdead_beef, 12, 4);
-      assert_eq!(EMPTY_AT_END, []);
+      assert!(EMPTY_AT_END.is_empty());
       assert_eq!(ONE_NIBBLE, [0xb]);
 
       let sources = bigint::thin(bigint::structured_patterns(128));
@@ -6860,7 +6860,7 @@ macro_rules! limb_layer_tests {
     fn extract_bits_matches_bit_model() {
       const EMPTY_AT_END: [Limb; 0] = extract_bits::<0>(u128::MAX, 128, 0);
       const ONE_NIBBLE: [Limb; 1] = extract_bits::<1>(0xdead_beef, 12, 4);
-      assert_eq!(EMPTY_AT_END, []);
+      assert!(EMPTY_AT_END.is_empty());
       assert_eq!(ONE_NIBBLE, [Limb::MAX - 4]);
 
       let sources = bigint::thin(bigint::structured_patterns(128));

@@ -191,8 +191,10 @@ macro_rules! check_source_pair {
 
         let got_uu = both_field!($uty, $extract_u(u_val, start));
         let got_ui = both_field!($uty, $extract_i(i_val, start));
+        let exp_u_limbs: <$uty as crate::ArrayInteger>::Array =
+          bigint::limbs_of_pattern(&pat, false);
         assert_eq!(u128::wrapping_cast_from(&got_uu), exp_u);
-        assert_eq!(got_uu.to_limbs(), bigint::limbs_of_pattern(&pat, false));
+        assert_eq!(got_uu.to_limbs(), exp_u_limbs);
         assert_eq!(got_ui, got_uu);
         assert_eq!(
           got_uu,
@@ -205,8 +207,10 @@ macro_rules! check_source_pair {
 
         let got_su = both_field!($ity, $extract_u(u_val, start));
         let got_si = both_field!($ity, $extract_i(i_val, start));
+        let exp_s_limbs: <$ity as crate::ArrayInteger>::Array =
+          bigint::limbs_of_pattern(&pat, true);
         assert_eq!(i128::wrapping_cast_from(&got_su), exp_s);
-        assert_eq!(got_su.to_limbs(), bigint::limbs_of_pattern(&pat, true));
+        assert_eq!(got_su.to_limbs(), exp_s_limbs);
         assert_eq!(got_si, got_su);
         assert_eq!(
           got_su,
