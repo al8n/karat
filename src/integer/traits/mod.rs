@@ -1,6 +1,7 @@
 //! The traits that [`Uint`] and [`Int`] implement for their storages, that the ten fixed-width
 //! native integers (`u8` to `u128` and `i8` to `i128`) implement directly, and those of the
-//! non-zero integers [`NonZeroUint`] and [`NonZeroInt`].
+//! non-zero integers [`NonZeroUint`], [`NonZeroInt`] and [`core::num::NonZero`] of those ten
+//! native integers.
 //!
 //! Zero, the limits and one reach generic code in two layers. The general layer, [`FixedInteger`]
 //! (with `BITS` and `SIGNED`) and [`IntegerOne`], requires `Clone` but not `Copy` and has them as
@@ -40,15 +41,24 @@
 //! | [`IntegerFloat`] | yes | yes |
 //! | [`CheckedCastFrom`], [`BoundedCastFrom`] | yes | yes |
 //! | [`WidenFrom`], [`TruncateFrom`] | yes | yes |
+//! | [`IntegerNonZero`] | yes (`NonZero<uN>`) | yes (`NonZero<iN>`) |
 //! | [`ArrayInteger`], [`FromLimbs`] | — (arrays) | — (arrays) |
 //!
 //! See [Method resolution on native integers](FixedInteger#method-resolution-on-native-integers)
-//! for how inherent and `&self` trait methods interact on `uN`, `&uN`, `iN` and `&iN`.
+//! for how inherent and `&self` trait methods interact on `uN`, `&uN`, `iN` and `&iN` (and on
+//! `NonZero<uN>`, `&NonZero<uN>`, `NonZero<iN>` and `&NonZero<iN>`).
 //!
 //! The non-zero traits have the same two layers: [`FixedNonZero`], [`UnsignedNonZero`],
 //! [`SignedNonZero`] and [`NonZeroLimits`] need neither `Copy` nor a constant, so that every storage
 //! implements them, and [`ConstNonZeroLimits`] adds `Copy` and the limits as constants.
-//! [`IntegerNonZero`] names the non-zero integer of an integer, which [`NonZeroOf`] abbreviates.
+//! [`core::num::NonZero`] of `u8` to `u128` implements [`FixedNonZero`] (`Integer = uN`),
+//! [`UnsignedNonZero`] (`Signed = NonZero<iN>`), [`NonZeroLimits`] and [`ConstNonZeroLimits`], and
+//! [`core::num::NonZero`] of `i8` to `i128` implements [`FixedNonZero`] (`Integer = iN`),
+//! [`SignedNonZero`] (`Unsigned = NonZero<uN>`), [`NonZeroLimits`] and [`ConstNonZeroLimits`], each
+//! with the exact meaning of [`NonZeroUint`] or [`NonZeroInt`] over the same storage (and a checked
+//! [`FixedNonZero::new_unchecked`] that panics on zero in every build with no `unsafe` code).
+//! [`IntegerNonZero`] names the non-zero integer of an integer, which [`NonZeroOf`] abbreviates
+//! (`NonZeroOf<u8>` is `core::num::NonZero<u8>`).
 //!
 //! [`FieldOf`]: crate::FieldOf
 //! [`IntegerBytes`]: crate::IntegerBytes
@@ -96,8 +106,8 @@ use crate::{
 
 mod sealed {
   /// Seals the integer traits: only [`Uint`](crate::Uint), [`Int`](crate::Int),
-  /// [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt), `u8` to `u128` and
-  /// `i8` to `i128` implement them.
+  /// [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt), `u8` to `u128`, `i8`
+  /// to `i128` and [`core::num::NonZero`] of those ten integers implement them.
   pub trait Sealed {}
 
   impl<B, R> Sealed for crate::Uint<B, R> {}
@@ -118,6 +128,17 @@ mod sealed {
   impl Sealed for i32 {}
   impl Sealed for i64 {}
   impl Sealed for i128 {}
+
+  impl Sealed for core::num::NonZero<u8> {}
+  impl Sealed for core::num::NonZero<u16> {}
+  impl Sealed for core::num::NonZero<u32> {}
+  impl Sealed for core::num::NonZero<u64> {}
+  impl Sealed for core::num::NonZero<u128> {}
+  impl Sealed for core::num::NonZero<i8> {}
+  impl Sealed for core::num::NonZero<i16> {}
+  impl Sealed for core::num::NonZero<i32> {}
+  impl Sealed for core::num::NonZero<i64> {}
+  impl Sealed for core::num::NonZero<i128> {}
 }
 
 /// An integer of a fixed number of bits: [`Uint`] and [`Int`] over a native integer, an array of
@@ -174,6 +195,16 @@ mod sealed {
 ///   integer or generic type parameter produces `E0034` (`multiple applicable items in scope`).
 ///   Disambiguate with a qualified path such as `FixedInteger::zero()`,
 ///   `CheckedOps::checked_add(&a, &b)`, or `num_integer::Integer::gcd(&a, &b)`.
+/// - **Native `NonZero` (`NonZero<uN>`, `NonZero<iN>`)**: The same rules apply when
+///   [`FixedNonZero`], [`UnsignedNonZero`] or [`SignedNonZero`] is in scope: on a value
+///   `n: NonZero<u8>`, `n.checked_mul(m)` and `n.checked_add(1)` continue to call the standard
+///   library's inherent methods, whereas on a reference `r: &NonZero<u8>`, `&NonZero<u8>` matches
+///   `<NonZero<u8> as FixedNonZero>::checked_mul(&self, &NonZero<u8>)` and
+///   `<NonZero<u8> as UnsignedNonZero>::checked_add(&self, &u8)` first (`E0308` if the argument is
+///   passed by value; dereference `(*r).checked_mul(m)` or destructure `|&n|` to call the inherent
+///   method). For methods that are still unstable on `core::num::NonZero` (`reverse_bits`,
+///   `rotate_left`, `rotate_right`), call the trait by qualified path on a value, as in
+///   `FixedNonZero::reverse_bits(&n)`.
 ///
 /// ```
 /// use numo::{
@@ -1316,24 +1347,35 @@ pub trait SignedBits: Sealed + Sized + IntegerMath {
 }
 
 /// A non-zero integer of a fixed number of bits: [`NonZeroUint`] and [`NonZeroInt`] over the
-/// `NonZero` of a native integer, an array of limbs or a heap storage of one.
+/// `NonZero` of a native integer, an array of limbs or a heap storage of one, and
+/// [`core::num::NonZero`] of `u8` to `u128` and `i8` to `i128` (`NonZero<usize>` and
+/// `NonZero<isize>` are omitted because their bit width varies with the target).
 ///
 /// [`Integer`](Self::Integer) is the integer of the same width and storage that may be zero, which
-/// [`new`](Self::new) takes and [`get`](Self::get) returns. `BITS`, `new`, `get` and the methods of
-/// the bits and the arithmetic are the inherent items of the same names, which a concrete type
-/// reaches without this trait, also in constant contexts, and so is
-/// [`new_unchecked`](Self::new_unchecked), which this trait checks. This trait requires `Clone`
-/// rather than `Copy`, and has no constant but `BITS`, so that every storage implements it at every
-/// width, zero bits included, where no value exists; [`NonZeroLimits`] and [`ConstNonZeroLimits`]
-/// add the limits from one bit. Generic code reaches the items through this trait, which the bound
-/// `B: BitWidth` provides on `NonZeroUint<B>` and `NonZeroInt<B>`; a method call needs the trait in
-/// scope. The operators that a non-zero integer has are not supertraits: generic code that uses one
-/// bounds it. The text is: `FromStr`, whose error is `core::num::ParseIntError`, as for the native
-/// `NonZero` integers, and [`from_str_radix`](Self::from_str_radix), which parse as the integer
-/// does and give the error of the kind `Zero` for zero, and the radix and exponent formats, which
-/// write what the integer of the same value writes.
+/// [`new`](Self::new) takes and [`get`](Self::get) returns (`u8` to `u128` and `i8` to `i128` for
+/// [`core::num::NonZero`]). `BITS`, `new`, `get` and the methods of the bits and the arithmetic are
+/// the inherent items of the same names on [`NonZeroUint`] and [`NonZeroInt`], which a concrete
+/// inline type reaches without this trait, also in constant contexts, and so is
+/// [`new_unchecked`](Self::new_unchecked), which this trait checks in every build (including on
+/// [`core::num::NonZero`], where zero panics instead of causing undefined behavior). This trait
+/// requires `Clone` rather than `Copy`, and has no constant but `BITS`, so that every storage
+/// implements it at every width, zero bits included, where no value exists; [`NonZeroLimits`] and
+/// [`ConstNonZeroLimits`] add the limits from one bit. Generic code reaches the items through this
+/// trait, which the bound `B: BitWidth` provides on `NonZeroUint<B>` and `NonZeroInt<B>`; a method
+/// call needs the trait in scope. On [`core::num::NonZero`], a value receiver (`n.checked_mul(m)`)
+/// calls the standard library's inherent method, while a reference receiver (`r: &NonZero<u8>`)
+/// resolves to the `&self` trait method first (`(*r).checked_mul(m)` or destructuring `|&n|` calls
+/// the inherent method; see
+/// [Method resolution on native integers](FixedInteger#method-resolution-on-native-integers)). The
+/// operators that a non-zero integer has are not supertraits: generic code that uses one bounds it.
+/// The text is: `FromStr`, whose error is `core::num::ParseIntError`, as for the native `NonZero`
+/// integers, and [`from_str_radix`](Self::from_str_radix), which parse as the integer does and give
+/// the error of the kind `Zero` for zero, and the radix and exponent formats, which write what the
+/// integer of the same value writes.
 ///
 /// ```
+/// use core::num::NonZero;
+///
 /// use numo::{
 ///   BitWidth, FixedNonZero, NonZeroUint,
 ///   typenum::{U7, U200},
@@ -1350,10 +1392,13 @@ pub trait SignedBits: Sealed + Sized + IntegerMath {
 /// }
 ///
 /// let five = NonZeroUint::<U7>::new(u7::new(5)).unwrap();
+/// let native_five = NonZero::<u8>::new(5).unwrap();
 /// assert_eq!(ones(&[five, NonZeroUint::<U7>::MAX]), 9);
 /// assert_eq!(squared(&five).map(|square| square.get()), Some(u7::new(25)));
+/// assert_eq!(squared(&native_five).map(NonZero::get), Some(25));
 /// assert_eq!(squared(&NonZeroUint::<U200>::MAX), None);
 /// assert_eq!(<NonZeroUint<U7> as FixedNonZero>::new(u7::ZERO), None);
+/// assert_eq!(<NonZero<u8> as FixedNonZero>::new(0), None);
 ///
 /// // The text: zero is the error of the kind `Zero`, after the errors of the integer.
 /// fn hex<T: FixedNonZero>(text: &str) -> Result<String, core::num::IntErrorKind> {
@@ -1363,6 +1408,7 @@ pub trait SignedBits: Sealed + Sized + IntegerMath {
 ///   }
 /// }
 ///
+/// assert_eq!(hex::<NonZero<u8>>("ff").as_deref(), Ok("0xff 2.55e2"));
 /// assert_eq!(hex::<NonZeroUint<U7>>("7f").as_deref(), Ok("0x7f 1.27e2"));
 /// assert_eq!(hex::<NonZeroUint<U7>>("0"), Err(core::num::IntErrorKind::Zero));
 /// assert_eq!(hex::<NonZeroUint<U7>>("80"), Err(core::num::IntErrorKind::PosOverflow));
@@ -1385,8 +1431,9 @@ pub trait FixedNonZero:
   + LowerExp
   + UpperExp
 {
-  /// The integer of the same width and storage that may be zero: `Uint<B, u8>` for
-  /// `NonZeroUint<B, core::num::NonZero<u8>>`, and so on, and `Uint<B, [L; N]>` for
+  /// The integer of the same width and storage that may be zero: `u8` to `u128` and `i8` to `i128`
+  /// for [`core::num::NonZero`] of those ten integers, `Uint<B, u8>` for
+  /// `NonZeroUint<B, core::num::NonZero<u8>>`, and so on, `Uint<B, [L; N]>` for
   /// `NonZeroUint<B, [L; N]>`, and the `Int` of the same storage for `NonZeroInt`.
   type Integer;
 
@@ -1444,14 +1491,17 @@ pub trait FixedNonZero:
   nonzero_table!(Uint, trait_items![]);
 }
 
-/// A non-zero unsigned integer of a fixed number of bits: [`NonZeroUint`].
+/// A non-zero unsigned integer of a fixed number of bits: [`NonZeroUint`] and
+/// [`core::num::NonZero`] of `u8` to `u128`.
 ///
-/// The methods are the inherent methods of the same names, which a concrete type reaches without
-/// this trait, also in constant contexts: the addition of an integer that may be zero, the next
-/// power of two, the logarithms, the midpoint, the square root, the division rounded up, the bit
-/// width and the cast to [`NonZeroInt`].
+/// The methods are the inherent methods of the same names on [`NonZeroUint`], which a concrete
+/// inline type reaches without this trait, also in constant contexts: the addition of an integer
+/// that may be zero, the next power of two, the logarithms, the midpoint, the square root, the
+/// division rounded up, the bit width and the cast to [`Signed`](Self::Signed).
 ///
 /// ```
+/// use core::num::NonZero;
+///
 /// use numo::{
 ///   NonZeroInt, NonZeroUint, UnsignedNonZero,
 ///   typenum::U7,
@@ -1465,6 +1515,7 @@ pub trait FixedNonZero:
 ///
 /// let hundred = NonZeroUint::<U7>::new(u7::new(100)).unwrap();
 /// assert_eq!(digits(&hundred), 3);
+/// assert_eq!(digits(&NonZero::<u16>::new(1000).unwrap()), 4);
 /// assert_eq!(hundred.checked_add(&u7::new(27)), Some(NonZeroUint::<U7>::MAX));
 /// assert_eq!(hundred.checked_add(&u7::new(28)), None);
 /// assert_eq!(hundred.saturating_add(&u7::new(28)), NonZeroUint::<U7>::MAX);
@@ -1473,21 +1524,27 @@ pub trait FixedNonZero:
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait UnsignedNonZero: FixedNonZero {
-  /// The `NonZeroInt` of the same width in a storage of the same size:
-  /// `NonZeroInt<B, core::num::NonZero<i8>>` for `NonZeroUint<B, core::num::NonZero<u8>>`, and so
-  /// on, and `NonZeroInt<B, [L; N]>` for `NonZeroUint<B, [L; N]>`.
+  /// The non-zero signed integer of the same width in a storage of the same size:
+  /// `core::num::NonZero<i8>` for `core::num::NonZero<u8>` (and so on up to `NonZero<i128>` for
+  /// `NonZero<u128>`), `NonZeroInt<B, core::num::NonZero<i8>>` for
+  /// `NonZeroUint<B, core::num::NonZero<u8>>`, and `NonZeroInt<B, [L; N]>` for
+  /// `NonZeroUint<B, [L; N]>`.
   type Signed;
 
   nonzero_uint_table!(trait_items![]);
 }
 
-/// A non-zero signed integer of a fixed number of bits, in two's complement: [`NonZeroInt`].
+/// A non-zero signed integer of a fixed number of bits, in two's complement: [`NonZeroInt`] and
+/// [`core::num::NonZero`] of `i8` to `i128`.
 ///
-/// The methods are the inherent methods of the same names, which a concrete type reaches without
-/// this trait, also in constant contexts: the sign queries, the negation and the absolute value
-/// in their forms, `unsigned_abs` and the cast to [`NonZeroUint`].
+/// The methods are the inherent methods of the same names on [`NonZeroInt`], which a concrete
+/// inline type reaches without this trait, also in constant contexts: the sign queries, the
+/// negation and the absolute value in their forms, `unsigned_abs` and the cast to
+/// [`Unsigned`](Self::Unsigned).
 ///
 /// ```
+/// use core::num::NonZero;
+///
 /// use numo::{
 ///   NonZeroInt, SignedNonZero,
 ///   typenum::U7,
@@ -1504,19 +1561,23 @@ pub trait UnsignedNonZero: FixedNonZero {
 /// assert_eq!(min.checked_abs(), None);
 /// assert_eq!(min.saturating_abs(), NonZeroInt::<U7>::MAX);
 /// assert_eq!(distance(&min).get(), u7::new(64));
+/// assert_eq!(distance(&NonZero::<i8>::MIN), NonZero::<u8>::new(128).unwrap());
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait SignedNonZero: FixedNonZero {
-  /// The `NonZeroUint` of the same width in a storage of the same size:
-  /// `NonZeroUint<B, core::num::NonZero<u8>>` for `NonZeroInt<B, core::num::NonZero<i8>>`, and so
-  /// on, and `NonZeroUint<B, [L; N]>` for `NonZeroInt<B, [L; N]>`.
+  /// The non-zero unsigned integer of the same width in a storage of the same size:
+  /// `core::num::NonZero<u8>` for `core::num::NonZero<i8>` (and so on up to `NonZero<u128>` for
+  /// `NonZero<i128>`), `NonZeroUint<B, core::num::NonZero<u8>>` for
+  /// `NonZeroInt<B, core::num::NonZero<i8>>`, and `NonZeroUint<B, [L; N]>` for
+  /// `NonZeroInt<B, [L; N]>`.
   type Unsigned;
 
   nonzero_int_table!(trait_items![]);
 }
 
-/// A non-zero integer with limits: [`NonZeroUint`] and [`NonZeroInt`] of at least one bit.
+/// A non-zero integer with limits: [`NonZeroUint`] and [`NonZeroInt`] of at least one bit, and
+/// [`core::num::NonZero`] of `u8` to `u128` and `i8` to `i128`.
 ///
 /// [`min_value`](Self::min_value) and [`max_value`](Self::max_value) return the inherent constants
 /// `MIN` and `MAX`. Zero bits hold no value but zero, so a non-zero integer of zero bits has no
@@ -1525,6 +1586,8 @@ pub trait SignedNonZero: FixedNonZero {
 /// Generic code over `B: BitWidth` adds `B: NonZero`.
 ///
 /// ```
+/// use core::num::NonZero as NativeNonZero;
+///
 /// use numo::{
 ///   BitWidth, NonZeroInt, NonZeroLimits,
 ///   typenum::{NonZero, U7},
@@ -1543,12 +1606,13 @@ pub trait SignedNonZero: FixedNonZero {
 /// let five = NonZeroInt::<U7>::new(i7::new(5)).unwrap();
 /// assert_eq!(largest(&[five, NonZeroInt::<U7>::MIN]), five);
 /// assert_eq!(largest::<NonZeroInt<U7>>(&[]), NonZeroInt::<U7>::MIN);
+/// assert_eq!(largest::<NativeNonZero<i8>>(&[]), NativeNonZero::<i8>::MIN);
 /// assert_eq!(limits::<U7>(), (NonZeroInt::<U7>::MIN, NonZeroInt::<U7>::MAX));
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait NonZeroLimits: FixedNonZero {
-  /// Returns the smallest value: one for `NonZeroUint`, and `MIN` for `NonZeroInt`.
+  /// Returns the smallest value: one for unsigned non-zero integers, and `MIN` for signed ones.
   #[must_use]
   fn min_value() -> Self;
 
@@ -1558,7 +1622,8 @@ pub trait NonZeroLimits: FixedNonZero {
 }
 
 /// A non-zero integer whose limits are constants: [`NonZeroUint`] and [`NonZeroInt`] of at least
-/// one bit, over a `Copy` storage whose integer holds the value inline.
+/// one bit, over a `Copy` storage whose integer holds the value inline, and [`core::num::NonZero`]
+/// of `u8` to `u128` and `i8` to `i128`.
 ///
 /// `MIN` and `MAX` are the inherent constants of the same names, which a concrete type reaches
 /// without this trait, also in constant contexts. Generic code reads them through this trait as
@@ -1567,6 +1632,8 @@ pub trait NonZeroLimits: FixedNonZero {
 /// supertrait `Copy` lets generic code use a value again without cloning it.
 ///
 /// ```
+/// use core::num::NonZero;
+///
 /// use numo::{ConstNonZeroLimits, NonZeroInt, NonZeroUint, typenum::U7};
 ///
 /// // The limits, in a constant context.
@@ -1574,8 +1641,10 @@ pub trait NonZeroLimits: FixedNonZero {
 ///   [T::MIN, T::MAX]
 /// }
 ///
+/// const NATIVE: [NonZero<u8>; 2] = limits();
 /// const UNSIGNED: [NonZeroUint<U7>; 2] = limits();
 /// const SIGNED: [NonZeroInt<U7>; 2] = limits();
+/// assert_eq!(NATIVE, [NonZero::<u8>::MIN, NonZero::<u8>::MAX]);
 /// assert_eq!(UNSIGNED, [NonZeroUint::<U7>::MIN, NonZeroUint::<U7>::MAX]);
 /// assert_eq!(SIGNED, [NonZeroInt::<U7>::MIN, NonZeroInt::<U7>::MAX]);
 /// ```
@@ -1591,33 +1660,40 @@ pub trait ConstNonZeroLimits: NonZeroLimits + Copy {
 
 /// An integer and its non-zero integer: [`Uint`] and [`Int`], whose
 /// [`NonZero`](Self::NonZero) is the [`NonZeroUint`] or [`NonZeroInt`] of the same width over the
-/// non-zero storage of its storage, which [`NonZeroOf`] names.
+/// non-zero storage of its storage, and `u8` to `u128` and `i8` to `i128`, whose
+/// [`NonZero`](Self::NonZero) is [`core::num::NonZero`]`<Self>`, which [`NonZeroOf`] names.
 ///
 /// ```
+/// use core::num::NonZero;
+///
 /// use numo::{FixedNonZero, IntegerNonZero, NonZeroOf, i256, u7};
 ///
 /// const FIVE: NonZeroOf<u7> = NonZeroOf::<u7>::new(u7::new(5)).unwrap();
 ///
 /// // The first value that is not zero.
-/// fn first<T: IntegerNonZero>(values: Vec<T>) -> Option<NonZeroOf<T>> {
-///   values.into_iter().find_map(NonZeroOf::<T>::new)
+/// fn first<T: IntegerNonZero + Clone>(values: &[T]) -> Option<NonZeroOf<T>> {
+///   values.iter().cloned().find_map(NonZeroOf::<T>::new)
 /// }
 ///
-/// assert_eq!(first(vec![u7::ZERO, u7::new(5)]), Some(FIVE));
-/// assert_eq!(first(vec![i256::ZERO]), None);
+/// assert_eq!(first(&[0u8, 5]), NonZero::new(5u8));
+/// assert_eq!(first(&[u7::ZERO, u7::new(5)]), Some(FIVE));
+/// assert_eq!(first(&[i256::ZERO]), None);
+/// assert_eq!(size_of::<Option<NonZeroOf<u8>>>(), 1);
 /// assert_eq!(size_of::<Option<NonZeroOf<u7>>>(), 1);
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait IntegerNonZero: Sealed + Sized {
-  /// The non-zero integer of the same width and storage size: `NonZeroUint<B, R::NonZero>` for
-  /// `Uint<B, R>`, and `NonZeroInt<B, R::NonZero>` for `Int<B, R>`.
+  /// The non-zero integer of the same width and storage size: `core::num::NonZero<Self>` for `u8`
+  /// to `u128` and `i8` to `i128`, `NonZeroUint<B, R::NonZero>` for `Uint<B, R>`, and
+  /// `NonZeroInt<B, R::NonZero>` for `Int<B, R>`.
   type NonZero: FixedNonZero<Integer = Self>;
 }
 
-/// The non-zero integer of the integer `T`: `NonZeroOf<u7>` is
-/// `NonZeroUint<U7, core::num::NonZero<u8>>`, and `NonZeroOf<i256>` is
-/// `NonZeroInt<U256, [u64; 4]>`. It names the non-zero integer of any alias of [`aliases`](crate::aliases).
+/// The non-zero integer of the integer `T`: `NonZeroOf<u8>` is `core::num::NonZero<u8>`,
+/// `NonZeroOf<u7>` is `NonZeroUint<U7, core::num::NonZero<u8>>`, and `NonZeroOf<i256>` is
+/// `NonZeroInt<U256, [u64; 4]>`. It names the non-zero integer of any fixed-width native integer or
+/// alias of [`aliases`](crate::aliases).
 pub type NonZeroOf<T> = <T as IntegerNonZero>::NonZero;
 
 // The constants and methods are the inherent ones, which `Self::` names first, and the functions

@@ -32,7 +32,7 @@ do.
 |---|---|
 | `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers | Available |
 | `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any bit width | Any width in a native integer of up to 128 bits or in limbs of 8, 16, 32, 64 or 128 bits, and with the `std` or the `alloc` feature in a `Box`, updated in place, or shared in an `Rc`, an `Arc` or a `triomphe::Arc`, with a default storage, the aliases `u0`–`u1024` and `i0`–`i1024`, constants, checked construction, also from slices of limbs, compile-time literals via `n!`, comparison, also with the native integers both ways, hashing, the text of the native integers, parsed in every radix and written in decimal, binary, octal, hexadecimal and scientific notation, the bytes in either order, in arrays whose length is part of the type or in slices and buffers, with the byte order of whole bytes, the arithmetic of the native integers in every overflow form with the operators and the `Wrapping<T>` and `Saturating<T>` arithmetic wrappers (including zero-copy views over references, slices, arrays, `Vec`s and heap slices), division, powers, roots, logarithms, greatest common divisor, least common multiple, extended greatest common divisor, modular arithmetic (`reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod`, `inv_mod`), inverse modulo `2^Bits` and Montgomery's product included, the bit operations and shifts with their operators, the casts between any widths and signs and with the native integers, with `From` and `TryFrom` by direction, the conversions with `f64` and `f32`, truncating, saturating, rounded by a mode or exact, with `From` where lossless, serde, as numbers up to 128 bits and decimal strings above, with helpers for decimal strings, Ethereum quantities, fixed-width hexadecimal, reading by type, bytes in either order and ruint's form, and generic traits |
-| `NonZeroUint<Bits, Repr>` and `NonZeroInt<Bits, Repr>`: non-zero integers of any bit width | Any width in the native `NonZero` of a native integer, whose niche makes `Option` free, or in limbs, or over a heap storage, whose pointer keeps `Option` free, with the aliases `NonZeroU1`–`NonZeroU1024` and `NonZeroI1`–`NonZeroI1024`, compile-time literals via `n!`, the methods of the native `NonZero` integers, the byte order of whole bytes, the division of `Uint` by `NonZeroUint`, which cannot panic, `TryFrom` of the integer, the conversions with the native `NonZero` integers by direction, the casts into any integer and, checking for zero, from any integer, serde as their integers, and generic traits |
+| `NonZeroUint<Bits, Repr>` and `NonZeroInt<Bits, Repr>`: non-zero integers of any bit width | Any width in the native `NonZero` of a native integer, whose niche makes `Option` free, or in limbs, or over a heap storage, whose pointer keeps `Option` free, with the aliases `NonZeroU1`–`NonZeroU1024` and `NonZeroI1`–`NonZeroI1024`, compile-time literals via `n!`, the methods of the native `NonZero` integers, the byte order of whole bytes, the division of `Uint` by `NonZeroUint`, which cannot panic, `TryFrom` of the integer, the conversions with the native `NonZero` integers by direction, the casts into any integer and, checking for zero, from any integer, serde as their integers, and generic traits shared with `core::num::NonZero` of `u8`–`u128` and `i8`–`i128` |
 | `FixedBits<Bits, Repr>`: fixed-width bit arrays of any bit width | `#[repr(transparent)]` over `Uint<Bits, Repr>` in any inline or heap storage of `Uint` without numeric arithmetic, with the eighteen aliases `b0`–`b4096` (including `b8`–`b128`), `const fn` bridge and zero-copy reference, slice, array, `Vec` and heap-slice views with `Uint`, `Ord` in big-endian byte order and `Hash` matching `Uint`, `!`, `&`, `|` and `^`, shifts `<<` and `>>` by `u32` that shift bits out to zero without overflowing, bit queries, rotations, `reverse_bits`, byte arrays, slices and `swap_bytes`, compile-time literals via `n!`, fixed-width `0x` hexadecimal text (`Display`, `Debug`, `LowerHex`, `UpperHex`, `FromStr` with `ParseBitsError`), and serde as that fixed-width `0x` string in every format plus `fixed_hex`, `be_bytes` and `le_bytes` |
 | Floating-point types for standard formats such as `f16`, `bf16` and `f128` | Planned |
 | Atomic versions of the integer types | Planned |
@@ -692,9 +692,11 @@ assert_eq!(sum.to_string(), "8");
   `SignedBits` and `FieldOf<Source>` (including every native pair with `Source::BITS >= Self::BITS`)
   the bit operations, `IntegerBytes`, `ByteArray`, `FromByteArray`, `IntegerByteOrder` and
   `UnsignedDigits` the bytes and digits, `CheckedCastFrom`, `BoundedCastFrom`, `WidenFrom` and
-  `TruncateFrom`, which the target implements, the casts, and `IntegerFloat` the conversions with
-  the floats; with the bound `B: BitWidth`, such code uses `Uint<B>` and `Int<B>` for any width
-  from 0 to 65536 bits. On `u8` to `u128` and `i8` to `i128`, a value receiver (`x.checked_add(1)`)
+  `TruncateFrom`, which the target implements, the casts, `IntegerFloat` the conversions with the
+  floats, and `IntegerNonZero` (`NonZeroOf`) the associated non-zero integer (`core::num::NonZero`
+  for `u8` to `i128`); with the bound `B: BitWidth`, such code uses `Uint<B>` and `Int<B>` for any
+  width from 0 to 65536 bits. On `u8` to `u128` and `i8` to `i128` (and `NonZero` of them), a value
+  receiver (`x.checked_add(1)`)
   keeps calling the standard library's inherent method (`CheckedOps::checked_add(&x, &y)` calls the
   trait method on a value), while with a trait in scope a reference receiver (`x: &u8`, as in
   `for x in &[1u8, 2]` or `iter().map(|x| ...)`) matches the `&self` trait method first and fails
@@ -737,8 +739,9 @@ assert_eq!(
 - `NonZeroUint<Bits, Repr>` and `NonZeroInt<Bits, Repr>` hold the values of `Bits` bits that are
   not zero, in the native `NonZero` of a native storage, such as `core::num::NonZero<u8>`, whose
   niche gives `Option` the size of the integer, or in an array of limbs; without `Repr`, the
-  storage is that of the default storage, and `NonZeroOf<T>` names the non-zero integer of an
-  integer `T`, as in `NonZeroOf<u7>`. `new` and `get` convert from and to the integer,
+  storage is that of the default storage, and `NonZeroOf<T>` (`IntegerNonZero`) names the non-zero
+  integer of an integer `T`, such as `NonZeroOf<u7>` (`NonZeroUint<U7, NonZero<u8>>`) or
+  `NonZeroOf<u8>` (`core::num::NonZero<u8>`). `new` and `get` convert from and to the integer,
   `new_unchecked` converts without the check of zero, `from_str_radix` and `FromStr` parse as the
   integer does, with the error of the native `NonZero` integers for zero, `n!` writes a non-zero
   literal over any inline storage at compile time (rejecting zero), the formats and
@@ -754,8 +757,31 @@ assert_eq!(
   casts take a non-zero integer as a source, into any integer, and as a target that takes no zero:
   of `checked_cast`, `strict_cast` and the `unsafe` `unchecked_cast`, and of `widen` from a
   non-zero integer, as the native `From` converts between the `NonZero` integers. The traits
-  `FixedNonZero`, `UnsignedNonZero`, `SignedNonZero`, `NonZeroLimits`, `ConstNonZeroLimits` and
-  `IntegerByteOrder` give them to generic code.
+  `FixedNonZero`, `UnsignedNonZero`, `SignedNonZero`, `NonZeroLimits` and `ConstNonZeroLimits` are
+  implemented for every storage of `NonZeroUint` and `NonZeroInt` and for `core::num::NonZero` of
+  `u8` to `u128` and `i8` to `i128` (with `FixedNonZero::new_unchecked` checking for zero and
+  panicking in every build, and the same value-vs-reference method resolution on `&NonZero<uN>` and
+  `&NonZero<iN>` as on `&uN` and `&iN`), `IntegerNonZero` maps `u8` to `u128` and `i8` to `i128` to
+  `core::num::NonZero<Self>`, and `IntegerByteOrder` gives `NonZeroUint` and `NonZeroInt` the byte
+  order in generic code.
+
+```rust
+use core::num::NonZero;
+
+use numo::{FixedNonZero, IntegerNonZero, NonZeroOf, i256, u7, u256};
+
+fn first_nonzero_square<T: IntegerNonZero + Clone>(values: &[T]) -> Option<T> {
+  let first: NonZeroOf<T> = values.iter().cloned().find_map(NonZeroOf::<T>::new)?;
+  first.checked_mul(&first).map(FixedNonZero::get)
+}
+
+let n: NonZeroOf<u8> = NonZero::<u8>::new(5).unwrap();
+assert_eq!(n.get(), 5);
+assert_eq!(first_nonzero_square(&[0u8, 5]), Some(25u8));
+assert_eq!(first_nonzero_square(&[u7::ZERO, u7::new(5)]), Some(u7::new(25)));
+assert_eq!(first_nonzero_square(&[u256::ZERO, u256::from(12u64)]), Some(u256::from(144u64)));
+assert_eq!(first_nonzero_square(&[i256::ZERO]), None);
+```
 
 #### License
 
