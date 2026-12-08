@@ -4,8 +4,8 @@ use std::{
 };
 
 use typenum::{
-  IsGreater, NonZero, True, U1, U2, U7, U8, U9, U12, U24, U64, U65, U100, U127, U128, U129, U200,
-  U256, U1024,
+  IsGreater, NonZero, True, U0, U1, U2, U7, U8, U9, U12, U24, U64, U65, U100, U127, U128, U129,
+  U200, U256, U1024,
 };
 
 use super::{
@@ -26,6 +26,7 @@ macro_rules! assert_fixed {
   ($($ty:ty),+ $(,)?) => {$({
     type T = $ty;
     assert_eq!(<T as FixedInteger>::BITS, T::BITS);
+    assert_eq!(<T as FixedInteger>::SIGNED, T::SIGNED);
     assert_eq!(<T as FixedInteger>::zero(), T::ZERO);
     assert_eq!(<T as FixedInteger>::min_value(), T::MIN);
     assert_eq!(<T as FixedInteger>::max_value(), T::MAX);
@@ -129,6 +130,17 @@ fn constants_and_queries_are_the_inherent_ones() {
     Int<U129, [u128; 2]>,
     i256,
   );
+  // Zero bits: `min_value()` and `zero()` are both zero on `Int<U0>`, while `SIGNED` tells the
+  // sign apart in inherent and trait items alike.
+  const _: () = assert!(!Uint::<U0>::SIGNED && Int::<U0>::SIGNED);
+  const _: () = assert!(!<Uint<U0> as FixedInteger>::SIGNED && <Int<U0> as FixedInteger>::SIGNED);
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    type HeapU = Uint<U256, std::boxed::Box<[u64; 4]>>;
+    type HeapI = Int<U256, std::boxed::Box<[u64; 4]>>;
+    const _: () = assert!(!HeapU::SIGNED && HeapI::SIGNED);
+    const _: () = assert!(!<HeapU as FixedInteger>::SIGNED && <HeapI as FixedInteger>::SIGNED);
+  }
 }
 
 #[test]
@@ -229,8 +241,12 @@ fn check_layers<T: ConstFixedInteger>() {
 fn check_width<B: BitWidth>(bits: u32) {
   assert_eq!(Uint::<B>::BITS, bits);
   assert_eq!(Int::<B>::BITS, bits);
+  assert!(!Uint::<B>::SIGNED);
+  assert!(Int::<B>::SIGNED);
   assert_eq!(<Uint<B> as FixedInteger>::BITS, bits);
   assert_eq!(<Int<B> as FixedInteger>::BITS, bits);
+  assert!(!<Uint<B> as FixedInteger>::SIGNED);
+  assert!(<Int<B> as FixedInteger>::SIGNED);
   assert_eq!(
     <Uint<B> as ConstFixedInteger>::MIN,
     <Uint<B> as ConstFixedInteger>::ZERO

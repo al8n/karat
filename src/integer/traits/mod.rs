@@ -166,6 +166,14 @@ pub trait FixedInteger:
   /// The number of bits, `Bits`.
   const BITS: u32;
 
+  /// Whether the integer is signed: `false` for [`Uint`] and unsigned integers, and `true` for
+  /// [`Int`] and signed integers.
+  ///
+  /// At zero bits, [`min_value`](Self::min_value) and [`zero`](Self::zero) are both zero for
+  /// [`Int`], so comparing them cannot tell [`Int`] apart from [`Uint`]; this constant gives the
+  /// sign of the type at every width, and in a constant expression without constructing a value.
+  const SIGNED: bool;
+
   /// Returns zero.
   #[must_use]
   fn zero() -> Self;
@@ -1504,6 +1512,7 @@ pub type NonZeroOf<T> = <T as IntegerNonZero>::NonZero;
 // supertrait, are the whole bound.
 impl<B: FitsBits<R>, R: UintRepr + Clone> FixedInteger for Uint<B, R> {
   const BITS: u32 = Self::BITS;
+  const SIGNED: bool = Self::SIGNED;
 
   #[inline]
   fn zero() -> Self {
@@ -1540,6 +1549,7 @@ impl<B: FitsBits<R>, R: UintRepr + Clone> FixedInteger for Uint<B, R> {
 
 impl<B: FitsBits<R>, R: IntRepr + Clone> FixedInteger for Int<B, R> {
   const BITS: u32 = Self::BITS;
+  const SIGNED: bool = Self::SIGNED;
 
   #[inline]
   fn zero() -> Self {

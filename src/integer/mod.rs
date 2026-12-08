@@ -1803,6 +1803,17 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   /// The number of bytes of the value, `ceil(Bits / 8)`: the length of its arrays of bytes, and
   /// of the buffer that it copies its bytes to.
   pub const BYTES: usize = bytes::byte_count(B::U32);
+
+  /// Whether the integer is signed, `false`.
+  ///
+  /// ```
+  /// use numo::{Uint, typenum::U0, u7, u256};
+  ///
+  /// assert!(!u7::SIGNED);
+  /// assert!(!u256::SIGNED);
+  /// assert!(!Uint::<U0>::SIGNED);
+  /// ```
+  pub const SIGNED: bool = false;
 }
 
 impl<B: FitsBits<R>, R: InlineUintRepr> Uint<B, R> {
@@ -1828,6 +1839,17 @@ impl<B: FitsBits<R>, R: IntRepr> Int<B, R> {
   /// The number of bytes of the value, `ceil(Bits / 8)`: the length of its arrays of bytes, and
   /// of the buffer that it copies its bytes to.
   pub const BYTES: usize = bytes::byte_count(B::U32);
+
+  /// Whether the integer is signed, `true`.
+  ///
+  /// ```
+  /// use numo::{Int, i7, i256, typenum::U0};
+  ///
+  /// assert!(i7::SIGNED);
+  /// assert!(i256::SIGNED);
+  /// assert!(Int::<U0>::SIGNED);
+  /// ```
+  pub const SIGNED: bool = true;
 }
 
 impl<B: FitsBits<R>, R: InlineIntRepr> Int<B, R> {
