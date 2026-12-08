@@ -26,10 +26,14 @@
 //! through its own method. A [`NonZeroUint`](crate::NonZeroUint) or a
 //! [`NonZeroInt`](crate::NonZeroInt) is written and read as its integer, and zero does not read;
 //! [`Wrapping<T>`](crate::Wrapping) and [`Saturating<T>`](crate::Saturating) serialize and
-//! deserialize transparently as `T`, while the helper modules below take the integer itself.
+//! deserialize transparently as `T`, while the helper modules below take the integer itself; and
+//! [`FixedBits`](crate::FixedBits) is written and read as its fixed-width `0x` hexadecimal text in
+//! every format (human-readable and binary alike), with [`fixed_hex`], [`be_bytes`] and
+//! [`le_bytes`] also accepting it.
 //! The table of the classes and the details are in [`serde`](crate::Uint#serde).
 //!
-//! The text of an integer above 128 bits, and of a `Scaled` whose scale is above the fraction
+//! The text of [`FixedBits`](crate::FixedBits), of an integer above 128 bits, and of a `Scaled`
+//! whose scale is above the fraction
 //! digits of its decimal, is written through `collect_str`, which numo streams with no buffer and
 //! no allocation. A format that keeps serde's default `collect_str`, such as bincode, ciborium,
 //! rmp-serde or toml, collects the text in a `String` of its own.
@@ -94,8 +98,9 @@
 //!   [`Quantity`](quantity::Quantity) takes `Uint`, `NonZeroUint`, the native integers from `u8` to
 //!   `u128`, and their `NonZero`.
 //! - [`fixed_hex`]: `0x` and two lowercase hexadecimal digits for each byte of the width, the
-//!   pattern of the `Bits` bits of a negative `Int`. Its trait [`FixedHex`](fixed_hex::FixedHex)
-//!   takes `Uint`, `Int`, `NonZeroUint` and `NonZeroInt`, the native integers from `u8` to `u128`
+//!   pattern of the `Bits` bits of a negative `Int` and the default form of
+//!   [`FixedBits`](crate::FixedBits). Its trait [`FixedHex`](fixed_hex::FixedHex) takes `Uint`,
+//!   `Int`, `NonZeroUint`, `NonZeroInt` and `FixedBits`, the native integers from `u8` to `u128`
 //!   and from `i8` to `i128`, and their `NonZero`.
 //! - [`typed`]: the form of the defaults, read alone and by its type in every format: up to 128
 //!   bits the native integer of the class of the width, and above a decimal string. Its trait
@@ -103,8 +108,8 @@
 //! - [`be_bytes`] and [`le_bytes`]: the bytes of the value, most or least significant first, in
 //!   two's complement extended by copies of the sign for `Int`, as serde's bytes. Their traits
 //!   [`BeBytes`](be_bytes::BeBytes) and [`LeBytes`](le_bytes::LeBytes) take `Uint`, `Int`,
-//!   `NonZeroUint` and `NonZeroInt` of up to 8192 bits, the native integers from `u8` to `u128` and
-//!   from `i8` to `i128`, and their `NonZero`.
+//!   `NonZeroUint`, `NonZeroInt` and `FixedBits` of up to 8192 bits, the native integers from `u8`
+//!   to `u128` and from `i8` to `i128`, and their `NonZero`.
 //! - [`ruint`]: the form of ruint's `Uint`, which alloy's `U256` has: a QUANTITY in a
 //!   human-readable format and the bytes of the value, most significant first, in another, read as
 //!   ruint 1.21 reads it, and more. Its trait [`RuintForm`](ruint::RuintForm) takes `Uint` and

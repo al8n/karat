@@ -2643,6 +2643,7 @@ mod compare;
 mod digits;
 mod division;
 mod fields;
+mod fixed_bits;
 mod floats;
 mod gcd;
 #[cfg(any(feature = "std", feature = "alloc"))]

@@ -780,6 +780,42 @@ FEATURES
     (`WrappingOps` / `SaturatingOps`), `abs`, `signum`, `is_positive` and `is_negative`
     (`SignedFixedInteger`), `is_power_of_two` (`UnsignedMath`), and `next_power_of_two` on
     `Wrapping` (`UnsignedMath`).
+- `FixedBits<Bits, Repr>`: `#[repr(transparent)]` fixed-width bit arrays of `Bits` bits over
+  `Uint<Bits, Repr>` (with no bounds on the struct definition, default storage
+  `<Bits as BitWidth>::Unsigned`, and no `Deref` or numeric arithmetic), supporting every inline
+  and heap storage of `Uint`.
+  - Inherent `const fn` bridge `from_uint`, `as_uint` and `as_uint_mut`, runtime `into_uint`,
+    `From<Uint<B, R>>` and `From<FixedBits<B, R>> for Uint<B, R>`, `Borrow<Uint<B, R>>`,
+    `BorrowMut<Uint<B, R>>`, `AsRef<Uint<B, R>>` and `AsMut<Uint<B, R>>`, and minimal-bound
+    `Clone` (with `clone_from`), `Copy`, `Default`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`
+    (lexicographical big-endian byte order) and `Hash` (matching `Uint` across storages).
+  - Eighteen lowercase aliases re-exported at the crate root and in `aliases`, in the default
+    storage of each width: `b0`, `b1`, `b8`, `b16`, `b32`, `b64`, `b128`, `b160`, `b192`, `b256`,
+    `b320`, `b384`, `b448`, `b512`, `b768`, `b1024`, `b2048` and `b4096` (distinct from `typenum`'s
+    uppercase type-level bits `typenum::B0` and `typenum::B1`), and compile-time `n!` literals over
+    every inline storage.
+  - Constants `BITS`, `BYTES` and `ZERO` (`R: InlineUintRepr`); `!`, `&`, `|` and `^` in all four
+    value and reference combinations and `&=`, `|=` and `^=` by value and by reference
+    (`R: UintReprMut`); `<<`, `>>`, `<<=` and `>>=` by `u32` and `&u32` that shift bits out and
+    zeros in (producing zero whenever `shift >= Bits` without overflowing or panicking), preserving
+    `Uint`'s heap allocation contract on `Box` and shared pointers; bit methods `bit`, `set_bit`,
+    `count_ones`, `count_zeros`, `leading_zeros`, `trailing_zeros`, `leading_ones`,
+    `trailing_ones`, `highest_one`, `lowest_one`, `reverse_bits`, `rotate_left` and `rotate_right`;
+    and byte methods `to_be_bytes`, `to_le_bytes`, `checked_from_be_bytes`,
+    `checked_from_le_bytes`, `from_be_bytes`, `from_le_bytes`, `swap_bytes`,
+    `checked_from_be_slice`, `checked_from_le_slice`, `copy_be_bytes_to`, `copy_le_bytes_to`,
+    `byte`, and (with `std` or `alloc`) `to_be_bytes_vec` and `to_le_bytes_vec`.
+  - Fixed-width hexadecimal text and `ParseBitsError` (`#[non_exhaustive]` with `IsVariant`
+    predicates and variants `Prefix`, `Length`, `InvalidDigit` and `Overflow`, checked in that
+    order): `Display` and `Debug` write `0x` followed by `2 * BYTES` lowercase hexadecimal digits
+    (`0x` at zero bits), `LowerHex` and `UpperHex` write the `2 * BYTES` digits (or with `0x` under
+    `#`) streaming through a 64-byte stack buffer, all four honour formatter width, fill and
+    alignment, and `FromStr` parses `0x` or `0X` followed by `2 * BYTES` hexadecimal digits of
+    either case with unused high bits zero.
+  - Under the `serde` feature, `Serialize` and `Deserialize` through `serde_core` using the
+    fixed-width `0x` hexadecimal string in every format (human-readable and binary alike, rejecting
+    non-string inputs with `"expected a hexadecimal string"`), and `FixedBits` support in
+    `numo::serde::{fixed_hex, be_bytes, le_bytes}` (`required` and `optional`).
 - The arithmetic methods of `Decimal`, `Uint` and `Int`, inherent and in the traits, take the
   receiver and the operands by reference, as in `a.checked_add(&b)`, so that a call does not copy a
   wide value, while the operators keep the signatures of their standard traits. The casts, between

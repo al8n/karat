@@ -67,3 +67,50 @@ impl fmt::Display for FromFloatError {
 }
 
 impl core::error::Error for FromFloatError {}
+
+/// The error returned when parsing [`FixedBits`](crate::FixedBits) from text with
+/// [`FromStr`](core::str::FromStr).
+///
+/// [`FixedBits`](crate::FixedBits) parses the strict fixed-width hexadecimal grammar that its
+/// [`Display`](fmt::Display) writes: `0x` or `0X`, followed by `2 * BYTES` ASCII hexadecimal
+/// digits of either case (`2 * ceil(Bits / 8)` digits, none at zero bits), with every bit of the
+/// first byte at `Bits` or above equal to zero. The rules are checked in the order of the
+/// variants, so a text that breaks more than one rule reports the first.
+///
+/// ```
+/// use numo::{
+///   FixedBits, ParseBitsError,
+///   typenum::{U12, U32},
+/// };
+///
+/// assert_eq!("deadbeef".parse::<FixedBits<U32>>(), Err(ParseBitsError::Prefix));
+/// assert_eq!("0xdead".parse::<FixedBits<U32>>(), Err(ParseBitsError::Length));
+/// assert_eq!("0xdeadbeeg".parse::<FixedBits<U32>>(), Err(ParseBitsError::InvalidDigit));
+/// assert_eq!("0x1fff".parse::<FixedBits<U12>>(), Err(ParseBitsError::Overflow));
+/// assert!(ParseBitsError::Prefix.is_prefix());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::IsVariant)]
+#[non_exhaustive]
+pub enum ParseBitsError {
+  /// The text does not start with `0x` or `0X`.
+  Prefix,
+  /// The number of bytes after the prefix is not two for each byte of the width.
+  Length,
+  /// A byte after the prefix is not an ASCII hexadecimal digit (`0`–`9`, `a`–`f`, `A`–`F`).
+  InvalidDigit,
+  /// A bit of the first byte at `Bits` or above is set.
+  Overflow,
+}
+
+impl fmt::Display for ParseBitsError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(match self {
+      Self::Prefix => "hexadecimal string without the 0x prefix",
+      Self::Length => "hexadecimal string does not match the width",
+      Self::InvalidDigit => "invalid digit found in string",
+      Self::Overflow => "number too large to fit in target type",
+    })
+  }
+}
+
+impl core::error::Error for ParseBitsError {}

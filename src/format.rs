@@ -1,8 +1,11 @@
-//! The formatting that the decimals and the integers share: the padding that the integer formats
-//! of the standard library apply, written by hand so that a text can be written in parts, without a
-//! buffer of its size, and the radix and exponent formats of the integers stored in limbs.
+//! The formatting and fixed-width hexadecimal parsing that the decimals, the integers and the bit
+//! arrays share: the padding that the integer formats of the standard library apply, written by
+//! hand so that a text can be written in parts without a buffer of its size, the radix and exponent
+//! formats of the integers stored in limbs, and the fixed-width hexadecimal writer and reader.
 
 use core::fmt::{self, Alignment, Formatter, Write};
+
+use crate::ParseBitsError;
 
 /// Zeros written in chunks, so padding and precision need no buffer of their size.
 const ZEROS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -208,6 +211,20 @@ pub(crate) fn pad(
   len: usize,
   body: impl FnOnce(&mut Formatter<'_>) -> fmt::Result,
 ) -> fmt::Result {
+  pad_with(f, sign, prefix, f.sign_aware_zero_pad(), len, body)
+}
+
+/// Writes `sign`, `prefix` and a body of `len` bytes padded to the width of `f`, inserting zeros
+/// between `prefix` and `body` only when `zero_pad` is `true` and otherwise padding with the fill
+/// and alignment of `f`.
+fn pad_with(
+  f: &mut Formatter<'_>,
+  sign: Option<char>,
+  prefix: &str,
+  zero_pad: bool,
+  len: usize,
+  body: impl FnOnce(&mut Formatter<'_>) -> fmt::Result,
+) -> fmt::Result {
   let text_len = usize::from(sign.is_some())
     .saturating_add(prefix.len())
     .saturating_add(len);
@@ -220,7 +237,7 @@ pub(crate) fn pad(
     return body(f);
   }
 
-  if f.sign_aware_zero_pad() {
+  if zero_pad {
     write_prefix(f, sign, prefix)?;
     write_zeros(f, padding)?;
     return body(f);
@@ -236,6 +253,121 @@ pub(crate) fn pad(
   write_prefix(f, sign, prefix)?;
   body(f)?;
   write_fill(f, fill, after)
+}
+
+/// Writes the `2 * ceil(bits / 8)` hexadecimal digits of `bits` bits, most significant first, in
+/// uppercase if `upper` and lowercase otherwise, reading 64-bit words from `word` with bits from
+/// `bits` up masked to zero, and streaming through a 64-byte stack buffer regardless of width.
+/// Zero bits write no digits. Formatter width, fill and alignment are ignored.
+pub(crate) fn write_fixed_hex_digits(
+  bits: u32,
+  upper: bool,
+  word: impl Fn(usize) -> u64,
+  f: &mut Formatter<'_>,
+) -> fmt::Result {
+  let bits = u64::from(bits);
+  // The digits still to write, two for each byte of the width, counted in `u64`, which holds the
+  // count of every width below `2^32` bits. Digit `k` holds bits `4k` to `4k + 3`, in word
+  // `k / 16`.
+  let alphabet = DIGITS[usize::from(upper)];
+  let mut digits = 2 * bits.div_ceil(8);
+  let mut buf = [0; 64];
+  let mut len = 0;
+  while digits > 0 {
+    let index = (digits - 1) / 16;
+    // The bits of the word from `bits` up count as zeros.
+    let valid = bits.saturating_sub(64 * index);
+    let mask = if valid >= 64 {
+      u64::MAX
+    } else {
+      (1 << valid) - 1
+    };
+    let current = word(usize::try_from(index).map_err(|_| fmt::Error)?) & mask;
+    while digits > 16 * index {
+      digits -= 1;
+      buf[len] = alphabet[((current >> (4 * (digits % 16))) & 0xf) as usize];
+      len += 1;
+      if len == buf.len() {
+        f.write_str(ascii(&buf)?)?;
+        len = 0;
+      }
+    }
+  }
+  if len > 0 {
+    f.write_str(ascii(&buf[..len])?)?;
+  }
+  Ok(())
+}
+
+/// Writes the fixed-width hexadecimal digits of `bits` bits, preceded by `"0x"` when `prefix` is
+/// `true`, in uppercase if `upper`, padded to the width, fill and alignment of `f` (ignoring
+/// precision and the `+` and `0` flags, since the digits already have fixed width).
+pub(crate) fn write_fixed_hex(
+  bits: u32,
+  prefix: bool,
+  upper: bool,
+  word: impl Fn(usize) -> u64,
+  f: &mut Formatter<'_>,
+) -> fmt::Result {
+  let count = 2 * u64::from(bits.div_ceil(8));
+  // A count beyond `usize` exceeds every width, so the saturated length pads nothing either.
+  let len = usize::try_from(count).unwrap_or(usize::MAX);
+  let prefix = if prefix { "0x" } else { "" };
+  pad_with(f, None, prefix, false, len, |f| {
+    write_fixed_hex_digits(bits, upper, word, f)
+  })
+}
+
+/// The value of `byte` as a hexadecimal digit of either case, or `None` for any other byte, among
+/// them a sign, `_`, whitespace and every byte of a character outside ASCII.
+#[inline]
+pub(crate) fn hex_digit(byte: u8) -> Option<u64> {
+  match byte {
+    b'0'..=b'9' => Some(u64::from(byte - b'0')),
+    b'a'..=b'f' => Some(u64::from(byte - b'a') + 10),
+    b'A'..=b'F' => Some(u64::from(byte - b'A') + 10),
+    _ => None,
+  }
+}
+
+/// The 64-bit word at `index` of the value whose hexadecimal digits, most significant first, are
+/// `digits`, every one of which [`hex_digit`] reads: the sixteen digits of the word, counted from
+/// the end of the text, or as many of them as there are, and zero beyond the digits.
+pub(crate) fn hex_word(digits: &[u8], index: usize) -> u64 {
+  // The digits of the words below `index` end the text.
+  let end = digits.len().saturating_sub(index.saturating_mul(16));
+  digits[end.saturating_sub(16)..end]
+    .iter()
+    .fold(0, |word, &digit| word << 4 | hex_digit(digit).unwrap_or(0))
+}
+
+/// Checks `text` against the fixed-width hexadecimal grammar of `bits` bits and returns the slice
+/// of digits after the prefix, or the first rule broken, in order: `0x` or `0X` prefix;
+/// `2 * ceil(bits / 8)` bytes after the prefix; every byte an ASCII hexadecimal digit of either
+/// case; and every bit of the first byte at `bits` or above equal to zero.
+pub(crate) fn check_fixed_hex(text: &[u8], bits: u32) -> Result<&[u8], ParseBitsError> {
+  let digits = match text {
+    [b'0', b'x' | b'X', digits @ ..] => digits,
+    _ => return Err(ParseBitsError::Prefix),
+  };
+  // The digits of the width, counted in `u64`, which holds them and every length of a text, so
+  // that no count overflows and no length is cast to `u32`.
+  let count = 2 * u64::from(bits.div_ceil(8));
+  if digits.len() as u64 != count {
+    return Err(ParseBitsError::Length);
+  }
+  if !digits.iter().all(|&digit| hex_digit(digit).is_some()) {
+    return Err(ParseBitsError::InvalidDigit);
+  }
+  // The first byte holds the bits of the width above its last whole byte, one to eight, and zeros
+  // above them. Zero bits have no digits, and so no first byte.
+  if let [high, low, ..] = digits {
+    let first = hex_digit(*high).unwrap_or(0) << 4 | hex_digit(*low).unwrap_or(0);
+    if first >> ((bits - 1) % 8 + 1) != 0 {
+      return Err(ParseBitsError::Overflow);
+    }
+  }
+  Ok(digits)
 }
 
 fn write_prefix(f: &mut Formatter<'_>, sign: Option<char>, prefix: &str) -> fmt::Result {
