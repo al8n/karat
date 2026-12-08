@@ -358,7 +358,8 @@ assert_eq!(product.to_string(), "15");
 assert_eq!(sum.to_string(), "8");
 ```
 
-- `const` items and methods: `BITS`, `ZERO`, `MIN` and `MAX`, and `ONE` from one bit for `Uint`
+- `const` items and methods: `BITS`, `BYTES` and `SIGNED` (`false` for `Uint`, `true` for `Int`,
+  inherent for every storage), `ZERO`, `MIN` and `MAX`, and `ONE` from one bit for `Uint`
   and from two bits for `Int`; for a native integer, `new`, which panics if the value does not fit,
   `try_new`, which returns an error instead, and `value`, and for `Int` over a native integer
   `to_bits`, `from_bits` and `try_from_bits`, which convert with the `Bits`-bit two's-complement
@@ -673,36 +674,56 @@ assert_eq!(sum.to_string(), "8");
   the width; `typed`, the form of the defaults, read alone and by its type in every format;
   `be_bytes` and `le_bytes`, the bytes of the value in either order, up to 8192 bits; and `ruint`,
   the form of ruint's `Uint`, read as ruint 1.21 reads it.
-- Traits with one implementation for every storage of a kind, for generic code, in two layers. The
-  general layer requires `Clone` but not `Copy`: `FixedInteger`, with `zero()`, `min_value()`,
-  `max_value()`, `is_zero`, `is_one`, the operators, `FromStr`, the formats and
-  `from_str_radix()`, and `IntegerOne`, with `one()`; `zero()`, `min_value()`, `max_value()` and
+- Traits with one implementation for every storage of a kind and for the ten fixed-width native
+  integers (`u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64` and `i128`; `usize` and
+  `isize` are omitted because their bit width varies with the target), for generic code, in two
+  layers. The general layer requires `Clone` but not `Copy`: `FixedInteger`, with `BITS`, `SIGNED`,
+  `zero()`, `min_value()`, `max_value()`, `is_zero`, `is_one`, the operators, `FromStr`, the formats
+  and `from_str_radix()`, and `IntegerOne`, with `one()`; `zero()`, `min_value()`, `max_value()` and
   `one()` return the constants `ZERO`, `MIN`, `MAX` and `ONE`, and `IntegerAssign` adds the compound
   assignments. The const layer, `ConstFixedInteger` and `ConstIntegerOne`, adds `Copy` and the
   constants themselves, which a generic `const fn` can read. `UnsignedFixedInteger` and
-  `SignedFixedInteger` have the methods of each sign, `NativeInteger`, `ArrayInteger`, with the
-  slices of limbs, and `FromLimbs` the construction of each kind, the arithmetic traits
-  `OverflowingOps`, `CheckedOps`, `WrappingOps`, `SaturatingOps`, `StrictOps` and `UncheckedOps` the
-  arithmetic, `IntegerMath`, `ExtendedGcd`, `UnsignedMath` and `SignedMath` the functions without
-  an overflow prefix, such as `pow`, `isqrt`, `ilog10`, `gcd`, `lcm` and `extended_gcd`,
-  `ModularOps` the arithmetic modulo a modulus, `IntegerBits`, `UnsignedBits` and `SignedBits` the
-  bit operations, `IntegerBytes`, `ByteArray`, `FromByteArray` and `IntegerByteOrder` the bytes,
-  `CheckedCastFrom`, `BoundedCastFrom`, `WidenFrom` and `TruncateFrom`, which the target implements,
-  the casts, and `IntegerFloat` the conversions with the floats; with the bound `B: BitWidth`, such
-  code uses `Uint<B>` and `Int<B>` for any width from 0 to 65536 bits.
+  `SignedFixedInteger` have the methods of each sign, `NativeInteger` (identity on `u8` to `i128`),
+  `ArrayInteger`, with the slices of limbs, and `FromLimbs` the construction of each kind, the
+  arithmetic traits `OverflowingOps`, `CheckedOps`, `WrappingOps`, `SaturatingOps`, `StrictOps` and
+  `UncheckedOps` the arithmetic, `IntegerMath`, `ExtendedGcd`, `UnsignedMath` and `SignedMath` the
+  functions without an overflow prefix, such as `pow`, `isqrt`, `ilog10`, `gcd`, `lcm` and
+  `extended_gcd`, `ModularOps` the arithmetic modulo a modulus, `IntegerBits`, `UnsignedBits`,
+  `SignedBits` and `FieldOf<Source>` (including every native pair with `Source::BITS >= Self::BITS`)
+  the bit operations, `IntegerBytes`, `ByteArray`, `FromByteArray`, `IntegerByteOrder` and
+  `UnsignedDigits` the bytes and digits, `CheckedCastFrom`, `BoundedCastFrom`, `WidenFrom` and
+  `TruncateFrom`, which the target implements, the casts, and `IntegerFloat` the conversions with
+  the floats; with the bound `B: BitWidth`, such code uses `Uint<B>` and `Int<B>` for any width
+  from 0 to 65536 bits. On `u8` to `u128` and `i8` to `i128`, a value receiver (`x.checked_add(1)`)
+  keeps calling the standard library's inherent method (`CheckedOps::checked_add(&x, &y)` calls the
+  trait method on a value), while with a trait in scope a reference receiver (`x: &u8`, as in
+  `for x in &[1u8, 2]` or `iter().map(|x| ...)`) matches the `&self` trait method first and fails
+  with `E0308` on a value argument (just as `num_traits::CheckedAdd` in `num-traits 0.2.19` does on
+  `&u8`): dereference (`(*x).checked_add(1)`) or destructure (`for &x in ...`, `|&x| ...`) to call
+  the inherent method, and use a qualified path if `num-traits` or `num-integer` is imported in the
+  same scope (`E0034`).
 
 ```rust
-use numo::{ExtendedGcd, i7, i256, u7, u256};
+use numo::{CheckedOps, ExtendedGcd, FixedInteger, i7, i256, u7, u256};
 
 const GCD: u7 = u7::new(12).gcd(&u7::new(42));
 assert_eq!(GCD, u7::new(6));
 assert_eq!(u7::new(12).lcm(&u7::new(42)), u7::new(84));
 assert_eq!(i7::MIN.gcd(&i7::ZERO), u7::new(64));
 
+fn checked_total<T: FixedInteger + CheckedOps>(values: &[T]) -> Option<T> {
+  values.iter().try_fold(T::zero(), |acc, x| acc.checked_add(x))
+}
+
+assert_eq!(checked_total(&[10u64, 20, 30]), Some(60));
+assert_eq!(checked_total(&[u7::new(100), u7::new(27)]), Some(u7::MAX));
+assert_eq!(checked_total(&[u256::MAX, u256::ONE]), None);
+
 fn bezout<T: ExtendedGcd>(a: &T, b: &T) -> (T::Magnitude, T::Coefficient, T::Coefficient) {
   a.extended_gcd(b)
 }
 
+assert_eq!(bezout(&-12i32, &42i32), (6u32, 3i32, 1i32));
 assert_eq!(bezout(&i7::new(-12), &i7::new(42)), (u7::new(6), i7::new(3), i7::ONE));
 assert_eq!(
   u256::from(35u64).extended_gcd(&u256::from(15u64)),

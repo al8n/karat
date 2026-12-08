@@ -302,7 +302,8 @@ macro_rules! float_methods {
   };
 }
 
-/// The conversions of an integer with the floats: [`Uint`] and [`Int`] over every storage.
+/// The conversions of an integer with the floats: [`Uint`] and [`Int`] over every storage, and `u8`
+/// to `u128` and `i8` to `i128`.
 ///
 /// The methods are the inherent `const fn`s of the same names, which a concrete type reaches
 /// without this trait, also in constant contexts: [`to_f64`](Self::to_f64) and

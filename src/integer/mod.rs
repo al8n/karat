@@ -64,6 +64,7 @@ mod fixed_bits;
 ))]
 mod heap;
 mod literal;
+mod natives;
 #[cfg(feature = "serde")]
 mod serde;
 mod text;
@@ -164,8 +165,8 @@ mod wrappers;
 /// and
 /// the limits, through `zero`, `min_value` and `max_value`, [`IntegerOne`] gives one, and the
 /// traits of the arithmetic, the bits, the bytes, the text and the conversions, and the operators,
-/// work as for an inline storage, as do `BITS`, `BYTES` and the casts, which are inherent for every
-/// storage.
+/// work as for an inline storage, as do `BITS`, `BYTES`, `SIGNED` and the casts, which are
+/// inherent for every storage.
 ///
 /// The limbs live in the allocation, and each result where its operation puts it. In a `Box`, an
 /// operator on two references allocates its result, and an operator with an owned operand stores
@@ -1803,6 +1804,17 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   /// The number of bytes of the value, `ceil(Bits / 8)`: the length of its arrays of bytes, and
   /// of the buffer that it copies its bytes to.
   pub const BYTES: usize = bytes::byte_count(B::U32);
+
+  /// Whether the integer is signed, `false`.
+  ///
+  /// ```
+  /// use numo::{Uint, typenum::U0, u7, u256};
+  ///
+  /// assert!(!u7::SIGNED);
+  /// assert!(!u256::SIGNED);
+  /// assert!(!Uint::<U0>::SIGNED);
+  /// ```
+  pub const SIGNED: bool = false;
 }
 
 impl<B: FitsBits<R>, R: InlineUintRepr> Uint<B, R> {
@@ -1828,6 +1840,17 @@ impl<B: FitsBits<R>, R: IntRepr> Int<B, R> {
   /// The number of bytes of the value, `ceil(Bits / 8)`: the length of its arrays of bytes, and
   /// of the buffer that it copies its bytes to.
   pub const BYTES: usize = bytes::byte_count(B::U32);
+
+  /// Whether the integer is signed, `true`.
+  ///
+  /// ```
+  /// use numo::{Int, i7, i256, typenum::U0};
+  ///
+  /// assert!(i7::SIGNED);
+  /// assert!(i256::SIGNED);
+  /// assert!(Int::<U0>::SIGNED);
+  /// ```
+  pub const SIGNED: bool = true;
 }
 
 impl<B: FitsBits<R>, R: InlineIntRepr> Int<B, R> {
@@ -2022,6 +2045,18 @@ macro_rules! array_integers {
       /// Wraps `repr`, the storage that a row computes from the storages of its operands.
       #[inline]
       const fn of(repr: [$limb; N]) -> Self {
+        Self::wrap(repr)
+      }
+
+      /// Wraps `repr`, the signed storage that a mixed-sign row computes.
+      #[inline]
+      const fn complement(repr: [$limb; N]) -> Int<B, [$limb; N]> {
+        Int::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a magnitude row computes.
+      #[inline]
+      const fn magnitude(repr: [$limb; N]) -> Self {
         Self::wrap(repr)
       }
 
@@ -2345,6 +2380,18 @@ macro_rules! array_integers {
       #[inline]
       const fn of(repr: [$limb; N]) -> Self {
         Self::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a mixed-sign row computes.
+      #[inline]
+      const fn complement(repr: [$limb; N]) -> Uint<B, [$limb; N]> {
+        Uint::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a magnitude row computes.
+      #[inline]
+      const fn magnitude(repr: [$limb; N]) -> Uint<B, [$limb; N]> {
+        Uint::wrap(repr)
       }
 
       /// Stores `repr`, the storage that a row computes from the storage of the value.
@@ -2818,6 +2865,18 @@ macro_rules! native_integers {
         Self::wrap(repr)
       }
 
+      /// Wraps `repr`, the signed storage that a mixed-sign row computes.
+      #[inline]
+      const fn complement(repr: $int) -> Int<B, $int> {
+        Int::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a magnitude row computes.
+      #[inline]
+      const fn magnitude(repr: $uint) -> Self {
+        Self::wrap(repr)
+      }
+
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
       const fn store(&mut self, repr: $uint) {
@@ -3149,6 +3208,18 @@ macro_rules! native_integers {
       #[inline]
       const fn of(repr: $int) -> Self {
         Self::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a mixed-sign row computes.
+      #[inline]
+      const fn complement(repr: $uint) -> Uint<B, $uint> {
+        Uint::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a magnitude row computes.
+      #[inline]
+      const fn magnitude(repr: $uint) -> Uint<B, $uint> {
+        Uint::wrap(repr)
       }
 
       /// Stores `repr`, the storage that a row computes from the storage of the value.

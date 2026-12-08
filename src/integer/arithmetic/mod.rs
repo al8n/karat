@@ -909,7 +909,7 @@ macro_rules! int_wide_table {
       fn carrying_mul(&self, rhs: &Self, carry: &Self) -> (cast_other!($args, Unsigned), Self)
         = prim storage carrying_mul_bits(self, rhs, carry; Self::BITS) as halves {
           let (low, high) = halves;
-          (Uint::wrap(low), Self::of(high))
+          (Self::complement(low), Self::of(high))
         }
 
       /// Multiplication with a carry and an addend: the low and the high half of
@@ -925,7 +925,7 @@ macro_rules! int_wide_table {
       ) -> (cast_other!($args, Unsigned), Self)
         = prim storage carrying_mul_add_bits(self, rhs, carry, add; Self::BITS) as halves {
           let (low, high) = halves;
-          (Uint::wrap(low), Self::of(high))
+          (Self::complement(low), Self::of(high))
         }
     }
   };
@@ -1043,7 +1043,7 @@ macro_rules! uint_mixed_table {
       fn checked_signed_diff(&self, rhs: &Self) -> Option<cast_other!($args, Signed)>
         = prim storage checked_signed_diff_bits(self, rhs; Self::BITS) as difference {
           match difference {
-            Some(difference) => Some(Int::wrap(difference)),
+            Some(difference) => Some(Self::complement(difference)),
             None => None,
           }
         }
@@ -1416,7 +1416,7 @@ macro_rules! integer_math_table {
       fn checked_lcm(&self, other: &Self) -> Option<cast_other!($args, Magnitude)>
         = prim storage checked_lcm_bits(self, other; Self::BITS) as lcm {
           match lcm {
-            Some(lcm) => Some(Uint::wrap(lcm)),
+            Some(lcm) => Some(Self::magnitude(lcm)),
             None => None,
           }
         }
@@ -1471,7 +1471,7 @@ macro_rules! extended_gcd_table {
         -> (Self, cast_other!($args, Coefficient), cast_other!($args, Coefficient))
         = prim storage extended_gcd(self, other) as bezout {
           match bezout {
-            (gcd, x, y) => (Self::of(gcd), Int::wrap(x), Int::wrap(y)),
+            (gcd, x, y) => (Self::of(gcd), Self::complement(x), Self::complement(y)),
           }
         }
     }
@@ -1497,7 +1497,7 @@ macro_rules! extended_gcd_table {
         -> (cast_other!($args, Magnitude), Self, Self)
         = prim storage extended_gcd(self, other) as bezout {
           match bezout {
-            (gcd, x, y) => (Uint::wrap(gcd), Self::of(x), Self::of(y)),
+            (gcd, x, y) => (Self::complement(gcd), Self::of(x), Self::of(y)),
           }
         }
     }

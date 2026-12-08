@@ -1,22 +1,66 @@
-//! The traits that [`Uint`] and [`Int`] implement for their storages, and those of the non-zero
-//! integers [`NonZeroUint`] and [`NonZeroInt`].
+//! The traits that [`Uint`] and [`Int`] implement for their storages, that the ten fixed-width
+//! native integers (`u8` to `u128` and `i8` to `i128`) implement directly, and those of the
+//! non-zero integers [`NonZeroUint`] and [`NonZeroInt`].
 //!
 //! Zero, the limits and one reach generic code in two layers. The general layer, [`FixedInteger`]
-//! and [`IntegerOne`], requires `Clone` but not `Copy` and has them as the functions `zero`,
-//! `min_value`, `max_value` and `one`, which compute the values of the inherent constants `ZERO`,
-//! `MIN`, `MAX` and `ONE` without reading them, so that it needs only the storage trait and
-//! `Clone`; [`IntegerAssign`] adds the compound assignments for a storage that holds the value in
-//! place. The const layer, [`ConstFixedInteger`] and [`ConstIntegerOne`], adds `Copy` and the
-//! constants themselves, which a generic `const fn` can read. Every other item of the traits
-//! mirrors the inherent item of the same name, which a concrete type reaches without the trait,
-//! also in constant contexts. Generic code reaches the items through the traits, which have one
-//! implementation for every storage of a kind: the bound `B: BitWidth` gives `Uint<B>` and `Int<B>`
-//! every trait that their default storages implement.
+//! (with `BITS` and `SIGNED`) and [`IntegerOne`], requires `Clone` but not `Copy` and has them as
+//! the functions `zero`, `min_value`, `max_value` and `one`, which compute the values of the
+//! inherent constants `ZERO`, `MIN`, `MAX` and `ONE` without reading them, so that it needs only
+//! the storage trait and `Clone`; [`IntegerAssign`] adds the compound assignments for a storage
+//! that holds the value in place. The const layer, [`ConstFixedInteger`] and [`ConstIntegerOne`],
+//! adds `Copy` and the constants themselves, which a generic `const fn` can read. Every other item
+//! of the traits mirrors the inherent item of the same name on [`Uint`] and [`Int`], which a
+//! concrete inline type reaches without the trait, also in constant contexts. Generic code reaches
+//! the items through the traits, which have one implementation for every storage of a kind and for
+//! the ten fixed-width native integers: the bound `B: BitWidth` gives `Uint<B>` and `Int<B>` every
+//! trait that their default storages implement.
+//!
+//! The ten fixed-width native integers `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`
+//! and `i128` (`usize` and `isize` are omitted because their bit width varies with the target)
+//! implement the traits with the exact meaning of the full-width inline [`Uint`] or [`Int`] over
+//! the same type:
+//!
+//! | Trait | `u8` to `u128` | `i8` to `i128` |
+//! |---|---|---|
+//! | [`FixedInteger`] | yes (`SIGNED = false`) | yes (`SIGNED = true`) |
+//! | [`IntegerAssign`], [`ConstFixedInteger`] | yes | yes |
+//! | [`IntegerOne`], [`ConstIntegerOne`] | yes | yes |
+//! | [`NativeInteger`] | yes (`Native = Self`) | yes (`Native = Self`) |
+//! | [`UnsignedFixedInteger`] | yes (`Signed = iN`) | — |
+//! | [`SignedFixedInteger`] | — | yes (`Unsigned = uN`) |
+//! | [`OverflowingOps`], [`CheckedOps`], [`WrappingOps`] | yes | yes |
+//! | [`SaturatingOps`], [`StrictOps`], [`UncheckedOps`] | yes | yes |
+//! | [`IntegerMath`], [`ExtendedGcd`], [`ModularOps`] | yes | yes |
+//! | [`UnsignedMath`] / [`SignedMath`] | `UnsignedMath` | `SignedMath` |
+//! | [`IntegerBits`], [`FieldOf`]`<Source>` (`>= BITS`) | yes | yes |
+//! | [`UnsignedBits`] / [`SignedBits`] | `UnsignedBits` | `SignedBits` |
+//! | [`IntegerBytes`], [`ByteArray`], [`FromByteArray`] | yes (`[u8; N]`) | yes (`[u8; N]`) |
+//! | [`IntegerByteOrder`] | yes | yes |
+//! | [`UnsignedDigits`] | yes | — |
+//! | [`IntegerFloat`] | yes | yes |
+//! | [`CheckedCastFrom`], [`BoundedCastFrom`] | yes | yes |
+//! | [`WidenFrom`], [`TruncateFrom`] | yes | yes |
+//! | [`ArrayInteger`], [`FromLimbs`] | — (arrays) | — (arrays) |
+//!
+//! See [Method resolution on native integers](FixedInteger#method-resolution-on-native-integers)
+//! for how inherent and `&self` trait methods interact on `uN`, `&uN`, `iN` and `&iN`.
 //!
 //! The non-zero traits have the same two layers: [`FixedNonZero`], [`UnsignedNonZero`],
 //! [`SignedNonZero`] and [`NonZeroLimits`] need neither `Copy` nor a constant, so that every storage
 //! implements them, and [`ConstNonZeroLimits`] adds `Copy` and the limits as constants.
 //! [`IntegerNonZero`] names the non-zero integer of an integer, which [`NonZeroOf`] abbreviates.
+//!
+//! [`FieldOf`]: crate::FieldOf
+//! [`IntegerBytes`]: crate::IntegerBytes
+//! [`ByteArray`]: crate::ByteArray
+//! [`FromByteArray`]: crate::FromByteArray
+//! [`IntegerByteOrder`]: crate::IntegerByteOrder
+//! [`UnsignedDigits`]: crate::UnsignedDigits
+//! [`IntegerFloat`]: crate::IntegerFloat
+//! [`CheckedCastFrom`]: crate::CheckedCastFrom
+//! [`BoundedCastFrom`]: crate::BoundedCastFrom
+//! [`WidenFrom`]: crate::WidenFrom
+//! [`TruncateFrom`]: crate::TruncateFrom
 
 use core::{
   fmt::{Binary, Debug, Display, LowerExp, LowerHex, Octal, UpperExp, UpperHex},
@@ -52,7 +96,8 @@ use crate::{
 
 mod sealed {
   /// Seals the integer traits: only [`Uint`](crate::Uint), [`Int`](crate::Int),
-  /// [`NonZeroUint`](crate::NonZeroUint) and [`NonZeroInt`](crate::NonZeroInt) implement them.
+  /// [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt), `u8` to `u128` and
+  /// `i8` to `i128` implement them.
   pub trait Sealed {}
 
   impl<B, R> Sealed for crate::Uint<B, R> {}
@@ -62,20 +107,36 @@ mod sealed {
   impl<B, R> Sealed for crate::NonZeroUint<B, R> {}
 
   impl<B, R> Sealed for crate::NonZeroInt<B, R> {}
+
+  impl Sealed for u8 {}
+  impl Sealed for u16 {}
+  impl Sealed for u32 {}
+  impl Sealed for u64 {}
+  impl Sealed for u128 {}
+  impl Sealed for i8 {}
+  impl Sealed for i16 {}
+  impl Sealed for i32 {}
+  impl Sealed for i64 {}
+  impl Sealed for i128 {}
 }
 
 /// An integer of a fixed number of bits: [`Uint`] and [`Int`] over a native integer, an array of
 /// limbs or, with the `std` or the `alloc` feature or the `triomphe` feature, such an array in a
-/// heap storage.
+/// heap storage, and the ten fixed-width native integers `u8` to `u128` and `i8` to `i128` (`usize`
+/// and `isize` are omitted because their bit width varies with the target).
 ///
+/// [`BITS`](Self::BITS) gives the bit width and [`SIGNED`](Self::SIGNED) whether the type is signed
+/// (`false` for [`Uint`] and `u8` to `u128`, `true` for [`Int`] and `i8` to `i128`, distinguishing
+/// zero-bit [`Int`] from [`Uint`] even though both have `min_value() == zero()`).
 /// [`zero`](Self::zero), [`min_value`](Self::min_value) and [`max_value`](Self::max_value) return
-/// zero and the limits, the values of the inherent constants `ZERO`, `MIN` and `MAX`, and have no
-/// inherent counterparts; the other constants and methods are the inherent items of the same names,
-/// which a concrete type reaches without this trait, also in constant contexts. This trait requires
-/// `Clone` rather than `Copy`, so generic code bounded by it alone clones a value that it uses
-/// again; [`ConstFixedInteger`] adds `Copy` and the constants `ZERO`, `MIN` and `MAX`. Generic code
-/// reaches the items through this trait, which the bound `B: BitWidth` provides on `Uint<B>` and
-/// `Int<B>`; a method call needs the trait in scope, while the constants are also inherent, as in
+/// zero and the limits, the values of the inherent constants `ZERO` (`0` on native integers), `MIN`
+/// and `MAX`, and have no inherent counterparts; the other constants and methods are the inherent
+/// items of the same names on [`Uint`] and [`Int`], which a concrete inline type reaches without
+/// this trait, also in constant contexts. This trait requires `Clone` rather than `Copy`, so
+/// generic code bounded by it alone clones a value that it uses again; [`ConstFixedInteger`] adds
+/// `Copy` and the constants `ZERO`, `MIN` and `MAX`. Generic code reaches the items through this
+/// trait, which the bound `B: BitWidth` provides on `Uint<B>` and `Int<B>`; a method call needs
+/// the trait in scope, while the constants are also inherent on [`Uint`] and [`Int`], as in
 /// `Uint::<B>::MAX`. The supertraits give generic code the operators `+`, `-` and `*` and `Sum`,
 /// which on overflow panic or wrap as `overflow-checks` decides, `/` and `%`, which panic on a zero
 /// divisor and on overflow in every build, as for the native integers, the bitwise operators `!`,
@@ -86,19 +147,46 @@ mod sealed {
 /// `FromStr<Err = ParseIntError>` takes them alike, the radix formats `Binary`, `Octal`,
 /// `LowerHex` and `UpperHex`, and the exponent formats `LowerExp` and `UpperExp`. The compound
 /// assignments are those of [`IntegerAssign`].
-/// The functions `zero`, `min_value`, `max_value` and `from_str_radix`, and
-/// [`one`](IntegerOne::one), have the names of those of `Zero`, `Bounded`, `Num` and `One` in the
-/// `num-traits` crate, so code bounded by traits of both crates names the trait in the path, as in
-/// `FixedInteger::zero()`.
+///
+/// # Method resolution on native integers
+///
+/// The standard library's inherent arithmetic methods on `u8` to `u128` and `i8` to `i128` take
+/// `self` and operands by value (such as `u8::checked_add(self, rhs: u8)`), whereas numo's integer
+/// traits take `&self` and `&Self` references so wide integers are never copied silently:
+///
+/// - **Value receiver (`x: u8`)**: Rust probes inherent methods on `u8` before trait methods, so
+///   `x.checked_add(1)` continues to call `u8::checked_add(self, u8)` even when [`CheckedOps`] is
+///   in scope. To invoke the trait method on a value or reference explicitly, call it by qualified
+///   path, as in `CheckedOps::checked_add(&x, &y)`.
+/// - **Reference receiver (`x: &u8`)**: When a trait such as [`CheckedOps`] is imported, method
+///   probing checks `&u8` before dereferencing to `u8`, matching
+///   `<u8 as CheckedOps>::checked_add(&self, &u8)` first. Passing a value argument on a reference
+///   receiver — such as `for x in &[1u8, 2] { x.checked_add(1); }` or
+///   `slice.iter().map(|x| x.checked_add(1))` — therefore fails with `E0308` (`expected &u8, found
+///   integer`), the same behavior that `num_traits::CheckedAdd` (for example in `num-traits
+///   0.2.19`) exhibits on `&u8`. Dereferencing the receiver (`(*x).checked_add(1)`) or
+///   destructuring the reference in the pattern (`for &x in &[1u8, 2]`, `|&x| x.checked_add(1)`)
+///   calls the inherent method on `u8` instead.
+/// - **Coexistence with `num-traits` and `num-integer`**: When both a numo integer trait and an
+///   overlapping `&self` trait from `num-traits` (such as `Zero`, `Bounded`, `Num`, `One` or
+///   `CheckedAdd`) or `num-integer` (`Integer::gcd`, `lcm`, `extended_gcd`, `div_floor`,
+///   `div_ceil`, `is_multiple_of`) are imported in the same scope, an unqualified call on a native
+///   integer or generic type parameter produces `E0034` (`multiple applicable items in scope`).
+///   Disambiguate with a qualified path such as `FixedInteger::zero()`,
+///   `CheckedOps::checked_add(&a, &b)`, or `num_integer::Integer::gcd(&a, &b)`.
 ///
 /// ```
 /// use numo::{
-///   BitWidth, FixedInteger, Int, Uint, u256,
+///   BitWidth, CheckedOps, FixedInteger, Int, Uint, u7, u256,
 ///   typenum::{U7, U200},
 /// };
 ///
 /// fn is_max<T: FixedInteger>(value: T) -> bool {
 ///   value == T::max_value()
+/// }
+///
+/// fn checked_sum<T: FixedInteger + CheckedOps>(values: &[T]) -> Option<T> {
+///   values.iter().try_fold(T::zero(), |acc, v| acc.checked_add(v))
 /// }
 ///
 /// fn zeros<B: BitWidth>(values: &[Uint<B>]) -> usize {
@@ -114,7 +202,19 @@ mod sealed {
 ///   values.iter().fold(T::min_value(), |largest, value| largest.max(value.clone()))
 /// }
 ///
-/// assert!(is_max(u256::MAX) && is_max(Int::<U7>::MAX) && !is_max(Uint::<U7>::ZERO));
+/// assert!(is_max(u8::MAX) && is_max(u256::MAX) && is_max(Int::<U7>::MAX) && !is_max(0u64));
+/// assert!(!u64::SIGNED && i64::SIGNED && !u7::SIGNED && Int::<U7>::SIGNED);
+/// assert_eq!(checked_sum(&[10u8, 20, 30]), Some(60));
+/// assert_eq!(checked_sum(&[u7::new(100), u7::new(27)]), Some(u7::MAX));
+/// assert_eq!(checked_sum(&[u256::MAX, u256::ONE]), None);
+///
+/// // Value receiver calls inherent `u8::checked_add`; dereferencing `&u8` does the same.
+/// let x: u8 = 10;
+/// let r: &u8 = &x;
+/// assert_eq!(x.checked_add(1), Some(11));
+/// assert_eq!((*r).checked_add(1), Some(11));
+/// assert_eq!(CheckedOps::checked_add(&x, &1), Some(11));
+///
 /// assert_eq!(zeros(&[Uint::<U200>::ZERO, Uint::<U200>::MAX, Uint::<U200>::MIN]), 2);
 /// assert_eq!(<Int<U7> as FixedInteger>::BITS, 7);
 /// assert_eq!(total(&[Int::<U7>::new(50), Int::<U7>::new(-20)]), Int::<U7>::new(30));
@@ -127,6 +227,7 @@ mod sealed {
 ///   T::from_str_radix(text, 16).ok().map(|value| format!("{value:#x} {value:e}"))
 /// }
 ///
+/// assert_eq!(hex::<u8>("ff").as_deref(), Some("0xff 2.55e2"));
 /// assert_eq!(hex::<Uint<U7>>("7f").as_deref(), Some("0x7f 1.27e2"));
 /// assert_eq!(hex::<Int<U7>>("-40").as_deref(), Some("0x40 -6.4e1"));
 /// assert_eq!(hex::<Uint<U7>>("80"), None);
@@ -165,6 +266,14 @@ pub trait FixedInteger:
 {
   /// The number of bits, `Bits`.
   const BITS: u32;
+
+  /// Whether the integer is signed: `false` for [`Uint`] and unsigned integers, and `true` for
+  /// [`Int`] and signed integers.
+  ///
+  /// At zero bits, [`min_value`](Self::min_value) and [`zero`](Self::zero) are both zero for
+  /// [`Int`], so comparing them cannot tell [`Int`] apart from [`Uint`]; this constant gives the
+  /// sign of the type at every width, and in a constant expression without constructing a value.
+  const SIGNED: bool;
 
   /// Returns zero.
   #[must_use]
@@ -209,7 +318,8 @@ pub trait FixedInteger:
 
 /// The compound assignments of an integer of a fixed number of bits: [`Uint`] and [`Int`] over a
 /// storage that holds the value in place, as a native integer, an array of limbs and a box of one
-/// do. The shared heap storages, an `Rc`, an `Arc` or a `triomphe::Arc` of an array, never write a
+/// do, and `u8` to `u128` and `i8` to `i128`. The shared heap storages, an `Rc`, an `Arc` or a
+/// `triomphe::Arc` of an array, never write a
 /// value that they hold, and their integers do not implement it.
 ///
 /// The supertraits give generic code `+=`, `-=` and `*=`, which on overflow panic or wrap as
@@ -264,7 +374,7 @@ pub trait IntegerAssign:
 }
 
 /// An integer of a fixed number of bits whose zero and limits are constants: [`Uint`] and [`Int`]
-/// over a native integer or an array of limbs.
+/// over a native integer or an array of limbs, and `u8` to `u128` and `i8` to `i128`.
 ///
 /// `ZERO`, `MIN` and `MAX` are the inherent constants of the same names, which a concrete type
 /// reaches without this trait, also in constant contexts. Generic code reads them through this
@@ -311,7 +421,7 @@ pub trait ConstFixedInteger: IntegerAssign + Copy {
   const MAX: Self;
 }
 
-/// An unsigned integer of a fixed number of bits: [`Uint`].
+/// An unsigned integer of a fixed number of bits: [`Uint`] and `u8` to `u128`.
 ///
 /// The carrying addition and the borrowing subtraction, the multiplication with a carry and with a
 /// carry and an addend, which return the low and the high half of the product, the mixed addition
@@ -366,8 +476,9 @@ pub trait ConstFixedInteger: IntegerAssign + Copy {
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait UnsignedFixedInteger: Sealed + Sized {
-  /// The signed integer of the same width in a storage of the same size: `Int<B, i8>` for
-  /// `Uint<B, u8>`, and so on, and `Int<B, [L; N]>` for `Uint<B, [L; N]>`.
+  /// The signed integer of the same width in a storage of the same size: `i8` for `u8` (and so on
+  /// up to `i128` for `u128`), `Int<B, i8>` for `Uint<B, u8>`, and `Int<B, [L; N]>` for
+  /// `Uint<B, [L; N]>`.
   type Signed;
 
   uint_sign_table!(trait_items![]);
@@ -375,7 +486,7 @@ pub trait UnsignedFixedInteger: Sealed + Sized {
   uint_mixed_table!(trait_items![]);
 }
 
-/// A signed integer of a fixed number of bits, in two's complement: [`Int`].
+/// A signed integer of a fixed number of bits, in two's complement: [`Int`] and `i8` to `i128`.
 ///
 /// The sign queries, the absolute value in its forms, `saturating_neg`, `signum`, `unsigned_abs`,
 /// the carrying addition and the borrowing subtraction, the multiplication with a carry and with a
@@ -426,8 +537,9 @@ pub trait UnsignedFixedInteger: Sealed + Sized {
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait SignedFixedInteger: Sealed + Sized + Neg<Output = Self> {
-  /// The unsigned integer of the same width in a storage of the same size: `Uint<B, u8>` for
-  /// `Int<B, i8>`, and so on, and `Uint<B, [L; N]>` for `Int<B, [L; N]>`.
+  /// The unsigned integer of the same width in a storage of the same size: `u8` for `i8` (and so
+  /// on up to `u128` for `i128`), `Uint<B, u8>` for `Int<B, i8>`, and `Uint<B, [L; N]>` for
+  /// `Int<B, [L; N]>`.
   type Unsigned;
 
   signed_query_table!(trait_items![]);
@@ -438,7 +550,8 @@ pub trait SignedFixedInteger: Sealed + Sized + Neg<Output = Self> {
 }
 
 /// An integer that holds one: [`Uint`] of at least one bit and [`Int`] of at least two bits, over a
-/// native integer, an array of limbs or a heap storage of one.
+/// native integer, an array of limbs or a heap storage of one, and `u8` to `u128` and `i8` to
+/// `i128`.
 ///
 /// [`one`](Self::one) returns one, the value of the inherent constant `ONE`, and has no inherent
 /// counterpart; a concrete type reaches `ONE` without this trait, also in constant contexts, and
@@ -477,7 +590,7 @@ pub trait IntegerOne: FixedInteger + Product {
 }
 
 /// An integer that holds one as a constant: [`Uint`] of at least one bit and [`Int`] of at least
-/// two bits, over a native integer or an array of limbs.
+/// two bits, over a native integer or an array of limbs, and `u8` to `u128` and `i8` to `i128`.
 ///
 /// `ONE` is the inherent constant of the same name, which a concrete type reaches without this
 /// trait, also in constant contexts. Generic code reads it through this trait as `T::ONE`, also in
@@ -510,8 +623,9 @@ pub trait ConstIntegerOne: IntegerOne + ConstFixedInteger {
   const ONE: Self;
 }
 
-/// An integer stored in a native integer: [`Uint`] over `u8`, `u16`, `u32`, `u64` or `u128`, and
-/// [`Int`] over `i8`, `i16`, `i32`, `i64` or `i128`.
+/// An integer stored in or equal to a native integer: [`Uint`] over `u8`, `u16`, `u32`, `u64` or
+/// `u128`, [`Int`] over `i8`, `i16`, `i32`, `i64` or `i128`, and those ten native integers
+/// themselves (with `Native = Self` and identity conversions).
 ///
 /// This trait requires [`ConstFixedInteger`], so generic code bounded by it has `Copy` and the
 /// constants.
@@ -674,10 +788,10 @@ pub trait FromLimbs: ArrayInteger {
 /// amount is `Bits` or more. The division and the remainder, rounded toward zero and Euclidean,
 /// panic on a zero divisor.
 ///
-/// [`Uint`] and [`Int`] implement it for every storage, with the results of the inherent
-/// `const fn`s of the same names, which a concrete type reaches without this trait, also in
-/// constant contexts. Generic code, such as code over `B: BitWidth`, calls the methods with this
-/// trait in scope.
+/// [`Uint`] and [`Int`] implement it for every storage, as do `u8` to `u128` and `i8` to `i128`,
+/// with the results of the inherent `const fn`s of the same names, which a concrete type reaches
+/// without this trait, also in constant contexts. Generic code, such as code over `B: BitWidth`,
+/// calls the methods with this trait in scope.
 ///
 /// ```
 /// use numo::{BitWidth, OverflowingOps, Uint, u7};
@@ -700,10 +814,10 @@ pub trait OverflowingOps: Sealed + Sized {
 /// outside the range of the type, or for a zero divisor, or when an exact division leaves a
 /// remainder, or when a shift amount is `Bits` or more.
 ///
-/// [`Uint`] and [`Int`] implement it for every storage, with the results of the inherent
-/// `const fn`s of the same names, which a concrete type reaches without this trait, also in
-/// constant contexts. Generic code, such as code over `B: BitWidth`, calls the methods with this
-/// trait in scope.
+/// [`Uint`] and [`Int`] implement it for every storage, as do `u8` to `u128` and `i8` to `i128`,
+/// with the results of the inherent `const fn`s of the same names, which a concrete type reaches
+/// without this trait, also in constant contexts. Generic code, such as code over `B: BitWidth`,
+/// calls the methods with this trait in scope.
 ///
 /// ```
 /// use numo::{BitWidth, CheckedOps, Uint, u7};
@@ -725,10 +839,10 @@ pub trait CheckedOps: Sealed + Sized {
 /// exponentiation, modulo `2^Bits`, and the wrapping shifts, which take the amount modulo `Bits`.
 /// The division and the remainder panic on a zero divisor.
 ///
-/// [`Uint`] and [`Int`] implement it for every storage, with the results of the inherent
-/// `const fn`s of the same names, which a concrete type reaches without this trait, also in
-/// constant contexts. Generic code, such as code over `B: BitWidth`, calls the methods with this
-/// trait in scope.
+/// [`Uint`] and [`Int`] implement it for every storage, as do `u8` to `u128` and `i8` to `i128`,
+/// with the results of the inherent `const fn`s of the same names, which a concrete type reaches
+/// without this trait, also in constant contexts. Generic code, such as code over `B: BitWidth`,
+/// calls the methods with this trait in scope.
 ///
 /// ```
 /// use numo::{BitWidth, Int, WrappingOps, i7};
@@ -751,10 +865,10 @@ pub trait WrappingOps: Sealed + Sized {
 /// bound of the range of the type that the exact result passes. The division panics on a zero
 /// divisor.
 ///
-/// [`Uint`] and [`Int`] implement it for every storage, with the results of the inherent
-/// `const fn`s of the same names, which a concrete type reaches without this trait, also in
-/// constant contexts. Generic code, such as code over `B: BitWidth`, calls the methods with this
-/// trait in scope.
+/// [`Uint`] and [`Int`] implement it for every storage, as do `u8` to `u128` and `i8` to `i128`,
+/// with the results of the inherent `const fn`s of the same names, which a concrete type reaches
+/// without this trait, also in constant contexts. Generic code, such as code over `B: BitWidth`,
+/// calls the methods with this trait in scope.
 ///
 /// ```
 /// use numo::{BitWidth, SaturatingOps, Uint, u7};
@@ -776,10 +890,10 @@ pub trait SaturatingOps: Sealed + Sized {
 /// shifts, which panic when the exact result is outside the range of the type, on a zero divisor,
 /// and on a shift amount of `Bits` or more, whatever the `overflow-checks` setting.
 ///
-/// [`Uint`] and [`Int`] implement it for every storage, with the results of the inherent
-/// `const fn`s of the same names, which a concrete type reaches without this trait, also in
-/// constant contexts, where an overflow fails to compile. Generic code, such as code over
-/// `B: BitWidth`, calls the methods with this trait in scope.
+/// [`Uint`] and [`Int`] implement it for every storage, as do `u8` to `u128` and `i8` to `i128`,
+/// with the results of the inherent `const fn`s of the same names, which a concrete type reaches
+/// without this trait, also in constant contexts, where an overflow fails to compile. Generic code,
+/// such as code over `B: BitWidth`, calls the methods with this trait in scope.
 ///
 /// ```
 /// use numo::{BitWidth, StrictOps, Uint, u7};
@@ -801,13 +915,15 @@ pub trait StrictOps: Sealed + Sized {
 /// the range of the type, unchecked exact division, which also assumes that the divisor divides the
 /// value, and unchecked shifts, which assume that the amount is below `Bits`.
 ///
-/// [`Uint`] and [`Int`] implement it for every storage, with the results of the inherent
-/// `const unsafe fn`s of the same names, which a concrete type reaches without this trait, also in
-/// constant contexts. Generic code, such as code over `B: BitWidth`, calls the methods with this
-/// trait in scope. The methods are unsafe: their caller guarantees that the checked method of the
-/// same operation, such as [`checked_add`](CheckedOps::checked_add), would return `Some`, and the
-/// behavior is undefined otherwise. The unchecked negation of `Int` is a method of
-/// [`SignedFixedInteger`].
+/// [`Uint`] and [`Int`] implement it for every storage, as do `u8` to `u128` and `i8` to `i128`,
+/// with the results of the inherent `const unsafe fn`s of the same names, which a concrete type
+/// reaches without this trait, also in constant contexts. Generic code, such as code over
+/// `B: BitWidth`, calls the methods with this trait in scope. The methods are unsafe: their caller
+/// guarantees that the checked method of the same operation, such as
+/// [`checked_add`](CheckedOps::checked_add), would return `Some`, and the behavior is undefined
+/// otherwise (on the native integers, the trait bodies check in debug builds and wrap without
+/// undefined behavior in release builds). The unchecked negation of `Int` and `i8` to `i128` is a
+/// method of [`SignedFixedInteger`].
 ///
 /// ```
 /// use numo::{BitWidth, UncheckedOps, Uint, u7};
@@ -832,13 +948,13 @@ pub trait UncheckedOps: Sealed + Sized {
 /// logarithms, the midpoint, the absolute difference, the greatest common divisor and the least
 /// common multiple: the integer functions without an overflow prefix.
 ///
-/// [`Uint`] and [`Int`] implement it for every storage, with the results of the inherent
-/// `const fn`s of the same names, which a concrete type reaches without this trait, also in
-/// constant contexts. Generic code, such as code over `B: BitWidth`, calls the methods with this
-/// trait in scope. [`checked_lcm`](Self::checked_lcm) and the checked roots and logarithms are
-/// here, beside the methods that panic where they return `None` (`checked_lcm` returns
-/// [`Magnitude`](Self::Magnitude), which [`CheckedOps`] does not have); the checked forms of the
-/// other operations whose result can be outside the range of the type, such as
+/// [`Uint`] and [`Int`] implement it for every storage, as do `u8` to `u128` and `i8` to `i128`,
+/// with the results of the inherent `const fn`s of the same names, which a concrete type reaches
+/// without this trait, also in constant contexts. Generic code, such as code over `B: BitWidth`,
+/// calls the methods with this trait in scope. [`checked_lcm`](Self::checked_lcm) and the checked
+/// roots and logarithms are here, beside the methods that panic where they return `None`
+/// (`checked_lcm` returns [`Magnitude`](Self::Magnitude), which [`CheckedOps`] does not have); the
+/// checked forms of the other operations whose result can be outside the range of the type, such as
 /// [`checked_next_multiple_of`](CheckedOps::checked_next_multiple_of) and
 /// [`checked_div_exact`](CheckedOps::checked_div_exact), are in [`CheckedOps`], with the other
 /// forms of the power, the division and the remainder in the other families. [`gcd`](Self::gcd),
@@ -874,9 +990,9 @@ pub trait UncheckedOps: Sealed + Sized {
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait IntegerMath: Sealed + Sized {
   /// The type of [`abs_diff`](Self::abs_diff), [`gcd`](Self::gcd), [`lcm`](Self::lcm) and
-  /// [`checked_lcm`](Self::checked_lcm), the unsigned integer of the same width: `Self` for `Uint`,
-  /// and for `Int` the `Uint` of the same width in a storage of the same size, which is also
-  /// [`SignedFixedInteger::Unsigned`].
+  /// [`checked_lcm`](Self::checked_lcm), the unsigned integer of the same width: `Self` for `Uint`
+  /// and `u8` to `u128`, `u8` to `u128` for `i8` to `i128`, and for `Int` the `Uint` of the same
+  /// width in a storage of the same size, which is also [`SignedFixedInteger::Unsigned`].
   type Magnitude;
 
   integer_math_table!(trait_items![]);
@@ -884,9 +1000,10 @@ pub trait IntegerMath: Sealed + Sized {
 
 /// The extended greatest common divisor and its Euclidean Bézout coefficients.
 ///
-/// [`Int`] implements it at every width and for every storage, and [`Uint`] implements it at every
-/// width except one bit (`Bits != 1`) and for every storage, with the results of the inherent
-/// `const fn` of the same name on inline storages. At one bit [`Int`] holds only `-1` and `0` and
+/// [`Int`] implements it at every width and for every storage, [`Uint`] implements it at every
+/// width except one bit (`Bits != 1`) and for every storage, and `u8` to `u128` and `i8` to `i128`
+/// implement it directly, with the results of the inherent `const fn` of the same name on inline
+/// storages. At one bit [`Int`] holds only `-1` and `0` and
 /// cannot represent the coefficient `+1` of `(1, 0)` on `Uint<U1>`, whereas zero bits hold only
 /// `(0, 0) -> (0, 0, 0)` and `Int<U1>` holds only `-1` and `0`.
 ///
@@ -913,8 +1030,8 @@ pub trait IntegerMath: Sealed + Sized {
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait ExtendedGcd: IntegerMath {
-  /// The signed integer of the same width: `Self` for `Int`, and for `Uint` the `Int` of the same
-  /// width in a storage of the same size.
+  /// The signed integer of the same width: `Self` for `Int` and `i8` to `i128`, `i8` to `i128` for
+  /// `u8` to `u128`, and for `Uint` the `Int` of the same width in a storage of the same size.
   type Coefficient;
 
   /// Extended greatest common divisor: `(gcd, x, y)` with `gcd = self * x + other * y` over the
@@ -925,14 +1042,15 @@ pub trait ExtendedGcd: IntegerMath {
   fn extended_gcd(&self, other: &Self) -> (Self::Magnitude, Self::Coefficient, Self::Coefficient);
 }
 
-/// The functions of [`Uint`] alone that have no overflow prefix: `is_multiple_of`,
-/// `is_power_of_two`, the next power of two in its forms, the inverse modulo `2^Bits`,
-/// [`inv_ring`](Self::inv_ring), and Montgomery's product and square with `R = 2^Bits`,
+/// The functions of [`Uint`] and `u8` to `u128` alone that have no overflow prefix:
+/// `is_multiple_of`, `is_power_of_two`, the next power of two in its forms, the inverse modulo
+/// `2^Bits`, [`inv_ring`](Self::inv_ring), and Montgomery's product and square with `R = 2^Bits`,
 /// [`mul_redc`](Self::mul_redc) and [`square_redc`](Self::square_redc), each with a checked form
 /// that returns `None` for an `inv` that does not belong to the modulus.
 ///
-/// [`Uint`] implements it for every storage, with the results of the inherent `const fn`s of the
-/// same names, which a concrete type reaches without this trait, also in constant contexts.
+/// [`Uint`] implements it for every storage, as do `u8` to `u128`, with the results of the inherent
+/// `const fn`s of the same names on [`Uint`], which a concrete type reaches without this trait,
+/// also in constant contexts.
 ///
 /// The time and the memory accesses of the Montgomery product depend on the values, so it is not
 /// for a secret, such as a private key: `crypto-bigint` has constant-time integers and Montgomery
@@ -978,10 +1096,12 @@ pub trait UnsignedMath: Sealed + Sized {
   uint_math_table!(trait_items![]);
 }
 
-/// The functions of [`Int`] alone that have no overflow prefix: the checked square root.
+/// The functions of [`Int`] and `i8` to `i128` alone that have no overflow prefix: the checked
+/// square root.
 ///
-/// [`Int`] implements it for every storage, with the results of the inherent `const fn`s of the
-/// same names, which a concrete type reaches without this trait, also in constant contexts.
+/// [`Int`] implements it for every storage, as do `i8` to `i128`, with the results of the inherent
+/// `const fn`s of the same names, which a concrete type reaches without this trait, also in
+/// constant contexts.
 ///
 /// ```
 /// use numo::{BitWidth, Int, SignedMath, i7};
@@ -1029,9 +1149,9 @@ pub trait SignedMath: Sealed + Sized {
 /// panics when `self` has no inverse modulo `|modulus|`, and [`checked_pow_mod`] returns `None`.
 /// `MIN` is a modulus like any other, of magnitude `2^(BITS - 1)`, so its residues reach `MAX`.
 ///
-/// [`Uint`] and [`Int`] implement this trait for every storage, with the results of the inherent
-/// `const fn`s of the same names, which a concrete inline type reaches without importing this
-/// trait, also in constant contexts.
+/// [`Uint`] and [`Int`] implement this trait for every storage, as do `u8` to `u128` and `i8` to
+/// `i128`, with the results of the inherent `const fn`s of the same names on [`Uint`] and [`Int`],
+/// which a concrete inline type reaches without importing this trait, also in constant contexts.
 ///
 /// The execution time and memory access patterns of these methods depend on the operand values —
 /// in particular, [`pow_mod`] indexes its precomputed window table by bits of the exponent — so
@@ -1096,11 +1216,11 @@ pub trait ModularOps: Sealed + Sized {
 /// rotations, the unbounded and exact shifts, the bit at an index, and bit-field extraction
 /// (`extract_u8` to `extract_i128`, bounded by [`FieldOf`](crate::FieldOf)), at the width `Bits`.
 ///
-/// [`Uint`] and [`Int`] implement it for every storage, with the results of the inherent
-/// `const fn`s of the same names, which a concrete type reaches without this trait, also in
-/// constant contexts. Generic code, such as code over `B: BitWidth`, calls the methods with this
-/// trait in scope (adding a [`FieldOf`](crate::FieldOf) bound on `Self` for `extract_*`). The other
-/// shifts, such as [`checked_shl`](CheckedOps::checked_shl), are in the
+/// [`Uint`] and [`Int`] implement it for every storage, as do `u8` to `u128` and `i8` to `i128`,
+/// with the results of the inherent `const fn`s of the same names, which a concrete type reaches
+/// without this trait, also in constant contexts. Generic code, such as code over `B: BitWidth`,
+/// calls the methods with this trait in scope (adding a [`FieldOf`](crate::FieldOf) bound on `Self`
+/// for `extract_*`). The other shifts, such as [`checked_shl`](CheckedOps::checked_shl), are in the
 /// families, beside the other operations of their forms.
 ///
 /// ```
@@ -1143,12 +1263,13 @@ pub trait IntegerBits: Sealed + Sized {
   field_table!(trait_items![]);
 }
 
-/// The bit methods of [`Uint`] alone: the bit width, and the casts of the bits to [`Int`].
+/// The bit methods of [`Uint`] and `u8` to `u128` alone: the bit width, and the casts of the bits
+/// to [`Int`] or `i8` to `i128`.
 ///
-/// [`Uint`] implements it for every storage, with the results of the inherent `const fn`s of the
-/// same names, which a concrete type reaches without this trait, also in constant contexts. The
-/// casts return the [`Signed`](UnsignedFixedInteger::Signed) of [`UnsignedFixedInteger`], the `Int`
-/// of the same width in a storage of the same size.
+/// [`Uint`] implements it for every storage, as do `u8` to `u128`, with the results of the inherent
+/// `const fn`s of the same names on [`Uint`], which a concrete type reaches without this trait,
+/// also in constant contexts. The casts return the [`Signed`](UnsignedFixedInteger::Signed) of
+/// [`UnsignedFixedInteger`], the signed integer of the same width in a storage of the same size.
 ///
 /// ```
 /// use numo::{BitWidth, Int, Uint, UnsignedBits, i7, u7};
@@ -1168,12 +1289,13 @@ pub trait UnsignedBits: Sealed + Sized + UnsignedFixedInteger {
   uint_bits_table!(trait_items![]);
 }
 
-/// The bit methods of [`Int`] alone: the cast of the bits to [`Uint`].
+/// The bit methods of [`Int`] and `i8` to `i128` alone: the cast of the bits to [`Uint`] or `u8`
+/// to `u128`.
 ///
-/// [`Int`] implements it for every storage, with the results of the inherent `const fn`s of the
-/// same names, which a concrete type reaches without this trait, also in constant contexts. The
-/// cast returns the [`Magnitude`](IntegerMath::Magnitude) of [`IntegerMath`], the `Uint` of the
-/// same width in a storage of the same size.
+/// [`Int`] implements it for every storage, as do `i8` to `i128`, with the results of the inherent
+/// `const fn`s of the same names on [`Int`], which a concrete type reaches without this trait, also
+/// in constant contexts. The cast returns the [`Magnitude`](IntegerMath::Magnitude) of
+/// [`IntegerMath`], the unsigned integer of the same width in a storage of the same size.
 ///
 /// ```
 /// use numo::{BitWidth, Int, SignedBits, Uint, i7, u7};
@@ -1504,6 +1626,7 @@ pub type NonZeroOf<T> = <T as IntegerNonZero>::NonZero;
 // supertrait, are the whole bound.
 impl<B: FitsBits<R>, R: UintRepr + Clone> FixedInteger for Uint<B, R> {
   const BITS: u32 = Self::BITS;
+  const SIGNED: bool = Self::SIGNED;
 
   #[inline]
   fn zero() -> Self {
@@ -1540,6 +1663,7 @@ impl<B: FitsBits<R>, R: UintRepr + Clone> FixedInteger for Uint<B, R> {
 
 impl<B: FitsBits<R>, R: IntRepr + Clone> FixedInteger for Int<B, R> {
   const BITS: u32 = Self::BITS;
+  const SIGNED: bool = Self::SIGNED;
 
   #[inline]
   fn zero() -> Self {
@@ -1823,6 +1947,18 @@ pub(crate) trait Rows: Sized {
   /// The inline storage, which a row that sees raw storages computes.
   type Inline;
 
+  /// The storage of the integer of the other sign, which a mixed-sign row computes.
+  type ComplementRepr;
+
+  /// The integer of the other sign of the same width and storage size.
+  type Complement;
+
+  /// The storage of the unsigned magnitude, which a row such as `checked_lcm` computes.
+  type MagnitudeRepr;
+
+  /// The unsigned integer of the same width and storage size.
+  type Magnitude;
+
   /// Whether arithmetic over this storage may place working space on the heap.
   const HEAP: bool;
 
@@ -1837,6 +1973,12 @@ pub(crate) trait Rows: Sized {
 
   /// The integer of `repr`, the inline storage that a row computes, in a storage of its own.
   fn of(repr: Self::Inline) -> Self;
+
+  /// The integer of `repr`, the storage of the other sign that a mixed-sign row computes.
+  fn complement(repr: Self::ComplementRepr) -> Self::Complement;
+
+  /// The unsigned integer of `repr`, the unsigned storage that a magnitude row computes.
+  fn magnitude(repr: Self::MagnitudeRepr) -> Self::Magnitude;
 
   /// Stores `repr`, the inline storage that a row computes, in the storage of `self`.
   fn store(&mut self, repr: Self::Inline);
@@ -1855,6 +1997,10 @@ pub(crate) trait Rows: Sized {
 // implementation bounds `Clone`.
 impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
   type Inline = R::Inline;
+  type ComplementRepr = <R as UintRepr>::Signed;
+  type Complement = Int<B, <R as UintRepr>::Signed>;
+  type MagnitudeRepr = R;
+  type Magnitude = Self;
 
   const HEAP: bool = R::HEAP;
 
@@ -1874,6 +2020,16 @@ impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
   #[inline]
   fn of(repr: R::Inline) -> Self {
     Self::wrap(R::from_inline(repr, Token::new()))
+  }
+
+  #[inline]
+  fn complement(repr: <R as UintRepr>::Signed) -> Int<B, <R as UintRepr>::Signed> {
+    Int::wrap(repr)
+  }
+
+  #[inline]
+  fn magnitude(repr: R) -> Self {
+    Self::wrap(repr)
   }
 
   #[inline]
@@ -1898,6 +2054,10 @@ impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
 
 impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
   type Inline = R::Inline;
+  type ComplementRepr = <R as IntRepr>::Unsigned;
+  type Complement = Uint<B, <R as IntRepr>::Unsigned>;
+  type MagnitudeRepr = <R as IntRepr>::Unsigned;
+  type Magnitude = Uint<B, <R as IntRepr>::Unsigned>;
 
   const HEAP: bool = R::HEAP;
 
@@ -1917,6 +2077,16 @@ impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
   #[inline]
   fn of(repr: R::Inline) -> Self {
     Self::wrap(R::from_inline(repr, Token::new()))
+  }
+
+  #[inline]
+  fn complement(repr: <R as IntRepr>::Unsigned) -> Uint<B, <R as IntRepr>::Unsigned> {
+    Uint::wrap(repr)
+  }
+
+  #[inline]
+  fn magnitude(repr: <R as IntRepr>::Unsigned) -> Uint<B, <R as IntRepr>::Unsigned> {
+    Uint::wrap(repr)
   }
 
   #[inline]

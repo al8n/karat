@@ -269,14 +269,16 @@
 //! [`FromFloatError`] (see [Floats](Uint#floats)).
 //!
 //! Generic code reaches the same items through traits, each with one implementation for every
-//! storage of a kind, in two layers. The general layer, [`FixedInteger`], with `BITS`, `is_zero`,
-//! `is_one`, the operators, the text and the functions `zero`, `min_value`, `max_value` and
-//! `from_str_radix`, and [`IntegerOne`], with `one`, requires `Clone` but not `Copy`, and needs of
-//! the storage only its storage trait and `Clone`: its functions `zero`, `min_value`, `max_value`
-//! and `one` compute the values of the inherent constants `ZERO`, `MIN`, `MAX` and `ONE`.
-//! [`IntegerAssign`] adds the compound assignments, for a storage that holds the value in place.
-//! The const layer, [`ConstFixedInteger`] and [`ConstIntegerOne`], adds `Copy` and these constants,
-//! which a generic `const fn` can read.
+//! storage of a kind and for the ten fixed-width native integers (`u8` to `u128` and `i8` to
+//! `i128`; `usize` and `isize` are omitted because their bit width varies with the target), in two
+//! layers. The general layer, [`FixedInteger`], with `BITS`, `SIGNED`, `is_zero`, `is_one`, the
+//! operators, the text and the functions `zero`, `min_value`, `max_value` and `from_str_radix`,
+//! and [`IntegerOne`], with `one`, requires `Clone` but not `Copy`, and needs of the storage only
+//! its storage trait and `Clone`: its functions `zero`, `min_value`, `max_value` and `one` compute
+//! the values of the inherent constants `ZERO`, `MIN`, `MAX` and `ONE`. [`IntegerAssign`] adds the
+//! compound assignments, for a storage that holds the value in place. The const layer,
+//! [`ConstFixedInteger`] and [`ConstIntegerOne`], adds `Copy` and these constants, which a generic
+//! `const fn` can read.
 //! [`UnsignedFixedInteger`] and [`SignedFixedInteger`] have the methods of each sign, the families
 //! [`OverflowingOps`], [`CheckedOps`], [`WrappingOps`], [`SaturatingOps`], [`StrictOps`] and
 //! [`UncheckedOps`] the arithmetic, [`IntegerMath`], [`ExtendedGcd`], [`UnsignedMath`] and
@@ -291,8 +293,15 @@
 //! families, the math traits ([`ExtendedGcd`] for `Int<B>` at every width and for `Uint<B>` except
 //! at one bit), [`ModularOps`], the bit traits, [`IntegerBytes`], the casts and [`IntegerFloat`];
 //! [`IntegerOne`] and [`ConstIntegerOne`] with a width that holds one; and [`IntegerByteOrder`]
-//! with `B: WholeBytes`. The trait methods are not `const`, so constant contexts call the inherent
-//! `const fn`s, which a concrete type reaches without importing a trait.
+//! with `B: WholeBytes`. On `u8` to `u128` and `i8` to `i128`, a value receiver
+//! (`x.checked_add(1)`) continues to call the standard library's inherent method; with a trait
+//! imported, a reference
+//! receiver (`r: &u8`) resolves to the `&self` trait method first (`(*r).checked_add(1)` or
+//! destructuring `|&x|` calls the inherent method, and a qualified path disambiguates when
+//! `num-traits` or `num-integer` is also in scope; see
+//! [Method resolution on native integers](FixedInteger#method-resolution-on-native-integers)). The
+//! trait methods are not `const`, so constant contexts call the inherent `const fn`s, which a
+//! concrete type reaches without importing a trait.
 //!
 //! ```
 //! use numo::{

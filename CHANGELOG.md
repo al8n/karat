@@ -827,6 +827,23 @@ FEATURES
     `from_vec`, `into_inner_vec`, `from_boxed_slice`, `into_inner_boxed_slice`, `from_rc_slice`
     and `into_inner_rc_slice`, and on targets with atomic pointers (`target_has_atomic = "ptr"`)
     `from_arc_slice` and `into_inner_arc_slice`.
+- `SIGNED: bool` constant and complete integer trait implementations on the ten fixed-width native
+  integers (`u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64` and `i128`; `usize` and
+  `isize` are omitted because their bit width varies with the target):
+  - `FixedInteger::SIGNED` and inherent `Uint::SIGNED` (`false`, for every `R: UintRepr`) and
+    `Int::SIGNED` (`true`, for every `R: IntRepr`), distinguishing signed from unsigned integers at
+    every width (including zero bits, where `min_value()` and `zero()` are both zero).
+  - Native implementations matching `Uint<UN, uN>` and `Int<UN, iN>` identically across
+    `FixedInteger`, `IntegerAssign`, `ConstFixedInteger`, `IntegerOne`, `ConstIntegerOne`,
+    `NativeInteger` (`Native = Self`, identity `new`/`try_new`/`value`), `UnsignedFixedInteger`
+    (`Signed = iN`) / `SignedFixedInteger` (`Unsigned = uN`), `OverflowingOps`, `CheckedOps`,
+    `WrappingOps`, `SaturatingOps`, `StrictOps`, `UncheckedOps` (safe overflowing delegation with
+    `debug_assert!`), `IntegerMath`, `ExtendedGcd`, `ModularOps`, `UnsignedMath` / `SignedMath`,
+    `IntegerBits` (including `extract_u8` to `extract_i128`), `FieldOf<Source>` for all 60 native
+    `(target, source)` pairs with `Source::BITS >= Self::BITS`, `UnsignedBits` / `SignedBits`,
+    `IntegerBytes`, `ByteArray`, `FromByteArray`, `IntegerByteOrder`, `UnsignedDigits` (on `u8` to
+    `u128`) and `IntegerFloat`, automatically enabling `Wrapping<uN>` and `Saturating<iN>`
+    trait-bounded inherent constants and methods.
 - The arithmetic methods of `Decimal`, `Uint` and `Int`, inherent and in the traits, take the
   receiver and the operands by reference, as in `a.checked_add(&b)`, so that a call does not copy a
   wide value, while the operators keep the signatures of their standard traits. The casts, between
