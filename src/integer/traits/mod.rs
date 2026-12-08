@@ -96,8 +96,8 @@ use crate::{
 
 mod sealed {
   /// Seals the integer traits: only [`Uint`](crate::Uint), [`Int`](crate::Int),
-  /// [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt), `u8` to `u128` and
-  /// `i8` to `i128` implement them.
+  /// [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt), `u8` to `u128`, `i8`
+  /// to `i128` and [`core::num::NonZero`] of those ten integers implement them.
   pub trait Sealed {}
 
   impl<B, R> Sealed for crate::Uint<B, R> {}
@@ -118,6 +118,17 @@ mod sealed {
   impl Sealed for i32 {}
   impl Sealed for i64 {}
   impl Sealed for i128 {}
+
+  impl Sealed for core::num::NonZero<u8> {}
+  impl Sealed for core::num::NonZero<u16> {}
+  impl Sealed for core::num::NonZero<u32> {}
+  impl Sealed for core::num::NonZero<u64> {}
+  impl Sealed for core::num::NonZero<u128> {}
+  impl Sealed for core::num::NonZero<i8> {}
+  impl Sealed for core::num::NonZero<i16> {}
+  impl Sealed for core::num::NonZero<i32> {}
+  impl Sealed for core::num::NonZero<i64> {}
+  impl Sealed for core::num::NonZero<i128> {}
 }
 
 /// An integer of a fixed number of bits: [`Uint`] and [`Int`] over a native integer, an array of

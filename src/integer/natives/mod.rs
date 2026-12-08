@@ -1,21 +1,29 @@
-//! Implementations of the integer traits for the ten fixed-width native integers: `u8`, `u16`,
-//! `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, and `i128`.
+//! Implementations of the integer traits for the ten fixed-width native integers (`u8`, `u16`,
+//! `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, and `i128`) and of the non-zero integer traits
+//! for [`core::num::NonZero`] of those ten integers.
 //!
 //! `usize` and `isize` are omitted because their bit width varies with the target pointer width.
 //! Every method delegates through `native_items!` to `UintCore` or `IntCore` by qualified path, or
-//! wraps the value in `Uint<UN, uN>` or `Int<UN, iN>`, so its behavior matches the full-width
-//! inline storage of the same type identically.
+//! wraps the value in `Uint<UN, uN>`, `Int<UN, iN>`, `NonZeroUint<UN, NonZero<uN>>`, or
+//! `NonZeroInt<UN, NonZero<iN>>`, so its behavior matches the full-width inline storage of the same
+//! type identically. `FixedNonZero::new_unchecked` checks for zero and panics with no `unsafe`
+//! code, matching the generic implementations on `NonZeroUint` and `NonZeroInt`.
 
-use core::{iter::FusedIterator, num::ParseIntError};
+use core::{
+  iter::FusedIterator,
+  num::{NonZero, ParseIntError},
+};
 
 use typenum::{U8, U16, U32, U64, U128};
 
 use super::{
-  ByteArray, CheckedOps, ConstFixedInteger, ConstIntegerOne, ExtendedGcd, FixedInteger,
-  FromByteArray, FromFloatError, Int, IntegerAssign, IntegerBits, IntegerByteOrder, IntegerBytes,
-  IntegerFloat, IntegerMath, IntegerOne, ModularOps, NativeInteger, OverflowingOps, SaturatingOps,
-  SignedBits, SignedFixedInteger, SignedMath, StrictOps, TryNewError, Uint, UncheckedOps,
-  UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, WrappingOps, traits::Rows,
+  ByteArray, CheckedOps, ConstFixedInteger, ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd,
+  FixedInteger, FixedNonZero, FromByteArray, FromFloatError, Int, IntegerAssign, IntegerBits,
+  IntegerByteOrder, IntegerBytes, IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne,
+  ModularOps, NativeInteger, NonZeroInt, NonZeroLimits, NonZeroUint, OverflowingOps, SaturatingOps,
+  SignedBits, SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, TryNewError, Uint,
+  UncheckedOps, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero,
+  WrappingOps, nonzero::zero_value, traits::Rows,
 };
 use crate::{RoundingMode, layout::Token};
 
@@ -225,6 +233,242 @@ macro_rules! native_trait_pair {
 
     impl SignedBits for $int {
       int_bits_table!(native_items![IntCore]);
+    }
+
+    native_trait_pair!(@nonzero $uint, Uint, NonZeroUint, $bits);
+    native_trait_pair!(@nonzero $int, Int, NonZeroInt, $bits);
+
+    impl UnsignedNonZero for NonZero<$uint> {
+      type Signed = NonZero<$int>;
+
+      #[inline]
+      fn checked_add(&self, rhs: &$uint) -> Option<Self> {
+        NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(*self),
+        }
+        .checked_add(&Uint::wrap(*rhs))
+        .map(|n| n.value.repr)
+      }
+
+      #[inline]
+      fn saturating_add(&self, rhs: &$uint) -> Self {
+        NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(*self),
+        }
+        .saturating_add(&Uint::wrap(*rhs))
+        .value
+        .repr
+      }
+
+      #[inline]
+      fn checked_next_power_of_two(&self) -> Option<Self> {
+        NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(*self),
+        }
+        .checked_next_power_of_two()
+        .map(|n| n.value.repr)
+      }
+
+      #[inline]
+      fn ilog2(&self) -> u32 {
+        NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(*self),
+        }
+        .ilog2()
+      }
+
+      #[inline]
+      fn ilog10(&self) -> u32 {
+        NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(*self),
+        }
+        .ilog10()
+      }
+
+      #[inline]
+      fn midpoint(&self, rhs: &Self) -> Self {
+        let lhs = NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(*self),
+        };
+        let rhs = NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(*rhs),
+        };
+        lhs.midpoint(&rhs).value.repr
+      }
+
+      #[inline]
+      fn is_power_of_two(&self) -> bool {
+        NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(*self),
+        }
+        .is_power_of_two()
+      }
+
+      #[inline]
+      fn isqrt(&self) -> Self {
+        NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(*self),
+        }
+        .isqrt()
+        .value
+        .repr
+      }
+
+      #[inline]
+      fn div_ceil(&self, rhs: &Self) -> Self {
+        let lhs = NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(*self),
+        };
+        let rhs = NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(*rhs),
+        };
+        lhs.div_ceil(&rhs).value.repr
+      }
+
+      #[inline]
+      fn bit_width(&self) -> NonZero<u32> {
+        NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(*self),
+        }
+        .bit_width()
+      }
+
+      #[inline]
+      fn cast_signed(self) -> NonZero<$int> {
+        NonZeroUint::<$bits, Self> {
+          value: Uint::wrap(self),
+        }
+        .cast_signed()
+        .value
+        .repr
+      }
+    }
+
+    impl SignedNonZero for NonZero<$int> {
+      type Unsigned = NonZero<$uint>;
+
+      #[inline]
+      fn is_negative(&self) -> bool {
+        NonZeroInt::<$bits, Self> {
+          value: Int::wrap(*self),
+        }
+        .is_negative()
+      }
+
+      #[inline]
+      fn is_positive(&self) -> bool {
+        NonZeroInt::<$bits, Self> {
+          value: Int::wrap(*self),
+        }
+        .is_positive()
+      }
+
+      #[inline]
+      fn overflowing_neg(&self) -> (Self, bool) {
+        let (negated, overflow) = NonZeroInt::<$bits, Self> {
+          value: Int::wrap(*self),
+        }
+        .overflowing_neg();
+        (negated.value.repr, overflow)
+      }
+
+      #[inline]
+      fn checked_neg(&self) -> Option<Self> {
+        NonZeroInt::<$bits, Self> {
+          value: Int::wrap(*self),
+        }
+        .checked_neg()
+        .map(|n| n.value.repr)
+      }
+
+      #[inline]
+      fn wrapping_neg(&self) -> Self {
+        NonZeroInt::<$bits, Self> {
+          value: Int::wrap(*self),
+        }
+        .wrapping_neg()
+        .value
+        .repr
+      }
+
+      #[inline]
+      fn saturating_neg(&self) -> Self {
+        NonZeroInt::<$bits, Self> {
+          value: Int::wrap(*self),
+        }
+        .saturating_neg()
+        .value
+        .repr
+      }
+
+      #[inline]
+      fn overflowing_abs(&self) -> (Self, bool) {
+        let (abs, overflow) = NonZeroInt::<$bits, Self> {
+          value: Int::wrap(*self),
+        }
+        .overflowing_abs();
+        (abs.value.repr, overflow)
+      }
+
+      #[inline]
+      fn checked_abs(&self) -> Option<Self> {
+        NonZeroInt::<$bits, Self> {
+          value: Int::wrap(*self),
+        }
+        .checked_abs()
+        .map(|n| n.value.repr)
+      }
+
+      #[inline]
+      fn wrapping_abs(&self) -> Self {
+        NonZeroInt::<$bits, Self> {
+          value: Int::wrap(*self),
+        }
+        .wrapping_abs()
+        .value
+        .repr
+      }
+
+      #[inline]
+      fn saturating_abs(&self) -> Self {
+        NonZeroInt::<$bits, Self> {
+          value: Int::wrap(*self),
+        }
+        .saturating_abs()
+        .value
+        .repr
+      }
+
+      #[inline]
+      #[track_caller]
+      fn abs(&self) -> Self {
+        NonZeroInt::<$bits, Self> {
+          value: Int::wrap(*self),
+        }
+        .abs()
+        .value
+        .repr
+      }
+
+      #[inline]
+      fn unsigned_abs(&self) -> NonZero<$uint> {
+        NonZeroInt::<$bits, Self> {
+          value: Int::wrap(*self),
+        }
+        .unsigned_abs()
+        .value
+        .repr
+      }
+
+      #[inline]
+      fn cast_unsigned(self) -> NonZero<$uint> {
+        NonZeroInt::<$bits, Self> {
+          value: Int::wrap(self),
+        }
+        .cast_unsigned()
+        .value
+        .repr
+      }
     }
   )+};
   (
@@ -606,6 +850,205 @@ macro_rules! native_trait_pair {
       fn exact_from_f32(value: f32) -> Result<Self, FromFloatError> {
         $integer::<$bits, Self>::exact_from_f32(value).map($integer::value)
       }
+    }
+  };
+  (@nonzero $ty:ty, $integer:ident, $nonzero:ident, $bits:ty) => {
+    impl IntegerNonZero for $ty {
+      type NonZero = NonZero<Self>;
+    }
+
+    impl FixedNonZero for NonZero<$ty> {
+      type Integer = $ty;
+
+      const BITS: u32 = Self::BITS;
+
+      #[inline]
+      fn new(value: $ty) -> Option<Self> {
+        $nonzero::<$bits, Self>::new($integer::wrap(value)).map(|n| n.value.repr)
+      }
+
+      #[inline]
+      fn get(self) -> $ty {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(self),
+        }
+        .get()
+        .value()
+      }
+
+      // The body has no unsafe code: it checks the value and panics on zero, in every build.
+      #[inline]
+      #[track_caller]
+      unsafe fn new_unchecked(value: $ty) -> Self {
+        match <Self as FixedNonZero>::new(value) {
+          Some(nonzero) => nonzero,
+          None => zero_value(),
+        }
+      }
+
+      #[inline]
+      #[track_caller]
+      fn from_str_radix(src: &str, radix: u32) -> Result<Self, ParseIntError> {
+        $nonzero::<$bits, Self>::from_str_radix(src, radix).map(|n| n.value.repr)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[inline]
+      #[track_caller]
+      fn to_str_radix(&self, radix: u32) -> std::string::String {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .to_str_radix(radix)
+      }
+
+      #[inline]
+      fn leading_zeros(&self) -> u32 {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .leading_zeros()
+      }
+
+      #[inline]
+      fn trailing_zeros(&self) -> u32 {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .trailing_zeros()
+      }
+
+      #[inline]
+      fn count_ones(&self) -> NonZero<u32> {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .count_ones()
+      }
+
+      #[inline]
+      fn highest_one(&self) -> u32 {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .highest_one()
+      }
+
+      #[inline]
+      fn lowest_one(&self) -> u32 {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .lowest_one()
+      }
+
+      #[inline]
+      fn isolate_highest_one(&self) -> Self {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .isolate_highest_one()
+        .value
+        .repr
+      }
+
+      #[inline]
+      fn isolate_lowest_one(&self) -> Self {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .isolate_lowest_one()
+        .value
+        .repr
+      }
+
+      #[inline]
+      fn reverse_bits(&self) -> Self {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .reverse_bits()
+        .value
+        .repr
+      }
+
+      #[inline]
+      fn rotate_left(&self, n: u32) -> Self {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .rotate_left(n)
+        .value
+        .repr
+      }
+
+      #[inline]
+      fn rotate_right(&self, n: u32) -> Self {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .rotate_right(n)
+        .value
+        .repr
+      }
+
+      #[inline]
+      fn checked_mul(&self, rhs: &Self) -> Option<Self> {
+        let lhs = $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        };
+        let rhs = $nonzero::<$bits, Self> {
+          value: $integer::wrap(*rhs),
+        };
+        lhs.checked_mul(&rhs).map(|n| n.value.repr)
+      }
+
+      #[inline]
+      fn checked_pow(&self, exp: u32) -> Option<Self> {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .checked_pow(exp)
+        .map(|n| n.value.repr)
+      }
+
+      #[inline]
+      fn saturating_mul(&self, rhs: &Self) -> Self {
+        let lhs = $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        };
+        let rhs = $nonzero::<$bits, Self> {
+          value: $integer::wrap(*rhs),
+        };
+        lhs.saturating_mul(&rhs).value.repr
+      }
+
+      #[inline]
+      fn saturating_pow(&self, exp: u32) -> Self {
+        $nonzero::<$bits, Self> {
+          value: $integer::wrap(*self),
+        }
+        .saturating_pow(exp)
+        .value
+        .repr
+      }
+    }
+
+    impl NonZeroLimits for NonZero<$ty> {
+      #[inline]
+      fn min_value() -> Self {
+        Self::MIN
+      }
+
+      #[inline]
+      fn max_value() -> Self {
+        Self::MAX
+      }
+    }
+
+    impl ConstNonZeroLimits for NonZero<$ty> {
+      const MIN: Self = Self::MIN;
+      const MAX: Self = Self::MAX;
     }
   };
 }
