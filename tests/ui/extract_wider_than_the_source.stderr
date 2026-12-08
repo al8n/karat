@@ -1,0 +1,102 @@
+error[E0277]: the trait bound `B: Cmp<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>>` is not satisfied
+ --> tests/ui/extract_wider_than_the_source.rs:7:3
+  |
+7 |   Uint::<B>::extract_u32(word, 0)
+  |   ^^^^^^^^^ the trait `Cmp<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>>` is not implemented for `B`
+  |
+  = note: required for `B` to implement `IsLessOrEqual<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>>`
+  = note: required for `Uint<B>` to implement `numo::integer::bits::sealed::FieldIn<u32>`
+  = note: required for `Uint<B>` to implement `FieldOf<u32>`
+note: required by a bound in `extract_u32`
+ --> src/integer/tables.rs
+  |
+  |       Self: $bound;
+  |             ^^^^^^ required by this bound in `IntegerBits::extract_u32`
+  |
+ ::: src/integer/traits/mod.rs
+  |
+  | pub trait IntegerBits: Sealed + Sized {
+  |   integer_bits_table!(trait_items![]);
+  |   field_table!(trait_items![]);
+  |   ---------------------------- in this macro invocation
+  |
+ ::: src/integer/bits/mod.rs
+  |
+  |       fn extract_u32(value: u32, start_bit: u32) -> Self
+  = note: this error originates in the macro `trait_items` which comes from the expansion of the macro `field_table` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider further restricting type parameter `B` with trait `Cmp`
+  |
+6 | fn missing_bound<B: BitWidth + numo::typenum::Cmp<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>>>(word: u32) -> Uint<B> {
+  |                              ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+
+error[E0277]: the bit field is wider than its source
+  --> tests/ui/extract_wider_than_the_source.rs:12:11
+   |
+12 |   let _ = Uint::<U9>::extract_u8(0, 0);
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Bits` is greater than the bits of the source
+   |
+   = help: the trait `numo::integer::bits::sealed::FieldFits` is not implemented for `B0`
+   = note: `u8` and `i8` have 8 bits, `u16` and `i16` 16, `u32` and `i32` 32, `u64` and `i64` 64, and `u128` and `i128` 128
+help: the trait `numo::integer::bits::sealed::FieldFits` is implemented for `B1`
+  --> src/integer/bits/mod.rs
+   |
+   |   impl FieldFits for typenum::B1 {}
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `Uint<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B1>, u16>` to implement `numo::integer::bits::sealed::FieldIn<u8>`
+   = note: required for `Uint<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B1>, u16>` to implement `FieldOf<u8>`
+note: required by a bound in `Uint::<B, u16>::extract_u8`
+  --> src/integer/tables.rs
+   |
+   |         Self: $bound,
+   |               ^^^^^^ required by this bound in `Uint::<B, u16>::extract_u8`
+   |
+  ::: src/integer/mod.rs
+   |
+   |       impl<B> Uint<B, $uint>
+...
+   | / native_integers!(
+   | |   u8, i8;
+   | |   u16, i16;
+   | |   u32, i32;
+   | |   u64, i64;
+   | |   u128, i128;
+   | | );
+   | |_- in this macro invocation
+   |
+  ::: src/integer/bits/mod.rs
+   |
+   |         fn extract_u8(value: u8, start_bit: u32) -> Self
+   = note: this error originates in the macro `inherent_items` which comes from the expansion of the macro `native_integers` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the bit field is wider than its source
+  --> tests/ui/extract_wider_than_the_source.rs:13:12
+   |
+13 |   let _ = <Int<U256> as IntegerBits>::extract_i128(0, 0);
+   |            ^^^^^^^^^ `Bits` is greater than the bits of the source
+   |
+   = help: the trait `numo::integer::bits::sealed::FieldFits` is not implemented for `B0`
+   = note: `u8` and `i8` have 8 bits, `u16` and `i16` 16, `u32` and `i32` 32, `u64` and `i64` 64, and `u128` and `i128` 128
+help: the trait `numo::integer::bits::sealed::FieldFits` is implemented for `B1`
+  --> src/integer/bits/mod.rs
+   |
+   |   impl FieldFits for typenum::B1 {}
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `numo::Int<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 4]>` to implement `numo::integer::bits::sealed::FieldIn<i128>`
+   = note: required for `numo::Int<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 4]>` to implement `FieldOf<i128>`
+note: required by a bound in `extract_i128`
+  --> src/integer/tables.rs
+   |
+   |       Self: $bound;
+   |             ^^^^^^ required by this bound in `IntegerBits::extract_i128`
+   |
+  ::: src/integer/traits/mod.rs
+   |
+   | pub trait IntegerBits: Sealed + Sized {
+   |   integer_bits_table!(trait_items![]);
+   |   field_table!(trait_items![]);
+   |   ---------------------------- in this macro invocation
+   |
+  ::: src/integer/bits/mod.rs
+   |
+   |       fn extract_i128(value: i128, start_bit: u32) -> Self
+   = note: this error originates in the macro `trait_items` which comes from the expansion of the macro `field_table` (in Nightly builds, run with -Z macro-backtrace for more info)
