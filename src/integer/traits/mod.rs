@@ -1833,6 +1833,18 @@ pub(crate) trait Rows: Sized {
   /// The inline storage, which a row that sees raw storages computes.
   type Inline;
 
+  /// The storage of the integer of the other sign, which a mixed-sign row computes.
+  type ComplementRepr;
+
+  /// The integer of the other sign of the same width and storage size.
+  type Complement;
+
+  /// The storage of the unsigned magnitude, which a row such as `checked_lcm` computes.
+  type MagnitudeRepr;
+
+  /// The unsigned integer of the same width and storage size.
+  type Magnitude;
+
   /// Whether arithmetic over this storage may place working space on the heap.
   const HEAP: bool;
 
@@ -1847,6 +1859,12 @@ pub(crate) trait Rows: Sized {
 
   /// The integer of `repr`, the inline storage that a row computes, in a storage of its own.
   fn of(repr: Self::Inline) -> Self;
+
+  /// The integer of `repr`, the storage of the other sign that a mixed-sign row computes.
+  fn complement(repr: Self::ComplementRepr) -> Self::Complement;
+
+  /// The unsigned integer of `repr`, the unsigned storage that a magnitude row computes.
+  fn magnitude(repr: Self::MagnitudeRepr) -> Self::Magnitude;
 
   /// Stores `repr`, the inline storage that a row computes, in the storage of `self`.
   fn store(&mut self, repr: Self::Inline);
@@ -1865,6 +1883,10 @@ pub(crate) trait Rows: Sized {
 // implementation bounds `Clone`.
 impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
   type Inline = R::Inline;
+  type ComplementRepr = <R as UintRepr>::Signed;
+  type Complement = Int<B, <R as UintRepr>::Signed>;
+  type MagnitudeRepr = R;
+  type Magnitude = Self;
 
   const HEAP: bool = R::HEAP;
 
@@ -1884,6 +1906,16 @@ impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
   #[inline]
   fn of(repr: R::Inline) -> Self {
     Self::wrap(R::from_inline(repr, Token::new()))
+  }
+
+  #[inline]
+  fn complement(repr: <R as UintRepr>::Signed) -> Int<B, <R as UintRepr>::Signed> {
+    Int::wrap(repr)
+  }
+
+  #[inline]
+  fn magnitude(repr: R) -> Self {
+    Self::wrap(repr)
   }
 
   #[inline]
@@ -1908,6 +1940,10 @@ impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
 
 impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
   type Inline = R::Inline;
+  type ComplementRepr = <R as IntRepr>::Unsigned;
+  type Complement = Uint<B, <R as IntRepr>::Unsigned>;
+  type MagnitudeRepr = <R as IntRepr>::Unsigned;
+  type Magnitude = Uint<B, <R as IntRepr>::Unsigned>;
 
   const HEAP: bool = R::HEAP;
 
@@ -1927,6 +1963,16 @@ impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
   #[inline]
   fn of(repr: R::Inline) -> Self {
     Self::wrap(R::from_inline(repr, Token::new()))
+  }
+
+  #[inline]
+  fn complement(repr: <R as IntRepr>::Unsigned) -> Uint<B, <R as IntRepr>::Unsigned> {
+    Uint::wrap(repr)
+  }
+
+  #[inline]
+  fn magnitude(repr: <R as IntRepr>::Unsigned) -> Uint<B, <R as IntRepr>::Unsigned> {
+    Uint::wrap(repr)
   }
 
   #[inline]

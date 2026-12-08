@@ -2047,6 +2047,18 @@ macro_rules! array_integers {
         Self::wrap(repr)
       }
 
+      /// Wraps `repr`, the signed storage that a mixed-sign row computes.
+      #[inline]
+      const fn complement(repr: [$limb; N]) -> Int<B, [$limb; N]> {
+        Int::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a magnitude row computes.
+      #[inline]
+      const fn magnitude(repr: [$limb; N]) -> Self {
+        Self::wrap(repr)
+      }
+
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
       const fn store(&mut self, repr: [$limb; N]) {
@@ -2367,6 +2379,18 @@ macro_rules! array_integers {
       #[inline]
       const fn of(repr: [$limb; N]) -> Self {
         Self::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a mixed-sign row computes.
+      #[inline]
+      const fn complement(repr: [$limb; N]) -> Uint<B, [$limb; N]> {
+        Uint::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a magnitude row computes.
+      #[inline]
+      const fn magnitude(repr: [$limb; N]) -> Uint<B, [$limb; N]> {
+        Uint::wrap(repr)
       }
 
       /// Stores `repr`, the storage that a row computes from the storage of the value.
@@ -2840,6 +2864,18 @@ macro_rules! native_integers {
         Self::wrap(repr)
       }
 
+      /// Wraps `repr`, the signed storage that a mixed-sign row computes.
+      #[inline]
+      const fn complement(repr: $int) -> Int<B, $int> {
+        Int::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a magnitude row computes.
+      #[inline]
+      const fn magnitude(repr: $uint) -> Self {
+        Self::wrap(repr)
+      }
+
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
       const fn store(&mut self, repr: $uint) {
@@ -3171,6 +3207,18 @@ macro_rules! native_integers {
       #[inline]
       const fn of(repr: $int) -> Self {
         Self::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a mixed-sign row computes.
+      #[inline]
+      const fn complement(repr: $uint) -> Uint<B, $uint> {
+        Uint::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a magnitude row computes.
+      #[inline]
+      const fn magnitude(repr: $uint) -> Uint<B, $uint> {
+        Uint::wrap(repr)
       }
 
       /// Stores `repr`, the storage that a row computes from the storage of the value.

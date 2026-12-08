@@ -51,8 +51,10 @@ mod sealed {
 ///
 /// [`Uint`](crate::Uint) and [`Int`](crate::Int) of 0 to `Source::BITS` bits implement
 /// `FieldOf<Source>` for every storage, for each native integer `Source` from `u8` to `u128` and
-/// `i8` to `i128`. The bit-field constructors `extract_u8` to `extract_i128` require this bound,
-/// rejecting a target wider than its source at compile time.
+/// `i8` to `i128`, and each native integer from `u8` to `u128` and `i8` to `i128` implements
+/// `FieldOf<Source>` for every native `Source` at least as wide. The bit-field constructors
+/// `extract_u8` to `extract_i128` require this bound, rejecting a target wider than its source at
+/// compile time.
 ///
 /// Code generic over a width `B: BitWidth` states the bound on the integer that it extracts:
 ///
@@ -122,6 +124,23 @@ field_sources!(
   u32, i32: U32;
   u64, i64: U64;
   u128, i128: U128;
+);
+
+/// Implements [`sealed::FieldIn`] for the native integers `$uint` and `$int` against every native
+/// integer source at least as wide.
+macro_rules! native_field_sources {
+  ($($uint:ty, $int:ty: $($source:ty),+;)+) => {$($(
+    impl sealed::FieldIn<$source> for $uint {}
+    impl sealed::FieldIn<$source> for $int {}
+  )+)+};
+}
+
+native_field_sources!(
+  u8, i8: u8, i8, u16, i16, u32, i32, u64, i64, u128, i128;
+  u16, i16: u16, i16, u32, i32, u64, i64, u128, i128;
+  u32, i32: u32, i32, u64, i64, u128, i128;
+  u64, i64: u64, i64, u128, i128;
+  u128, i128: u128, i128;
 );
 
 /// Passes the bit methods of `Uint` and `Int` to `$callback`, after the tokens of `$args`.
@@ -421,6 +440,9 @@ macro_rules! field_table {
 /// associated type `$assoc`.
 macro_rules! cast_other {
   ([], $assoc:ident) => {
+    Self::$assoc
+  };
+  ([$core:ident], $assoc:ident) => {
     Self::$assoc
   };
   ([$layer:ident, $other:ty], $assoc:ident) => {
