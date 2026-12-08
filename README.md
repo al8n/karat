@@ -31,7 +31,7 @@ do.
 | Family | Status |
 |---|---|
 | `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers | Available |
-| `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any bit width | Any width in a native integer of up to 128 bits or in limbs of 8, 16, 32, 64 or 128 bits, and with the `std` or the `alloc` feature in a `Box`, updated in place, or shared in an `Rc`, an `Arc` or a `triomphe::Arc`, with a default storage, the aliases `u0`–`u1024` and `i0`–`i1024`, constants, checked construction, also from slices of limbs, compile-time literals via `n!`, comparison, also with the native integers both ways, hashing, the text of the native integers, parsed in every radix and written in decimal, binary, octal, hexadecimal and scientific notation, the bytes in either order, in arrays whose length is part of the type or in slices and buffers, with the byte order of whole bytes, the arithmetic of the native integers in every overflow form with the operators, division, powers, roots, logarithms, greatest common divisor, least common multiple, extended greatest common divisor, modular arithmetic (`reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod`, `inv_mod`), inverse modulo `2^Bits` and Montgomery's product included, the bit operations and shifts with their operators, the casts between any widths and signs and with the native integers, with `From` and `TryFrom` by direction, the conversions with `f64` and `f32`, truncating, saturating, rounded by a mode or exact, with `From` where lossless, serde, as numbers up to 128 bits and decimal strings above, with helpers for decimal strings, Ethereum quantities, fixed-width hexadecimal, reading by type, bytes in either order and ruint's form, and generic traits |
+| `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any bit width | Any width in a native integer of up to 128 bits or in limbs of 8, 16, 32, 64 or 128 bits, and with the `std` or the `alloc` feature in a `Box`, updated in place, or shared in an `Rc`, an `Arc` or a `triomphe::Arc`, with a default storage, the aliases `u0`–`u1024` and `i0`–`i1024`, constants, checked construction, also from slices of limbs, compile-time literals via `n!`, comparison, also with the native integers both ways, hashing, the text of the native integers, parsed in every radix and written in decimal, binary, octal, hexadecimal and scientific notation, the bytes in either order, in arrays whose length is part of the type or in slices and buffers, with the byte order of whole bytes, the arithmetic of the native integers in every overflow form with the operators and the `Wrapping<T>` and `Saturating<T>` arithmetic wrappers, division, powers, roots, logarithms, greatest common divisor, least common multiple, extended greatest common divisor, modular arithmetic (`reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod`, `inv_mod`), inverse modulo `2^Bits` and Montgomery's product included, the bit operations and shifts with their operators, the casts between any widths and signs and with the native integers, with `From` and `TryFrom` by direction, the conversions with `f64` and `f32`, truncating, saturating, rounded by a mode or exact, with `From` where lossless, serde, as numbers up to 128 bits and decimal strings above, with helpers for decimal strings, Ethereum quantities, fixed-width hexadecimal, reading by type, bytes in either order and ruint's form, and generic traits |
 | `NonZeroUint<Bits, Repr>` and `NonZeroInt<Bits, Repr>`: non-zero integers of any bit width | Any width in the native `NonZero` of a native integer, whose niche makes `Option` free, or in limbs, or over a heap storage, whose pointer keeps `Option` free, with the aliases `NonZeroU1`–`NonZeroU1024` and `NonZeroI1`–`NonZeroI1024`, compile-time literals via `n!`, the methods of the native `NonZero` integers, the byte order of whole bytes, the division of `Uint` by `NonZeroUint`, which cannot panic, `TryFrom` of the integer, the conversions with the native `NonZero` integers by direction, the casts into any integer and, checking for zero, from any integer, serde as their integers, and generic traits |
 | Floating-point types for standard formats such as `f16`, `bf16` and `f128` | Planned |
 | Atomic versions of the integer types | Planned |
@@ -500,14 +500,15 @@ assert_eq!(sum.to_string(), "8");
   `i7` -1.
 - `n!` writes an integer literal in decimal, `0x`, `0o` or `0b` with `_` separators (and an
   optional `-`), read and checked when the crate is compiled, for `Uint`, `Int`, `NonZeroUint` and
-  `NonZeroInt` over every inline storage and for `u8` to `u128` and `i8` to `i128` (a heap integer
-  converts from an inline one, as in `n!(5 as u256).widen()`). Its type comes from the context or is
-  written after `as`, as in `n!(0xffff_ffff as u256)` — no suffix on the token names a type, and
-  `n!(1.5)` is not a decimal (`dec!` writes decimals). An `&Self` method operand such as
-  `x.checked_add(&n!(5))` infers directly, while an operand beside an operator or a comparison
-  writes `as Type`, as in `x + n!(5 as u256)` or `x < n!(5 as u256)`. A literal that its type does
-  not hold fails to compile: in a `const` or a `static` item and with `as` when the code is checked,
-  and elsewhere when the code is generated.
+  `NonZeroInt` over every inline storage, for `u8` to `u128` and `i8` to `i128`, and for
+  `Wrapping` and `Saturating` of any of them (a heap integer converts from an inline one, as in
+  `n!(5 as u256).widen()`). Its type comes from the context or is written after `as`, as in
+  `n!(0xffff_ffff as u256)` — no suffix on the token names a type, and `n!(1.5)` is not a decimal
+  (`dec!` writes decimals). An `&Self` method operand such as `x.checked_add(&n!(5))` infers
+  directly, while an operand beside an operator or a comparison writes `as Type`, as in
+  `x + n!(5 as u256)` or `x < n!(5 as u256)`. A literal that its type does not hold fails to
+  compile: in a `const` or a `static` item and with `as` when the code is checked, and elsewhere
+  when the code is generated.
 
   ```rust
   use numo::{NonZeroU7, i7, i24, n, u7, u256};
@@ -526,6 +527,39 @@ assert_eq!(sum.to_string(), "8");
   const MIN_7: i7 = n!(-0x40);
   const FIVE: NonZeroU7 = n!(5);
   assert_eq!((MIN_7, x / FIVE, n!(0o77 as u64)), (i7::MIN, n!(20 as u7), 63u64));
+  ```
+- `Wrapping<T>` and `Saturating<T>` fix wrapping or saturating overflow semantics in the type, with
+  `#[repr(transparent)]` and a public field (`pub T`) matching `core::num::Wrapping` and
+  `core::num::Saturating`. Over `Uint` and `Int` for every storage, they implement `+`, `-`, `*`,
+  `/`, `%`, `!`, `&`, `|`, `^` in all four value/reference combinations and their compound
+  assignments for both wrappers and bare integers (`w += x` and `w += &x`), `Sum` and `Product`
+  (step-by-step saturating on `Saturating`), unary `-` (for both `Uint` and `Int` on `Wrapping`,
+  and for `Int` alone on `Saturating`), and `<<`, `>>`, `<<=`, `>>=` by `u32` (and `&u32`) on
+  `Wrapping`; `Saturating`'s `%` is the plain remainder of `T` (panicking on zero divisor and
+  `MIN % -1`), and for the native integers `core::num::Wrapping` and `core::num::Saturating`
+  provide the operators. Over a `Box` or shared heap storage, every operator and fold keeps the
+  integer's own allocation and `WORK_STACK` working-space counts. Beyond `core::num`, they provide
+  `From` both ways with `Uint` and `Int`, `Borrow`/`BorrowMut`/`AsRef`/`AsMut`, `FromStr`,
+  `LowerExp` and `UpperExp` (`Debug` writes `T` directly), `n!` literals, transparent `Serialize`
+  and `Deserialize` under `serde`, and inherent `MIN`, `MAX`, `BITS`, bit counts, rotations,
+  `reverse_bits`, byte-order methods, `pow`, `abs`, `signum`, `is_positive`, `is_negative`,
+  `is_power_of_two` and (on `Wrapping`) `next_power_of_two`.
+
+  ```rust
+  use numo::{Saturating, Wrapping, i7, n, u7, u256};
+
+  let mut w: Wrapping<u7> = n!(127);
+  w += u7::ONE;
+  assert_eq!(w, Wrapping(u7::ZERO));
+  assert_eq!(-Wrapping(u7::ONE), Wrapping(u7::MAX));
+  assert_eq!(Wrapping(u7::ONE) << 7, Wrapping(u7::ONE));
+  assert_eq!(Wrapping(i7::MIN) / Wrapping(i7::new(-1)), Wrapping(i7::MIN));
+
+  let mut s: Saturating<u256> = n!(10);
+  s -= n!(25 as Saturating<u256>);
+  assert_eq!(s, Saturating(u256::ZERO));
+  assert_eq!(-Saturating(i7::MIN), Saturating(i7::MAX));
+  assert_eq!(Saturating(i7::MIN) / Saturating(i7::new(-1)), Saturating(i7::MAX));
   ```
 - The bytes of the native integers at the width `Bits`, the low `BYTES` bytes of the storage, in
   two's complement for `Int`: `to_le_bytes`, `to_be_bytes` and `to_ne_bytes` return an array whose

@@ -47,7 +47,7 @@ use serde_core::{
 };
 
 use super::{
-  Int, NonZeroInt, NonZeroUint, Uint,
+  Int, NonZeroInt, NonZeroUint, Saturating, Uint, Wrapping,
   cast::{CastSource, CheckedTarget, try_cast},
 };
 use crate::{
@@ -480,6 +480,30 @@ nonzero_serde! {
   NonZeroUint: NonZeroUintRepr;
   NonZeroInt: NonZeroIntRepr;
 }
+
+/// Implements transparent `Serialize` and `Deserialize` for [`Wrapping`] and [`Saturating`]: each
+/// writes and reads `T` directly, as `serde` implements them for the standard library's wrappers.
+macro_rules! wrapper_serde {
+  ($($wrapper:ident),+) => {$(
+    #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+    impl<T: Serialize> Serialize for $wrapper<T> {
+      #[inline]
+      fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+      }
+    }
+
+    #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+    impl<'de, T: Deserialize<'de>> Deserialize<'de> for $wrapper<T> {
+      #[inline]
+      fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::deserialize(deserializer).map($wrapper)
+      }
+    }
+  )+};
+}
+
+wrapper_serde!(Wrapping, Saturating);
 
 /// Writes the decimal text of `value`, the text of `Display`, through `collect_str`.
 fn serialize_decimal<T, S>(value: &T, serializer: S) -> Result<S::Ok, S::Error>

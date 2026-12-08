@@ -2266,7 +2266,7 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for &Int<B, R> {
 /// One in the inline storage of `R`: bit 0 alone, set in the inline zero, which `Product` starts
 /// from. The width holds one, so that bit exists.
 #[inline]
-fn unsigned_inline_one<B: FitsBits<R>, R: UintRepr>() -> R::Inline {
+pub(super) fn unsigned_inline_one<B: FitsBits<R>, R: UintRepr>() -> R::Inline {
   match <R::Inline as UintCore>::zero(Token::new()).with_bit(0, true, B::U32, Token::new()) {
     Some(one) => one,
     None => nonzero::zero(),
@@ -2276,7 +2276,7 @@ fn unsigned_inline_one<B: FitsBits<R>, R: UintRepr>() -> R::Inline {
 /// One in the inline storage of `R`, as [`unsigned_inline_one`] gives it: the width has two bits
 /// or more, so that bit 0 alone is one, not -1.
 #[inline]
-fn signed_inline_one<B: FitsBits<R>, R: IntRepr>() -> R::Inline {
+pub(super) fn signed_inline_one<B: FitsBits<R>, R: IntRepr>() -> R::Inline {
   match <R::Inline as IntCore>::zero(Token::new()).with_bit(0, true, B::U32, Token::new()) {
     Some(one) => one,
     None => nonzero::zero(),

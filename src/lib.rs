@@ -422,6 +422,27 @@
 //! assert_eq!(parts.widen::<u64>(), 4);
 //! ```
 //!
+//! [`Wrapping<T>`](Wrapping) and [`Saturating<T>`](Saturating) fix an overflow policy in the type,
+//! with `#[repr(transparent)]` and a public field (`pub T`) matching [`core::num::Wrapping`] and
+//! [`core::num::Saturating`]. Over [`Uint`] and [`Int`] for every storage, their operators and
+//! `Sum`/`Product` folds wrap or saturate in every build regardless of `overflow-checks` (compound
+//! assignments accept both wrappers and bare integers, as in `w += x`, and preserve the heap
+//! allocation and working-space contracts on `Box` and shared pointers); for the native integers,
+//! `core::num`'s wrappers provide the operators. Beyond `core::num`, they implement `From` both
+//! ways with `Uint` and `Int`, `Borrow`/`BorrowMut`/`AsRef`/`AsMut`, `FromStr`, `LowerExp` and
+//! `UpperExp` (`Debug` writes `T` directly), [`n!`] literals, and transparent `Serialize` and
+//! `Deserialize` under `serde`.
+//!
+//! ```
+//! use numo::{Saturating, Wrapping, i7, n, u7};
+//!
+//! let mut w: Wrapping<u7> = n!(127);
+//! w += u7::ONE;
+//! assert_eq!(w, Wrapping(u7::ZERO));
+//! assert_eq!(-Wrapping(u7::ONE), Wrapping(u7::MAX));
+//! assert_eq!(Saturating(i7::MIN) / Saturating(i7::new(-1)), Saturating(i7::MAX));
+//! ```
+//!
 //! # Working space
 //!
 //! Wide-integer multiplication, division, remainder, exponentiation, greatest common divisor,
@@ -667,10 +688,10 @@ pub use integer::{
   ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FieldOf, FixedInteger, FixedNonZero,
   FromByteArray, FromFloatError, FromLimbs, Int, IntegerAssign, IntegerBits, IntegerByteOrder,
   IntegerBytes, IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, NativeInteger,
-  NonZeroInt, NonZeroLimits, NonZeroOf, NonZeroUint, OverflowingOps, SaturatingOps, SignedBits,
-  SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, TruncateFrom, TryNewError, Uint,
-  UncheckedOps, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero,
-  WidenFrom, WrappingOps,
+  NonZeroInt, NonZeroLimits, NonZeroOf, NonZeroUint, OverflowingOps, Saturating, SaturatingOps,
+  SignedBits, SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, TruncateFrom, TryNewError,
+  Uint, UncheckedOps, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath,
+  UnsignedNonZero, WidenFrom, Wrapping, WrappingOps,
 };
 pub use layout::{
   DigitCount, DivIntermediate, FitsDigits, InlineStorage, Layout, MutableStorage, Pick, Storage,
