@@ -313,15 +313,16 @@ pub trait ConstFixedInteger: IntegerAssign + Copy {
 
 /// An unsigned integer of a fixed number of bits: [`Uint`].
 ///
-/// The carrying addition and the borrowing subtraction, and the multiplication with a carry and
-/// with a carry and an addend, which return the low and the high half of the product, are the
-/// inherent methods of the same names, which a concrete type reaches without this trait, also in
-/// constant contexts. They compute numbers of several digits of `Bits` bits, the least significant
-/// digit first, as below.
+/// The carrying addition and the borrowing subtraction, the multiplication with a carry and with a
+/// carry and an addend, which return the low and the high half of the product, the mixed addition
+/// and subtraction with [`Signed`](Self::Signed) in the checked, wrapping, saturating, overflowing
+/// and strict forms, and `checked_signed_diff` are the inherent methods of the same names, which a
+/// concrete type reaches without this trait, also in constant contexts. The carrying methods
+/// compute numbers of several digits of `Bits` bits, the least significant digit first, as below.
 ///
 /// ```
 /// use numo::{
-///   BitWidth, FixedInteger, Uint, UnsignedFixedInteger,
+///   BitWidth, FixedInteger, Uint, UnsignedFixedInteger, i7,
 ///   typenum::{U7, U200},
 ///   u7,
 /// };
@@ -358,25 +359,35 @@ pub trait ConstFixedInteger: IntegerAssign + Copy {
 /// // 767 times 3 is 2301, which is 125 + 17 * 128 in digits of 7 bits.
 /// let (digits, carry) = scale([u7::MAX, u7::new(5)], u7::new(3));
 /// assert_eq!((digits, carry), ([u7::new(125), u7::new(17)], u7::ZERO));
+///
+/// assert_eq!(u7::new(100).checked_add_signed(&i7::new(-30)), Some(u7::new(70)));
+/// assert_eq!(u7::new(10).checked_signed_diff(&u7::new(30)), Some(i7::new(-20)));
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait UnsignedFixedInteger: Sealed + Sized {
+  /// The signed integer of the same width in a storage of the same size: `Int<B, i8>` for
+  /// `Uint<B, u8>`, and so on, and `Int<B, [L; N]>` for `Uint<B, [L; N]>`.
+  type Signed;
+
   uint_sign_table!(trait_items![]);
   uint_wide_table!(trait_items![]);
+  uint_mixed_table!(trait_items![]);
 }
 
 /// A signed integer of a fixed number of bits, in two's complement: [`Int`].
 ///
 /// The sign queries, the absolute value in its forms, `saturating_neg`, `signum`, `unsigned_abs`,
 /// the carrying addition and the borrowing subtraction, the multiplication with a carry and with a
-/// carry and an addend, and the unsafe `unchecked_neg` are the inherent methods of the same names,
-/// which a concrete type reaches without this trait, also in constant contexts. The flag of the
-/// carrying addition and of the borrowing subtraction is an overflow of the range, as for the
-/// native signed integers, for the most significant digit of a number of several digits whose
-/// lower digits are `Uint`s, and the low half of a product is the [`Uint`] of the same width, its
-/// [`Unsigned`](Self::Unsigned). The supertrait `Neg` gives generic code the operator `-`, which on
-/// overflow panics or wraps as `overflow-checks` decides, as for the native integers.
+/// carry and an addend, the mixed addition and subtraction with [`Unsigned`](Self::Unsigned) in
+/// the checked, wrapping, saturating, overflowing and strict forms, and the unsafe `unchecked_neg`
+/// are the inherent methods of the same names, which a concrete type reaches without this trait,
+/// also in constant contexts. The flag of the carrying addition and of the borrowing subtraction
+/// is an overflow of the range, as for the native signed integers, for the most significant digit
+/// of a number of several digits whose lower digits are `Uint`s, and the low half of a product is
+/// the [`Uint`] of the same width, its [`Unsigned`](Self::Unsigned). The supertrait `Neg` gives
+/// generic code the operator `-`, which on overflow panics or wraps as `overflow-checks` decides,
+/// as for the native integers.
 ///
 /// ```
 /// use numo::{
@@ -410,6 +421,7 @@ pub trait UnsignedFixedInteger: Sealed + Sized {
 ///
 /// // 63 + 0 + 1 is 64, outside the range of 7 bits.
 /// assert_eq!(i7::MAX.carrying_add(&i7::ZERO, true), (i7::MIN, true));
+/// assert_eq!(i7::MIN.checked_add_unsigned(&u7::MAX), Some(i7::MAX));
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
@@ -421,6 +433,7 @@ pub trait SignedFixedInteger: Sealed + Sized + Neg<Output = Self> {
   signed_query_table!(trait_items![]);
   int_sign_table!(trait_items![]);
   int_wide_table!(trait_items![]);
+  int_mixed_table!(trait_items![]);
   signed_unchecked_table!(trait_items![]);
 }
 
@@ -1116,10 +1129,12 @@ pub trait IntegerBits: Sealed + Sized {
   integer_bits_table!(trait_items![]);
 }
 
-/// The bit methods of [`Uint`] alone: the bit width, and the cast of the bits to [`Int`].
+/// The bit methods of [`Uint`] alone: the bit width, and the casts of the bits to [`Int`].
 ///
 /// [`Uint`] implements it for every storage, with the results of the inherent `const fn`s of the
-/// same names, which a concrete type reaches without this trait, also in constant contexts.
+/// same names, which a concrete type reaches without this trait, also in constant contexts. The
+/// casts return the [`Signed`](UnsignedFixedInteger::Signed) of [`UnsignedFixedInteger`], the `Int`
+/// of the same width in a storage of the same size.
 ///
 /// ```
 /// use numo::{BitWidth, Int, Uint, UnsignedBits, i7, u7};
@@ -1135,11 +1150,7 @@ pub trait IntegerBits: Sealed + Sized {
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
-pub trait UnsignedBits: Sealed + Sized {
-  /// The `Int` of the same width in a storage of the same size: `Int<B, i8>` for `Uint<B, u8>`,
-  /// and so on, and `Int<B, [L; N]>` for `Uint<B, [L; N]>`.
-  type Signed;
-
+pub trait UnsignedBits: Sealed + Sized + UnsignedFixedInteger {
   uint_bits_table!(trait_items![]);
 }
 
@@ -1568,8 +1579,11 @@ impl<B: FitsBits<R>, R: InlineIntRepr> ConstFixedInteger for Int<B, R> {
 }
 
 impl<B: FitsBits<R>, R: UintRepr> UnsignedFixedInteger for Uint<B, R> {
+  type Signed = Int<B, <R as UintRepr>::Signed>;
+
   uint_sign_table!(generic_items![]);
   uint_wide_table!(generic_items![]);
+  uint_mixed_table!(generic_items![]);
 }
 
 // The absolute value of a value that is not negative is the value itself, and the wrapped one of
@@ -1580,6 +1594,7 @@ impl<B: FitsBits<R>, R: IntRepr + Clone> SignedFixedInteger for Int<B, R> {
   signed_query_table!(generic_items![]);
   int_sign_table!(generic_items![]);
   int_wide_table!(generic_items![]);
+  int_mixed_table!(generic_items![]);
   signed_unchecked_table!(generic_items![]);
 }
 
@@ -1988,11 +2003,9 @@ impl<B: FitsBits<R>, R: IntRepr> IntegerBits for Int<B, R> {
   integer_bits_table!(generic_items![]);
 }
 
-// The signed storage of the size of `R` names the result, and needs no bound of its own: the
-// sealed `UintCore` returns it from `cast_signed_bits`.
+// The signed storage of the size of `R` names the result on `UnsignedFixedInteger`, and needs no
+// bound of its own: the sealed `UintCore` returns it from `cast_signed_bits`.
 impl<B: FitsBits<R>, R: UintRepr> UnsignedBits for Uint<B, R> {
-  type Signed = Int<B, <R as UintRepr>::Signed>;
-
   uint_bits_table!(generic_items![]);
 }
 

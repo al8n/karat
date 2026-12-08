@@ -379,6 +379,19 @@ FEATURES
     `widening_mul`, a method of every storage that is not `const`, returns the exact product of two
     integers of any widths and storages whose widths sum to at most 65536 bits, in the integer of
     both widths, in its default storage: `u256` by `u256` is a `u512`.
+  - Mixed signed and unsigned arithmetic at the width `Bits`, as `const fn`s of every inline
+    storage and in `UnsignedFixedInteger` and `SignedFixedInteger` for every storage: on `Uint`,
+    `checked_add_signed`, `overflowing_add_signed`, `wrapping_add_signed`, `saturating_add_signed`,
+    `strict_add_signed`, `checked_sub_signed`, `overflowing_sub_signed`, `wrapping_sub_signed`,
+    `saturating_sub_signed` and `strict_sub_signed`, taking the `Int` of the same width and storage
+    size (`UnsignedFixedInteger::Signed`), and `checked_signed_diff`, returning `Option` of that
+    `Int`; on `Int`, `checked_add_unsigned`, `overflowing_add_unsigned`, `wrapping_add_unsigned`,
+    `saturating_add_unsigned`, `strict_add_unsigned`, `checked_sub_unsigned`,
+    `overflowing_sub_unsigned`, `wrapping_sub_unsigned`, `saturating_sub_unsigned` and
+    `strict_sub_unsigned`, taking the `Uint` of the same width and storage size
+    (`SignedFixedInteger::Unsigned`). The strict forms panic on overflow in every build with the
+    messages of the native integers, reporting the caller, and on a heap storage each method builds
+    only the integer that it returns, none for `None` and none before a strict panic.
   - The division and the remainder, rounded toward zero and Euclidean, in the `overflowing_*`,
     `checked_*`, `wrapping_*` and `strict_*` forms, and `saturating_div`, the exponentiation in
     every form, and the integer functions without an overflow prefix, as `const fn`s of every
@@ -559,10 +572,10 @@ FEATURES
     one bit); `UnsignedMath`, with `is_multiple_of`, `is_power_of_two`, the next power of two,
     `inv_ring` and the Montgomery products; `SignedMath`, with `checked_isqrt`; and `ModularOps`,
     with the arithmetic modulo a modulus. The sealed traits `IntegerBits`, with the bit methods of
-    both kinds, `UnsignedBits`, with `bit_width`, `cast_signed` and the associated type `Signed`,
-    the `Int` of the same width in a storage of the same size, and `SignedBits`, with
-    `cast_unsigned`, which returns the `Magnitude` of `IntegerMath`. These need only the storage
-    traits `UintRepr` and `IntRepr`. The unsafe methods of the traits have the
+    both kinds, `UnsignedBits`, requiring `UnsignedFixedInteger`, with `bit_width` and `cast_signed`
+    into `UnsignedFixedInteger::Signed`, and `SignedBits`, with `cast_unsigned`, which returns the
+    `Magnitude` of `IntegerMath`. These need only the storage traits `UintRepr` and `IntRepr`. The
+    unsafe methods of the traits have the
     contract of the inherent ones. The bound `B: BitWidth` gives `Uint<B>` and `Int<B>` the
     families and the operators, `ModularOps`, `ExtendedGcd` on `Int<B>` and with
     `B: IsNotEqual<U1, Output = True>` on `Uint<B>`, and `IntegerOne` and `ConstIntegerOne` with
@@ -600,9 +613,11 @@ FEATURES
     and `IntegerOne`, with `one`. Its functions `zero`, `min_value`, `max_value` and `one` return
     the inherent constants `ZERO`, `MIN`, `MAX` and `ONE`. The const layer also requires `Copy` and
     has these constants, which a generic `const fn` can read: `ConstFixedInteger`, with `ZERO`,
-    `MIN` and `MAX`, and `ConstIntegerOne`, with `ONE`. The other traits are `UnsignedFixedInteger`
-    and `SignedFixedInteger`, with `is_negative`, `is_positive` and the unsigned integer of the same
-    width, `NativeInteger`, which requires `ConstFixedInteger` and has `new`, `try_new` and `value`,
+    `MIN` and `MAX`, and `ConstIntegerOne`, with `ONE`. The other traits are
+    `UnsignedFixedInteger`, with the associated type `Signed`, the `Int` of the same width in a
+    storage of the same size, and `SignedFixedInteger`, with `is_negative`, `is_positive` and the
+    unsigned integer of the same width (`Unsigned`), `NativeInteger`, which requires
+    `ConstFixedInteger` and has `new`, `try_new` and `value`,
     `ArrayInteger`, with `checked_from_limbs`, `to_limbs` by reference, `as_limbs`, the type of a
     limb as `Limb` and the conversions from slices of limbs, and `FromLimbs`, with `from_limbs`.
     Each mirrors the inherent items for generic code; the bound `B: BitWidth` gives `Uint<B>` and

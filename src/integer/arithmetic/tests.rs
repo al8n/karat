@@ -1315,6 +1315,7 @@ macro_rules! family_results {
 macro_rules! unsigned_results {
   ($a:expr, $b:expr) => {{
     let (a, b) = ($a, $b);
+    let bs = b.cast_signed();
     vec![
       format!(
         "{:?}",
@@ -1327,6 +1328,27 @@ macro_rules! unsigned_results {
       format!(
         "{:?}",
         (a.carrying_mul(&b, &a), a.carrying_mul_add(&b, &a, &b))
+      ),
+      format!(
+        "{:?}",
+        (
+          a.checked_add_signed(&bs),
+          a.overflowing_add_signed(&bs),
+          a.wrapping_add_signed(&bs),
+          a.saturating_add_signed(&bs),
+          a.checked_add_signed(&bs).map(|_| a.strict_add_signed(&bs)),
+        )
+      ),
+      format!(
+        "{:?}",
+        (
+          a.checked_sub_signed(&bs),
+          a.overflowing_sub_signed(&bs),
+          a.wrapping_sub_signed(&bs),
+          a.saturating_sub_signed(&bs),
+          a.checked_sub_signed(&bs).map(|_| a.strict_sub_signed(&bs)),
+          a.checked_signed_diff(&b),
+        )
       ),
       format!(
         "{:?}",
@@ -1363,10 +1385,11 @@ macro_rules! unsigned_results {
   }};
 }
 
-/// The results of the methods of `Int` alone for `$a`, as [`family_results!`] gives them.
+/// The results of the methods of `Int` alone for `$a` and `$b`, as [`family_results!`] gives them.
 macro_rules! signed_results {
-  ($a:expr) => {{
-    let a = $a;
+  ($a:expr, $b:expr) => {{
+    let (a, b) = ($a, $b);
+    let bu = b.cast_unsigned();
     vec![
       format!(
         "{:?}",
@@ -1389,6 +1412,28 @@ macro_rules! signed_results {
         "{:?}",
         (a.carrying_mul(&a, &a), a.carrying_mul_add(&a, &a, &a))
       ),
+      format!(
+        "{:?}",
+        (
+          a.checked_add_unsigned(&bu),
+          a.overflowing_add_unsigned(&bu),
+          a.wrapping_add_unsigned(&bu),
+          a.saturating_add_unsigned(&bu),
+          a.checked_add_unsigned(&bu)
+            .map(|_| a.strict_add_unsigned(&bu)),
+        )
+      ),
+      format!(
+        "{:?}",
+        (
+          a.checked_sub_unsigned(&bu),
+          a.overflowing_sub_unsigned(&bu),
+          a.wrapping_sub_unsigned(&bu),
+          a.saturating_sub_unsigned(&bu),
+          a.checked_sub_unsigned(&bu)
+            .map(|_| a.strict_sub_unsigned(&bu)),
+        )
+      ),
     ]
   }};
 }
@@ -1403,7 +1448,7 @@ fn unsigned_through_traits<B: BitWidth>(a: Uint<B>, b: Uint<B>) -> Vec<String> {
 /// The results of every method of `Int<B>` for `a` and `b` through the traits.
 fn signed_through_traits<B: BitWidth>(a: Int<B>, b: Int<B>) -> Vec<String> {
   let mut results = family_results!(Int<B>; a, b);
-  results.extend(signed_results!(a));
+  results.extend(signed_results!(a, b));
   results
 }
 
@@ -1434,7 +1479,7 @@ fn generic_over_the_width() {
       for &a in &signed {
         for &b in &signed {
           let mut inherent = family_results!(I; a, b);
-          inherent.extend(signed_results!(a));
+          inherent.extend(signed_results!(a, b));
           assert_eq!(signed_through_traits::<$width>(a, b), inherent, "{a} and {b}");
         }
       }
@@ -2603,6 +2648,7 @@ mod gcd;
 mod heap;
 mod kernels;
 mod limbs;
+mod mixed;
 mod modular;
 mod modular_int;
 mod montgomery;

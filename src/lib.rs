@@ -216,8 +216,12 @@
 //! common divisor, the least common multiple and its checked form, and (for `Uint` except at one
 //! bit) the extended greatest common divisor,
 //! `carrying_mul` and `carrying_mul_add`, the low and the high half of `self * rhs + carry + add`,
-//! whose low half for `Int` is the `Uint` of the same width, `carrying_add`, `borrowing_sub`,
-//! `is_multiple_of`, the next power of two, `inv_ring` (the inverse modulo `2^Bits`),
+//! whose low half for `Int` is the `Uint` of the same width, the mixed addition and subtraction
+//! with the integer of the same width and the other sign in the `checked_*`, `wrapping_*`,
+//! `saturating_*`, `overflowing_*` and `strict_*` forms (`add_signed`, `sub_signed` and
+//! `checked_signed_diff` for `Uint`, and `add_unsigned` and `sub_unsigned` for `Int`),
+//! `carrying_add`, `borrowing_sub`, `is_multiple_of`, the next power of two, `inv_ring` (the
+//! inverse modulo `2^Bits`),
 //! Montgomery's product and square `mul_redc` and `square_redc` (with `checked_mul_redc` and
 //! `checked_square_redc`) for `Uint`, the arithmetic modulo a modulus (`reduce_mod`, `add_mod`,
 //! `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod` and `inv_mod`, each with a `checked_*` form, with a
@@ -285,7 +289,7 @@
 //!
 //! ```
 //! use numo::{
-//!   BitWidth, CheckedCastFrom, CheckedOps, FixedInteger, Int, RoundingMode, Uint, i256,
+//!   BitWidth, CheckedCastFrom, CheckedOps, FixedInteger, Int, RoundingMode, Uint, i7, i256,
 //!   typenum::{U7, U24, U200},
 //!   u7,
 //! };
@@ -319,6 +323,7 @@
 //! assert_eq!(SMALL.wrapping_add(&u7::new(28)), u7::ZERO);
 //! assert_eq!(SMALL / u7::new(7), u7::new(14));
 //! assert_eq!(SMALL.checked_rem(&u7::ZERO), None);
+//! assert_eq!(SMALL.checked_add_signed(&i7::new(-3)), Some(u7::new(97)));
 //! assert_eq!(SMALL.isqrt(), u7::new(10));
 //! assert_eq!(SMALL.gcd(&u7::new(42)), u7::new(2));
 //!

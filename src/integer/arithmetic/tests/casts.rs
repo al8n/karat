@@ -706,7 +706,7 @@ macro_rules! sign_casts {
     let (x, p): ($ty, &[bool]) = ($x, $p);
     let cast = x.cast_signed();
     let fits = !model::sign(p);
-    let max = <<$ty as UnsignedBits>::Signed>::MAX;
+    let max = <<$ty as UnsignedFixedInteger>::Signed>::MAX;
     assert_eq!(
       both!(UnsignedBits::checked_cast_signed(x)),
       fits.then_some(cast),

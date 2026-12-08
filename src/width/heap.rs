@@ -678,6 +678,37 @@ macro_rules! heap_storage {
         <[L; N] as UintCore>::fmt_pow2(self.borrow(), shift, upper, f, token)
       }
 
+      #[inline]
+      fn add_signed_bits(
+        &self,
+        rhs: &Self::Complement,
+        bits: u32,
+        token: Token,
+      ) -> (Self::Inline, Ordering) {
+        <[L; N] as UintCore>::add_signed_bits(self.borrow(), rhs.borrow(), bits, token)
+      }
+
+      #[inline]
+      fn sub_signed_bits(
+        &self,
+        rhs: &Self::Complement,
+        bits: u32,
+        token: Token,
+      ) -> (Self::Inline, Ordering) {
+        <[L; N] as UintCore>::sub_signed_bits(self.borrow(), rhs.borrow(), bits, token)
+      }
+
+      #[inline]
+      fn checked_signed_diff_bits(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self::Complement> {
+        <[L; N] as UintCore>::checked_signed_diff_bits(self.borrow(), rhs.borrow(), bits, token)
+          .map(int)
+      }
+
       // No method of `Uint` calls the two products of a heap storage, as the rows of `Uint`
       // compute them on the arrays that the operands lend: the core requires them, and each puts
       // both halves in allocations of their own.
@@ -927,6 +958,26 @@ macro_rules! heap_storage {
       #[inline]
       fn unsigned_abs(&self, token: Token) -> Self {
         uint(<[L; N] as IntCore>::unsigned_abs(self.borrow(), token))
+      }
+
+      #[inline]
+      fn add_unsigned_bits(
+        &self,
+        rhs: &Self::Magnitude,
+        bits: u32,
+        token: Token,
+      ) -> (Self::Inline, bool) {
+        <[L; N] as IntCore>::add_unsigned_bits(self.borrow(), rhs.borrow(), bits, token)
+      }
+
+      #[inline]
+      fn sub_unsigned_bits(
+        &self,
+        rhs: &Self::Magnitude,
+        bits: u32,
+        token: Token,
+      ) -> (Self::Inline, bool) {
+        <[L; N] as IntCore>::sub_unsigned_bits(self.borrow(), rhs.borrow(), bits, token)
       }
 
       // The low half is a magnitude in an allocation of its own, as `unsigned_abs` returns it, and

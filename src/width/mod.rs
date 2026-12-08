@@ -472,6 +472,38 @@ mod sealed {
     fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, token: Token)
     -> (Self, bool);
 
+    /// `self + rhs` modulo `2^bits`, in the inline storage, and where the exact sum lies relative
+    /// to `0..2^bits`: `Less` if negative, `Equal` if below `2^bits`, and `Greater` if `2^bits` or
+    /// more. Requires `bits` to be at most the bits of the storage, `self` to have `bits` bits,
+    /// and `rhs` to have `bits` signed bits.
+    fn add_signed_bits(
+      &self,
+      rhs: &Self::Complement,
+      bits: u32,
+      token: Token,
+    ) -> (Self::Inline, Ordering);
+
+    /// `self - rhs` modulo `2^bits`, in the inline storage, and where the exact difference lies
+    /// relative to `0..2^bits`, as [`add_signed_bits`](Self::add_signed_bits) reports the sum.
+    /// Requires `bits` to be at most the bits of the storage, `self` to have `bits` bits, and
+    /// `rhs` to have `bits` signed bits.
+    fn sub_signed_bits(
+      &self,
+      rhs: &Self::Complement,
+      bits: u32,
+      token: Token,
+    ) -> (Self::Inline, Ordering);
+
+    /// `self - rhs` as a two's complement integer of `bits` bits, in the storage of the other
+    /// sign, or `None` if it is outside the signed range of `bits` bits. Requires `bits` to be at
+    /// most the bits of the storage and both values to have `bits` bits.
+    fn checked_signed_diff_bits(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      token: Token,
+    ) -> Option<Self::Complement>;
+
     /// `self * rhs + carry` as two values of `bits` bits, the low one first: the sum modulo
     /// `2^bits`, and the sum divided by `2^bits`. A row of its own, so that the multiplication
     /// without an addend builds no zero. Requires `bits` to be at most the bits of the storage and
@@ -958,6 +990,26 @@ mod sealed {
     /// Requires `bits` to be at most the bits of the storage and both values to have `bits` bits.
     fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, token: Token)
     -> (Self, bool);
+
+    /// `self + rhs` wrapped to `bits` bits, in the inline storage, and whether the exact sum is
+    /// outside the range of `bits` bits. Requires `bits` to be at most the bits of the storage,
+    /// `self` to have `bits` bits, and `rhs` to have `bits` unsigned bits.
+    fn add_unsigned_bits(
+      &self,
+      rhs: &Self::Magnitude,
+      bits: u32,
+      token: Token,
+    ) -> (Self::Inline, bool);
+
+    /// `self - rhs` wrapped to `bits` bits, in the inline storage, and whether the exact
+    /// difference is outside the range of `bits` bits. Requires `bits` to be at most the bits of
+    /// the storage, `self` to have `bits` bits, and `rhs` to have `bits` unsigned bits.
+    fn sub_unsigned_bits(
+      &self,
+      rhs: &Self::Magnitude,
+      bits: u32,
+      token: Token,
+    ) -> (Self::Inline, bool);
 
     /// `self * rhs + carry` as two values of `bits` bits, the low one first: the unsigned value of
     /// its low `bits` bits, the sum modulo `2^bits`, in the storage of the magnitude, and the sum
@@ -1777,6 +1829,21 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn add_signed_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, Ordering) {
+        unsigned::$lower::add_signed_bits(self, rhs, bits)
+      }
+
+      #[inline]
+      fn sub_signed_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, Ordering) {
+        unsigned::$lower::sub_signed_bits(self, rhs, bits)
+      }
+
+      #[inline]
+      fn checked_signed_diff_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
+        unsigned::$lower::checked_signed_diff_bits(self, rhs, bits)
+      }
+
+      #[inline]
       fn carrying_mul_bits(&self, rhs: &Self, carry: &Self, bits: u32, token: Token) -> (Self, Self) {
         unsigned::$lower::carrying_mul_bits_at(self, rhs, carry, bits, token.place())
       }
@@ -2343,6 +2410,16 @@ macro_rules! array_storage {
       #[inline]
       fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, _: Token) -> (Self, bool) {
         signed::$upper::borrowing_sub_bits(self, rhs, borrow, bits)
+      }
+
+      #[inline]
+      fn add_unsigned_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
+        signed::$upper::add_unsigned_bits(self, rhs, bits)
+      }
+
+      #[inline]
+      fn sub_unsigned_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
+        signed::$upper::sub_unsigned_bits(self, rhs, bits)
       }
 
       #[inline]
@@ -2967,6 +3044,21 @@ macro_rules! native_storage {
       }
 
       #[inline]
+      fn add_signed_bits(&self, rhs: &$int, bits: u32, _: Token) -> (Self, Ordering) {
+        int::$uint::add_signed_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
+      fn sub_signed_bits(&self, rhs: &$int, bits: u32, _: Token) -> (Self, Ordering) {
+        int::$uint::sub_signed_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
+      fn checked_signed_diff_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<$int> {
+        int::$uint::checked_signed_diff_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
       fn carrying_mul_bits(&self, rhs: &Self, carry: &Self, bits: u32, _: Token) -> (Self, Self) {
         int::$uint::carrying_mul_bits(*self, *rhs, *carry, bits)
       }
@@ -3517,6 +3609,16 @@ macro_rules! native_storage {
       #[inline]
       fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, _: Token) -> (Self, bool) {
         int::$int::borrowing_sub_bits(*self, *rhs, borrow, bits)
+      }
+
+      #[inline]
+      fn add_unsigned_bits(&self, rhs: &$uint, bits: u32, _: Token) -> (Self, bool) {
+        int::$int::add_unsigned_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
+      fn sub_unsigned_bits(&self, rhs: &$uint, bits: u32, _: Token) -> (Self, bool) {
+        int::$int::sub_unsigned_bits(*self, *rhs, bits)
       }
 
       #[inline]

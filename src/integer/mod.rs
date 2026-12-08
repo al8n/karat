@@ -159,21 +159,25 @@ mod traits;
 /// operator on two references allocates its result, and an operator with an owned operand stores
 /// its result in the allocation of that operand, the left one of two, so `a + b` reuses the
 /// allocation of `a` and frees that of `b`. A method builds only the integers that it returns,
-/// none when it returns `None` or an error, and — when `std` or `alloc` is enabled — at most one
-/// temporary block of working space when its bound exceeds [`WORK_STACK`](crate::WORK_STACK), which
-/// it frees before returning (see [Working space](crate#working-space)); one that takes its integer
-/// by value, as the casts between the signs and [`from_be`](crate::IntegerByteOrder::from_be) do,
-/// stores its result in that allocation. The casts, such as `checked_cast` and `widen`, are the
-/// exception: they build their target from the words of the source, so a cast into a heap storage
-/// allocates its target, also from a source of the same type, and frees a source given by value.
+/// none when it returns `None` or an error and none before an overflow or domain panic, and — when
+/// `std` or `alloc` is enabled — at most one temporary block of working space when its bound
+/// exceeds [`WORK_STACK`](crate::WORK_STACK), which it frees before returning (see
+/// [Working space](crate#working-space)); one that takes its integer by value, as the casts between
+/// the signs and [`from_be`](crate::IntegerByteOrder::from_be) do, stores its result in that
+/// allocation. The casts, such as `checked_cast` and `widen`, are the exception: they build their
+/// target from the words of the source, so a cast into a heap storage allocates its target, also
+/// from a source of the same type, and frees a source given by value.
 /// [`carrying_mul`](crate::UnsignedFixedInteger::carrying_mul) builds the two integers that it
 /// returns, [`extended_gcd`](crate::ExtendedGcd::extended_gcd) builds the three that it returns,
-/// and [`widening_mul`](Self::widening_mul) returns an inline integer in the default
-/// storage of its width (using heap working space only above [`WORK_STACK`](crate::WORK_STACK) with
-/// `std` or `alloc`); [`ModularOps::pow_mod`] of three integers in a `Box` builds one allocation,
-/// its result, and — when `std` or `alloc` is enabled — one temporary block of working space where
-/// the storage's bound exceeds [`WORK_STACK`](crate::WORK_STACK). `Sum` and `Product` of values
-/// store their result
+/// the mixed signed and unsigned arithmetic methods of
+/// [`UnsignedFixedInteger`](crate::UnsignedFixedInteger) and
+/// [`SignedFixedInteger`](crate::SignedFixedInteger) build the one integer that they return (none
+/// on `None`, and none before a `strict_*` panic), and [`widening_mul`](Self::widening_mul) returns
+/// an inline integer in the default storage of its width (using heap working space only above
+/// [`WORK_STACK`](crate::WORK_STACK) with `std` or `alloc`); [`ModularOps::pow_mod`] of three
+/// integers in a `Box` builds one allocation, its result, and — when `std` or `alloc` is enabled —
+/// one temporary block of working space where the storage's bound exceeds
+/// [`WORK_STACK`](crate::WORK_STACK). `Sum` and `Product` of values store their result
 /// in the allocation of the first item, and of no item a new allocation, and those of references
 /// allocate it. A compound assignment, as in `total += &a`,
 /// [`set_bit`](crate::IntegerBits::set_bit) and `clone_from` store in the allocation of their
@@ -271,7 +275,12 @@ mod traits;
 /// [`borrowing_sub`](Self::borrowing_sub), the multiplication with a carry
 /// [`carrying_mul`](Self::carrying_mul) and with a carry and an addend
 /// [`carrying_mul_add`](Self::carrying_mul_add), which return the low and the high half of the
-/// product, and from one bit the constant `ONE`. The functions without an overflow prefix are
+/// product, the mixed addition and subtraction with the [`Int`] of the same width and storage size
+/// in the `checked_*`, `wrapping_*`, `saturating_*`, `overflowing_*` and `strict_*` forms, such as
+/// [`checked_add_signed`](Self::checked_add_signed) and
+/// [`saturating_sub_signed`](Self::saturating_sub_signed),
+/// [`checked_signed_diff`](Self::checked_signed_diff), which returns `Option` of that [`Int`], and
+/// from one bit the constant `ONE`. The functions without an overflow prefix are
 /// [`pow`](Self::pow), [`div_euclid`](Self::div_euclid) and
 /// [`rem_euclid`](Self::rem_euclid), [`div_floor`](Self::div_floor) and
 /// [`div_ceil`](Self::div_ceil), [`next_multiple_of`](Self::next_multiple_of),
@@ -292,8 +301,8 @@ mod traits;
 /// `checked_*` method would return `Some`, and the behavior is undefined otherwise. The operators
 /// `+`, `-`, `*`, `/` and `%`, their compound assignments, `Sum` and `Product` work for every
 /// storage, and so do the traits that give generic code the methods, such as
-/// [`CheckedOps`](crate::CheckedOps), [`IntegerMath`](crate::IntegerMath) and
-/// [`ExtendedGcd`](crate::ExtendedGcd). Every storage also
+/// [`CheckedOps`](crate::CheckedOps), [`UnsignedFixedInteger`](crate::UnsignedFixedInteger),
+/// [`IntegerMath`](crate::IntegerMath) and [`ExtendedGcd`](crate::ExtendedGcd). Every storage also
 /// has [`widening_mul`](Self::widening_mul), the exact product of two integers of any widths and
 /// storages whose widths sum to at most 65536 bits, in the integer of the sum of the widths, in its
 /// default storage: the product of two `u256` is a `u512`. A method of a storage is called with
@@ -335,6 +344,8 @@ mod traits;
 /// assert_eq!(u7::MAX.wrapping_add(&u7::ONE), u7::ZERO);
 /// assert_eq!(u7::MAX.saturating_add(&u7::ONE), u7::MAX);
 /// assert_eq!(u7::new(100) + u7::new(27), u7::MAX);
+/// assert_eq!(u7::new(10).checked_add_signed(&i7::new(-3)), Some(u7::new(7)));
+/// assert_eq!(u7::new(10).checked_signed_diff(&u7::new(73)), Some(i7::new(-63)));
 /// // SAFETY: 100 + 27 is at most `MAX`, so `checked_add` would return `Some`.
 /// assert_eq!(unsafe { u7::new(100).unchecked_add(&u7::new(27)) }, u7::MAX);
 /// // SAFETY: 7 is not zero and divides 126, so `checked_div_exact` would return `Some`.
@@ -1060,8 +1071,11 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// [`borrowing_sub`](Self::borrowing_sub), whose flag is an overflow of the range, as for the
 /// native signed integers, the multiplication with a carry [`carrying_mul`](Self::carrying_mul)
 /// and with a carry and an addend [`carrying_mul_add`](Self::carrying_mul_add), whose low half is
-/// the [`Uint`] of the same width and storage size, and from two bits the constant `ONE`, since
-/// one bit holds only -1 and 0. The functions without an overflow prefix are those of
+/// the [`Uint`] of the same width and storage size, the mixed addition and subtraction with that
+/// [`Uint`] in the `checked_*`, `wrapping_*`, `saturating_*`, `overflowing_*` and `strict_*` forms,
+/// such as [`checked_add_unsigned`](Self::checked_add_unsigned) and
+/// [`saturating_sub_unsigned`](Self::saturating_sub_unsigned), and from two bits the constant
+/// `ONE`, since one bit holds only -1 and 0. The functions without an overflow prefix are those of
 /// [`Uint`], rounded toward zero where `Uint` rounds down, but for `is_multiple_of` and the next
 /// power of two, and with [`checked_isqrt`](Self::checked_isqrt) and at every width (one bit
 /// included) [`extended_gcd`](Self::extended_gcd): [`abs_diff`](Self::abs_diff),
@@ -1077,8 +1091,8 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `rhs` is not zero and divides `self`, and that `self` is not `MIN` with `rhs` -1. The operators
 /// `+`, `-`, `*`, `/` and `%`, their compound assignments, the negation `-`, `Sum` and `Product`
 /// work for every storage, and so do the traits that give generic code the methods, such as
-/// [`CheckedOps`](crate::CheckedOps), [`IntegerMath`](crate::IntegerMath),
-/// [`ExtendedGcd`](crate::ExtendedGcd) and [`ModularOps`], and
+/// [`CheckedOps`](crate::CheckedOps), [`SignedFixedInteger`](crate::SignedFixedInteger),
+/// [`IntegerMath`](crate::IntegerMath), [`ExtendedGcd`](crate::ExtendedGcd) and [`ModularOps`], and
 /// [`widening_mul`](Self::widening_mul), the exact product in the `Int` of the sum of the widths.
 /// As for [`Uint`], a path to a method names the storage.
 ///
@@ -1100,6 +1114,7 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// assert_eq!(i7::MIN.unsigned_abs().value(), 64);
 /// assert_eq!(i7::new(-5).signum(), -i7::ONE);
 /// assert_eq!(i7::MIN.saturating_sub(&i7::ONE), i7::MIN);
+/// assert_eq!(i7::MIN.checked_add_unsigned(&u7::MAX), Some(i7::MAX));
 /// assert_eq!(-i7::new(63) - i7::ONE, i7::MIN);
 /// // SAFETY: -63 is not `MIN`, so `checked_neg` would return `Some`.
 /// assert_eq!(unsafe { i7::new(-63).unchecked_neg() }, i7::MAX);
@@ -1966,6 +1981,7 @@ macro_rules! array_integers {
       strict_table!(inherent_items![unsigned, $lower, &]);
       uint_sign_table!(inherent_items![unsigned, $lower, &]);
       uint_wide_table!(inherent_items![unsigned, $lower, &]);
+      uint_mixed_table!(inherent_items![unsigned, $lower, &, Int<B, [$limb; N]>]);
       integer_math_table!(inherent_items![unsigned, $lower, &, Uint<B, [$limb; N]>]);
       uint_math_table!(inherent_items![unsigned, $lower, &]);
       modular_table!(Uint, inherent_items![unsigned, $lower, &]);
@@ -2271,6 +2287,7 @@ macro_rules! array_integers {
       strict_table!(inherent_items![signed, $upper, &]);
       int_sign_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       int_wide_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
+      int_mixed_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       integer_math_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       extended_gcd_table!(Int, inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       int_math_table!(inherent_items![signed, $upper, &]);
@@ -2729,6 +2746,7 @@ macro_rules! native_integers {
       strict_table!(inherent_items![$uint]);
       uint_sign_table!(inherent_items![$uint]);
       uint_wide_table!(inherent_items![$uint]);
+      uint_mixed_table!(inherent_items![$uint, Int<B, $int>]);
       integer_math_table!(inherent_items![$uint, Uint<B, $uint>]);
       uint_math_table!(inherent_items![$uint]);
       modular_table!(Uint, inherent_items![$uint]);
@@ -3008,6 +3026,7 @@ macro_rules! native_integers {
       strict_table!(inherent_items![$int]);
       int_sign_table!(inherent_items![$int, Uint<B, $uint>]);
       int_wide_table!(inherent_items![$int, Uint<B, $uint>]);
+      int_mixed_table!(inherent_items![$int, Uint<B, $uint>]);
       integer_math_table!(inherent_items![$int, Uint<B, $uint>]);
       extended_gcd_table!(Int, inherent_items![$int, Uint<B, $uint>]);
       int_math_table!(inherent_items![$int]);

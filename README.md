@@ -372,9 +372,11 @@ assert_eq!(sum.to_string(), "8");
   and `extended_gcd` (`Int` at every width and `Uint` at every width except one bit),
   `carrying_mul` and
   `carrying_mul_add`, the low and the high half of `self * rhs + carry + add`, whose low half for
-  `Int` is the `Uint` of the same width, `carrying_add`, `borrowing_sub`, `is_multiple_of` and the
-  next power of two for `Uint`, and `abs` and its forms, `unsigned_abs`, `signum`, `checked_isqrt`,
-  and `carrying_add` and `borrowing_sub`, whose flag is an overflow of the range, for `Int`.
+  `Int` is the `Uint` of the same width, `carrying_add`, `borrowing_sub`, `add_signed` and
+  `sub_signed` in the five overflow forms, `checked_signed_diff`, `is_multiple_of` and the next
+  power of two for `Uint`, and `abs` and its forms, `unsigned_abs`, `signum`, `checked_isqrt`,
+  `add_unsigned` and `sub_unsigned` in the five overflow forms, and `carrying_add` and
+  `borrowing_sub`, whose flag is an overflow of the range, for `Int`.
   Addition, subtraction, multiplication, exact division and the shifts, and negation for `Int`,
   also have the `unchecked_*` form, as `const unsafe fn`s whose caller guarantees that the
   `checked_*` method would return `Some`. `widening_mul`, for every storage, returns the exact
@@ -388,6 +390,29 @@ assert_eq!(sum.to_string(), "8");
   constant-time crate such as `crypto-bigint`. Every panic reports the caller, as the operators of
   the native integers do, but that of `pow`, which reports a line in `core` as the native `pow`
   does.
+- Mixed signed and unsigned arithmetic at the width `Bits`, as `const fn`s of the inline storages
+  and through `UnsignedFixedInteger` (with its associated type `Signed`, which `UnsignedBits` also
+  uses) and `SignedFixedInteger` (with `Unsigned`): `add_signed` and `sub_signed` in the
+  `checked_*`, `wrapping_*`, `saturating_*`, `overflowing_*` and `strict_*` forms and
+  `checked_signed_diff` on `Uint`, and `add_unsigned` and `sub_unsigned` in the same five forms on
+  `Int`. On a heap storage, each method allocates at most the integer that it returns, none for
+  `None` and none before a `strict_*` panic.
+
+  ```rust
+  use numo::{UnsignedFixedInteger, i7, i256, u7, u256};
+
+  const NEXT: Option<u7> = u7::new(10).checked_add_signed(&i7::new(-3));
+  assert_eq!(NEXT, Some(u7::new(7)));
+  assert_eq!(u7::ZERO.saturating_add_signed(&i7::new(-5)), u7::ZERO);
+  assert_eq!(u7::new(10).checked_signed_diff(&u7::new(73)), Some(i7::new(-63)));
+  assert_eq!(i7::MIN.checked_add_unsigned(&u7::MAX), Some(i7::MAX));
+
+  fn shift_by<T: UnsignedFixedInteger>(base: &T, delta: &T::Signed) -> Option<T> {
+    base.checked_add_signed(delta)
+  }
+
+  assert_eq!(shift_by(&u256::from(100u64), &i256::from(-25)), Some(u256::from(75u64)));
+  ```
 - The arithmetic modulo a modulus of `Uint` and `Int`, through `ModularOps`: `reduce_mod`,
   `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod` and `inv_mod`, as `const fn`s of the inline
   storages, on any operands (including negative values and values at or above the modulus),
