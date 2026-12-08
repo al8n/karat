@@ -1583,7 +1583,12 @@ mod arithmetic_bits {
         for &source in sources {
           for &start in &starts {
             let raw = source.unbounded_shr(start) & mask;
-            let expected_signed = bigint::to_signed(raw, bits);
+            let expected_signed = match bits {
+              0 => 0,
+              128 => raw as i128,
+              _ if (raw >> bits.wrapping_sub(1)) & 1 == 1 => (raw | (!0u128 << bits)) as i128,
+              _ => raw as i128,
+            };
             let got_u = int::$uint::extract_bits(source, start, bits);
             let got_s = int::$int::extract_bits(source, start, bits);
             assert_eq!(
