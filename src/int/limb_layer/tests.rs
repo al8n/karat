@@ -687,7 +687,7 @@ macro_rules! limb_layer_tests {
         for base in [two_top, high_top, ones_below::<N>(len), draw] {
           let big_base = bigint::from_limbs(&base, false);
           for exp in [2, 3, 5, 6, 7, 13, 64, 1000] {
-            let need = overflowing_pow_need(len, exp, N, THRESHOLDS);
+            let need = overflowing_pow_need(significant_bits(&base, len), exp, N, THRESHOLDS);
             let mut ones = vec![Limb::MAX; need];
             let (power, overflow) = overflowing_pow_in(&base, len, exp, &mut ones, THRESHOLDS);
             assert_eq!(
@@ -701,7 +701,7 @@ macro_rules! limb_layer_tests {
       for k in 1..N {
         let base = boundary::<N>(k);
         let exp = (N / k + 1) as u32;
-        let need = overflowing_pow_need(k + 1, exp, N, THRESHOLDS);
+        let need = overflowing_pow_need(significant_bits(&base, k + 1), exp, N, THRESHOLDS);
         let mut ones = vec![Limb::MAX; need];
         assert_eq!(
           overflowing_pow_in(&base, k + 1, exp, &mut ones, THRESHOLDS),
@@ -3371,18 +3371,36 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// One-limb and sub-Karatsuba divisors take zero recursion scratch in Hensel division at any
-    /// quotient length, and the single-array bounded-memory fallbacks match the standard kernels.
+    /// Divisors below `hensel_halves` take zero recursion scratch in Hensel division at any
+    /// quotient length, bit-based power sizing keeps small-base powers inside `LOCAL_LIMBS`, and
+    /// the bounded-memory fallbacks match the standard kernels.
     #[test]
     fn short_exact_divisors_and_single_array_fallbacks() {
-      for m in 1..THRESHOLDS.karatsuba {
-        assert_eq!(exact_divide_need(512, m, THRESHOLDS), 0, "m={m}");
+      for m in 1..THRESHOLDS.hensel_halves {
+        assert_eq!(exact_divide_need(1024, m, THRESHOLDS), 0, "m={m}");
       }
       assert_eq!(exact_quotient_need(512, 1, false, THRESHOLDS), 0);
       assert_eq!(exact_quotient_need(512, 1, true, THRESHOLDS), 0);
 
-      // Exact division by one and by a power of two above `hensel_halves`.
+      // Small-bit base power stays in the local buffer rather than using width-sized scratch.
+      assert!(overflowing_pow_need(2, 16, 512, THRESHOLDS) <= LOCAL_LIMBS);
+      assert!(overflowing_pow_need(2, 64, 512, THRESHOLDS) <= LOCAL_LIMBS);
+
+      // Local-buffer widening multiplication for both `la + lb <= N` and `la + lb > N`.
       let mut rng = Rng(0x16b1_7fa1);
+      for (la, lb) in [(8, 8), (12, 10), (16, 16)] {
+        let a = rng.significant::<16>(la);
+        let b = rng.significant::<16>(lb);
+        let need = multiply_need(la, lb, THRESHOLDS);
+        assert!(la + lb + need <= LOCAL_LIMBS);
+        assert_eq!(
+          widening_mul_local(&a, &b, la, lb, need),
+          widening_mul(&a, &b),
+          "widening_mul_local {la} * {lb}"
+        );
+      }
+
+      // Exact division by one and by a power of two above `hensel_halves`.
       let mut dividend = rng.significant::<200>(200);
       let unit = one::<200>();
       assert_eq!(exact_quotient(&dividend, &unit), dividend);
