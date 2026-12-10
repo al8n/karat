@@ -1615,7 +1615,9 @@ macro_rules! limb_layer {
         if bn.saturating_mul(2) <= n {
           low_product_pieces_need(n, an, bn, t)
         } else {
-          low_product_need(n, t)
+          let full_need = sum.saturating_add(multiply_need(la, lb, t));
+          let low_need = low_product_need(n, t);
+          smaller(full_need, low_need)
         }
       }
     }
@@ -1685,6 +1687,14 @@ macro_rules! limb_layer {
         };
         if bn.saturating_mul(2) <= N {
           low_product_pieces(product, a_full, an, b_full.split_at(bn).0, work, t);
+        } else if sum.saturating_add(multiply_need(la, lb, t)) < low_product_need(N, t) {
+          let (wide, scratch) = work.split_at_mut(sum);
+          multiply(wide, ap, bp, scratch, t);
+          let mut i = 0;
+          while i < N {
+            product[i] = wide[i];
+            i += 1;
+          }
         } else {
           low_product(product, lhs, rhs, work, t);
         }
@@ -1707,6 +1717,37 @@ macro_rules! limb_layer {
       (product, overflow)
     }
 
+    /// `overflowing_mul_in_into` with the local buffer alone, kept in its own frame so wide
+    /// callers do not reserve full-width scratch when `need <= LOCAL_LIMBS`.
+    #[inline(never)]
+    const fn overflowing_mul_local_into<const N: usize>(
+      product: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      need: usize,
+    ) -> bool {
+      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      let (work, _) = local.split_at_mut(need);
+      overflowing_mul_in_into(product, lhs, rhs, la, lb, work, THRESHOLDS)
+    }
+
+    /// `overflowing_mul_in_into` with `K` arrays of the storage as its working space, kept in its
+    /// own frame so short operands taking the local buffer never allocate `[[Limb; N]; K]`.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn overflowing_mul_on_arrays_into<const N: usize, const K: usize>(
+      product: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+    ) -> bool {
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      overflowing_mul_in_into(product, lhs, rhs, la, lb, work.as_flattened_mut(), THRESHOLDS)
+    }
+
     /// `overflowing_mul_in_into` with `K` arrays of the storage as its working space, or, in a
     /// storage whose arrays hold more than the local buffer, with that buffer for operands whose
     /// need it holds. `overflowing_mul_into` checks that `K` arrays hold every need of the width.
@@ -1721,13 +1762,10 @@ macro_rules! limb_layer {
       if const { K.saturating_mul(N) > LOCAL_LIMBS } {
         let need = overflowing_mul_need(la, lb, N, THRESHOLDS);
         if need <= LOCAL_LIMBS {
-          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-          let (work, _) = local.split_at_mut(need);
-          return overflowing_mul_in_into(product, lhs, rhs, la, lb, work, THRESHOLDS);
+          return overflowing_mul_local_into(product, lhs, rhs, la, lb, need);
         }
       }
-      let mut work: [[Limb; N]; K] = [[0; N]; K];
-      overflowing_mul_in_into(product, lhs, rhs, la, lb, work.as_flattened_mut(), THRESHOLDS)
+      overflowing_mul_on_arrays_into::<N, K>(product, lhs, rhs, la, lb)
     }
 
     /// `lhs * rhs` modulo `2^(B * N)` written into zeroed `product`, returning whether the
@@ -1745,9 +1783,7 @@ macro_rules! limb_layer {
         }
         let need = overflowing_mul_need(la, lb, N, THRESHOLDS);
         if need <= LOCAL_LIMBS {
-          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-          let (work, _) = local.split_at_mut(need);
-          return overflowing_mul_in_into(product, lhs, rhs, la, lb, work, THRESHOLDS);
+          return overflowing_mul_local_into(product, lhs, rhs, la, lb, need);
         }
         overflowing_mul_rows_into(product, lhs, rhs, la, lb)
       }
@@ -1766,9 +1802,7 @@ macro_rules! limb_layer {
         if const { !arrays_fit_object(4, N) } {
           let need = overflowing_mul_need(la, lb, N, THRESHOLDS);
           if need <= LOCAL_LIMBS {
-            let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-            let (work, _) = local.split_at_mut(need);
-            return overflowing_mul_in_into(product, lhs, rhs, la, lb, work, THRESHOLDS);
+            return overflowing_mul_local_into(product, lhs, rhs, la, lb, need);
           }
           return overflowing_mul_rows_into(product, lhs, rhs, la, lb);
         }
@@ -1847,6 +1881,7 @@ macro_rules! limb_layer {
     /// inside the local buffer and copying the result into separate `[Limb; N]` halves so no
     /// multi-array object is declared. Requires `la >= 1`, `lb >= 1`, and
     /// `la + lb + need <= LOCAL_LIMBS` with `need >= multiply_need(la, lb, THRESHOLDS)`.
+    #[inline(never)]
     const fn widening_mul_local<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -1898,6 +1933,36 @@ macro_rules! limb_layer {
       (product[0], product[1])
     }
 
+    /// `widening_mul_in` with the local buffer alone, kept in its own frame so short operands do
+    /// not reserve `[[Limb; N]; K]`.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn widening_mul_on_local<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      need: usize,
+    ) -> ([Limb; N], [Limb; N]) {
+      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      let (work, _) = local.split_at_mut(need);
+      widening_mul_in(lhs, rhs, la, lb, work, THRESHOLDS)
+    }
+
+    /// `widening_mul_in` with `K` arrays of the storage as its working space, kept in its own
+    /// frame so short operands taking the local buffer never allocate `[[Limb; N]; K]`.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn widening_mul_on_arrays<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+    ) -> ([Limb; N], [Limb; N]) {
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      widening_mul_in(lhs, rhs, la, lb, work.as_flattened_mut(), THRESHOLDS)
+    }
+
     /// `widening_mul_in` with `K` arrays of the storage as its working space, or, in a storage
     /// whose arrays hold more than the local buffer, with that buffer for operands whose need it
     /// holds. `widening_mul` checks that `K` arrays hold every need of the width.
@@ -1911,13 +1976,10 @@ macro_rules! limb_layer {
       if const { K.saturating_mul(N) > LOCAL_LIMBS } {
         let need = multiply_need(la, lb, THRESHOLDS);
         if need <= LOCAL_LIMBS {
-          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-          let (work, _) = local.split_at_mut(need);
-          return widening_mul_in(lhs, rhs, la, lb, work, THRESHOLDS);
+          return widening_mul_on_local(lhs, rhs, la, lb, need);
         }
       }
-      let mut work: [[Limb; N]; K] = [[0; N]; K];
-      widening_mul_in(lhs, rhs, la, lb, work.as_flattened_mut(), THRESHOLDS)
+      widening_mul_on_arrays::<N, K>(lhs, rhs, la, lb)
     }
 
     /// `lhs * rhs` as `2 * N` limbs in two arrays, the low `N` limbs first. It is below
@@ -2886,6 +2948,7 @@ macro_rules! limb_layer {
     /// in separate `[Limb; N]` arrays (handling a carry past limb `N - 1` when `ln == N` with one
     /// top schoolbook step before `divide_schoolbook`), so it compiles on 16-bit targets for every
     /// representable `[Limb; N]`. Requires `dn >= 2` and `ln >= dn`.
+    #[inline(never)]
     const fn div_rem_single_arrays<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -2945,6 +3008,35 @@ macro_rules! limb_layer {
       (quotient, shift_right_from::<N>(&np, dn, shift))
     }
 
+    /// `div_rem_in` with the local buffer alone, kept in its own frame so short divisions do not
+    /// reserve full-width scratch.
+    #[inline(never)]
+    const fn div_rem_local<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      ln: usize,
+      dn: usize,
+      need: usize,
+    ) -> ([Limb; N], [Limb; N]) {
+      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      let (work, _) = local.split_at_mut(need);
+      div_rem_in(lhs, rhs, ln, dn, work, THRESHOLDS)
+    }
+
+    /// `div_rem_in` with `K` arrays of the storage as its working space, kept in its own frame so
+    /// short divisions taking the local buffer never allocate `[[Limb; N]; K]`.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn div_rem_on_arrays<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      ln: usize,
+      dn: usize,
+    ) -> ([Limb; N], [Limb; N]) {
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      div_rem_in(lhs, rhs, ln, dn, work.as_flattened_mut(), THRESHOLDS)
+    }
+
     /// `div_rem_in` with `K` arrays of the storage as its working space, or, in a storage whose
     /// arrays hold more than the local buffer, with that buffer for operands whose need it holds.
     /// `div_rem` checks that `K` arrays hold every need of the width.
@@ -2958,13 +3050,10 @@ macro_rules! limb_layer {
       if const { K.saturating_mul(N) > LOCAL_LIMBS } {
         let need = div_rem_need(ln, dn, THRESHOLDS);
         if need <= LOCAL_LIMBS {
-          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-          let (work, _) = local.split_at_mut(need);
-          return div_rem_in(lhs, rhs, ln, dn, work, THRESHOLDS);
+          return div_rem_local(lhs, rhs, ln, dn, need);
         }
       }
-      let mut work: [[Limb; N]; K] = [[0; N]; K];
-      div_rem_in(lhs, rhs, ln, dn, work.as_flattened_mut(), THRESHOLDS)
+      div_rem_on_arrays::<N, K>(lhs, rhs, ln, dn)
     }
 
     /// Quotient and remainder of `lhs / rhs`. A zero divisor panics, as native division does.
@@ -2987,9 +3076,7 @@ macro_rules! limb_layer {
       {
         let need = div_rem_need(ln, dn, THRESHOLDS);
         if need <= LOCAL_LIMBS {
-          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-          let (work, _) = local.split_at_mut(need);
-          return div_rem_in(lhs, rhs, ln, dn, work, THRESHOLDS);
+          return div_rem_local(lhs, rhs, ln, dn, need);
         }
         div_rem_single_arrays(lhs, rhs, ln, dn)
       }
@@ -3007,9 +3094,7 @@ macro_rules! limb_layer {
         if const { !arrays_fit_object(div_rem_arrays(N), N) } {
           let need = div_rem_need(ln, dn, THRESHOLDS);
           if need <= LOCAL_LIMBS {
-            let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-            let (work, _) = local.split_at_mut(need);
-            return div_rem_in(lhs, rhs, ln, dn, work, THRESHOLDS);
+            return div_rem_local(lhs, rhs, ln, dn, need);
           }
           return div_rem_single_arrays(lhs, rhs, ln, dn);
         }
@@ -4402,6 +4487,52 @@ macro_rules! limb_layer {
       quotient
     }
 
+    /// `exact_quotient_in` with the local buffer alone, kept in its own frame so short quotients
+    /// do not reserve full-width scratch.
+    #[inline(never)]
+    const fn exact_quotient_local<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      shift: u32,
+      qn: usize,
+      dl: usize,
+      need: usize,
+    ) -> [Limb; N] {
+      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      let (work, _) = local.split_at_mut(need);
+      exact_quotient_in(lhs, rhs, shift, qn, dl, work, THRESHOLDS)
+    }
+
+    /// `exact_quotient_in` with one storage array for a bit-shifted divisor under `PLAIN`
+    /// thresholds, kept in its own frame so zero-scratch and local-buffer callers never reserve
+    /// `[Limb; N]`.
+    #[inline(never)]
+    const fn exact_quotient_plain_array<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      shift: u32,
+      qn: usize,
+      dl: usize,
+    ) -> [Limb; N] {
+      let mut work: [Limb; N] = [0; N];
+      exact_quotient_in(lhs, rhs, shift, qn, dl, &mut work, PLAIN)
+    }
+
+    /// `exact_quotient_in` with `K` arrays of the storage as its working space, kept in its own
+    /// frame so short quotients taking the local buffer never allocate `[[Limb; N]; K]`.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn exact_quotient_on_arrays<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      shift: u32,
+      qn: usize,
+      dl: usize,
+    ) -> [Limb; N] {
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      exact_quotient_in(lhs, rhs, shift, qn, dl, work.as_flattened_mut(), THRESHOLDS)
+    }
+
     /// `exact_quotient_in` with `K` arrays of the storage as its working space, or, in a storage
     /// whose arrays hold more than the local buffer, with that buffer when `need` fits.
     /// `exact_quotient` checks that `K` arrays hold every need of the width.
@@ -4415,12 +4546,9 @@ macro_rules! limb_layer {
       need: usize,
     ) -> [Limb; N] {
       if const { K.saturating_mul(N) > LOCAL_LIMBS } && need <= LOCAL_LIMBS {
-        let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-        let (work, _) = local.split_at_mut(need);
-        return exact_quotient_in(lhs, rhs, shift, qn, dl, work, THRESHOLDS);
+        return exact_quotient_local(lhs, rhs, shift, qn, dl, need);
       }
-      let mut work: [[Limb; N]; K] = [[0; N]; K];
-      exact_quotient_in(lhs, rhs, shift, qn, dl, work.as_flattened_mut(), THRESHOLDS)
+      exact_quotient_on_arrays::<N, K>(lhs, rhs, shift, qn, dl)
     }
 
     /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, by Hensel's division: from the lowest
@@ -4468,16 +4596,13 @@ macro_rules! limb_layer {
       #[cfg(target_pointer_width = "16")]
       {
         if need <= LOCAL_LIMBS {
-          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-          let (work, _) = local.split_at_mut(need);
-          return exact_quotient_in(lhs, rhs, shift, qn, dl, work, THRESHOLDS);
+          return exact_quotient_local(lhs, rhs, shift, qn, dl, need);
         }
         if !bit_shift || dl == 1 {
           let mut none: [Limb; 0] = [];
           return exact_quotient_in(lhs, rhs, shift, qn, dl, &mut none, PLAIN);
         }
-        let mut work: [Limb; N] = [0; N];
-        exact_quotient_in(lhs, rhs, shift, qn, dl, &mut work, PLAIN)
+        exact_quotient_plain_array(lhs, rhs, shift, qn, dl)
       }
       #[cfg(not(target_pointer_width = "16"))]
       {
@@ -4488,16 +4613,13 @@ macro_rules! limb_layer {
         };
         if const { !arrays_fit_object(exact_quotient_arrays(N), N) } {
           if need <= LOCAL_LIMBS {
-            let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-            let (work, _) = local.split_at_mut(need);
-            return exact_quotient_in(lhs, rhs, shift, qn, dl, work, THRESHOLDS);
+            return exact_quotient_local(lhs, rhs, shift, qn, dl, need);
           }
           if !bit_shift || dl == 1 {
             let mut none: [Limb; 0] = [];
             return exact_quotient_in(lhs, rhs, shift, qn, dl, &mut none, PLAIN);
           }
-          let mut work: [Limb; N] = [0; N];
-          return exact_quotient_in(lhs, rhs, shift, qn, dl, &mut work, PLAIN);
+          return exact_quotient_plain_array(lhs, rhs, shift, qn, dl);
         }
         if const { exact_quotient_arrays(N) == 2 } {
           exact_quotient_on::<N, 2>(lhs, rhs, shift, qn, dl, need)
@@ -4674,6 +4796,7 @@ macro_rules! limb_layer {
     /// `base^exp` modulo `2^(B * N)`, and whether it is `2^(B * N)` or more, using only single
     /// storage arrays and row products so it never declares a multi-array scratch object. Requires
     /// `N >= 2`, `exp >= 2`, and `base > 1`.
+    #[inline(never)]
     const fn overflowing_pow_rows<const N: usize>(
       base: &[Limb; N],
       mut exp: u32,
@@ -4711,6 +4834,33 @@ macro_rules! limb_layer {
       }
     }
 
+    /// `overflowing_pow_in` with the local buffer alone, kept in its own frame so short powers do
+    /// not reserve full-width scratch.
+    #[inline(never)]
+    const fn overflowing_pow_local<const N: usize>(
+      base: &[Limb; N],
+      length: usize,
+      exp: u32,
+      need: usize,
+    ) -> ([Limb; N], bool) {
+      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      let (work, _) = local.split_at_mut(need);
+      overflowing_pow_in(base, length, exp, work, THRESHOLDS)
+    }
+
+    /// `overflowing_pow_in` with `K` arrays of the storage as its working space, kept in its own
+    /// frame so short powers taking the local buffer never allocate `[[Limb; N]; K]`.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn overflowing_pow_on_arrays<const N: usize, const K: usize>(
+      base: &[Limb; N],
+      length: usize,
+      exp: u32,
+    ) -> ([Limb; N], bool) {
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      overflowing_pow_in(base, length, exp, work.as_flattened_mut(), THRESHOLDS)
+    }
+
     /// `overflowing_pow_in` with `K` arrays of the storage as its working space, or, in a storage
     /// whose arrays hold more than the local buffer, with that buffer for a base and an exponent
     /// whose need it holds. `overflowing_pow` checks that `K` arrays hold every need of the width.
@@ -4723,13 +4873,10 @@ macro_rules! limb_layer {
       if const { K.saturating_mul(N) > LOCAL_LIMBS } {
         let need = overflowing_pow_need(significant_bits(base, length), exp, N, THRESHOLDS);
         if need <= LOCAL_LIMBS {
-          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-          let (work, _) = local.split_at_mut(need);
-          return overflowing_pow_in(base, length, exp, work, THRESHOLDS);
+          return overflowing_pow_local(base, length, exp, need);
         }
       }
-      let mut work: [[Limb; N]; K] = [[0; N]; K];
-      overflowing_pow_in(base, length, exp, work.as_flattened_mut(), THRESHOLDS)
+      overflowing_pow_on_arrays::<N, K>(base, length, exp)
     }
 
     /// `base^exp` modulo `2^(B * N)`, and whether it is `2^(B * N)` or more. Requires `N >= 1`.
@@ -4759,9 +4906,7 @@ macro_rules! limb_layer {
       {
         let need = overflowing_pow_need(significant_bits(base, length), exp, N, THRESHOLDS);
         if need <= LOCAL_LIMBS {
-          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-          let (work, _) = local.split_at_mut(need);
-          return overflowing_pow_in(base, length, exp, work, THRESHOLDS);
+          return overflowing_pow_local(base, length, exp, need);
         }
         overflowing_pow_rows(base, exp)
       }
@@ -4777,9 +4922,7 @@ macro_rules! limb_layer {
         if const { !arrays_fit_object(overflowing_pow_arrays(N), N) } {
           let need = overflowing_pow_need(significant_bits(base, length), exp, N, THRESHOLDS);
           if need <= LOCAL_LIMBS {
-            let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-            let (work, _) = local.split_at_mut(need);
-            return overflowing_pow_in(base, length, exp, work, THRESHOLDS);
+            return overflowing_pow_local(base, length, exp, need);
           }
           return overflowing_pow_rows(base, exp);
         }

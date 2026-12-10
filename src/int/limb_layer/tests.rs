@@ -840,6 +840,13 @@ macro_rules! limb_layer_tests {
         overflowing_mul_need(8192, k, 8192, THRESHOLDS),
         overflowing_mul_need(k, 8192, 8192, THRESHOLDS)
       );
+      assert_eq!(
+        overflowing_mul_need(96, 96, 190, THRESHOLDS),
+        192 + multiply_need(96, 96, THRESHOLDS)
+      );
+      assert!(
+        overflowing_mul_need(96, 96, 190, THRESHOLDS) < low_product_need(190, THRESHOLDS)
+      );
       let mut rng = Rng(0x0f17_a51c);
       let max = bigint::from_limbs(&[Limb::MAX; 17], false);
       let modulus = &max + 1u8;
@@ -855,6 +862,8 @@ macro_rules! limb_layer_tests {
           (13, 6),
           (17, 8),
           (11, 8),
+          (9, 10),
+          (10, 10),
         ] {
           if la.min(lb) < t.karatsuba {
             continue;
