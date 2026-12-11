@@ -1,0 +1,616 @@
+error[E0080]: evaluation panicked: the literal is not an integer
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B1>, u8> as numo::__private::IntegerLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+ --> tests/ui/n_bad_literals.rs:8:15
+  |
+8 | const _: u7 = n!(1.5 as u7);
+  |               ^^^^^^^^^^^^^
+  |
+  = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the literal is not an integer
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B1>, u8> as numo::__private::IntegerLiteral<_::_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+ --> tests/ui/n_bad_literals.rs:8:15
+  |
+8 | const _: u7 = n!(1.5 as u7);
+  |               ^^^^^^^^^^^^^
+  |
+  = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the literal is not an integer
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Int<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B1>, i8> as numo::__private::IntegerLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+ --> tests/ui/n_bad_literals.rs:9:15
+  |
+9 | const _: i7 = n!(5u8 as i7);
+  |               ^^^^^^^^^^^^^
+  |
+  = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the literal is not an integer
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Int<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B1>, i8> as numo::__private::IntegerLiteral<_::_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+ --> tests/ui/n_bad_literals.rs:9:15
+  |
+9 | const _: i7 = n!(5u8 as i7);
+  |               ^^^^^^^^^^^^^
+  |
+  = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the literal is not an integer
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, [u64; 4]> as numo::__private::IntegerLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / array_literals!(
+  | |   u64, b64: parse_array_u64, parse_array_i64;
+  | |   u8, b8: parse_array_u8, parse_array_i8;
+  | |   u16, b16: parse_array_u16, parse_array_i16;
+  | |   u32, b32: parse_array_u32, parse_array_i32;
+  | |   u128, b128: parse_array_u128, parse_array_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `array_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:10:17
+   |
+10 | const _: u256 = n!(0X1F as u256);
+   |                 ^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the literal is not an integer
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, [u64; 4]> as numo::__private::IntegerLiteral<_::_::__Literal>>::VALUE` failed here
+...
+  | / array_literals!(
+  | |   u64, b64: parse_array_u64, parse_array_i64;
+  | |   u8, b8: parse_array_u8, parse_array_i8;
+  | |   u16, b16: parse_array_u16, parse_array_i16;
+  | |   u32, b32: parse_array_u32, parse_array_i32;
+  | |   u128, b128: parse_array_u128, parse_array_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `array_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:10:17
+   |
+10 | const _: u256 = n!(0X1F as u256);
+   |                 ^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the literal is not an integer
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, u8> as numo::__private::IntegerLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+ --> src/integer/literal.rs
+  |
+  |         const VALUE: Self = <Uint<$bits, $uint> as IntegerLiteral<T>>::VALUE.value();
+  |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this note originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:11:15
+   |
+11 | const _: u8 = n!("5" as u8);
+   |               ^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the literal is not an integer
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, u8> as numo::__private::IntegerLiteral<_::_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:11:15
+   |
+11 | const _: u8 = n!("5" as u8);
+   |               ^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is negative, and the type is unsigned
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B1>, u8> as numo::__private::IntegerLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:14:15
+   |
+14 | const _: u7 = n!(-1 as u7);
+   |               ^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is negative, and the type is unsigned
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B1>, u8> as numo::__private::IntegerLiteral<_::_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:14:15
+   |
+14 | const _: u7 = n!(-1 as u7);
+   |               ^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is negative, and the type is unsigned
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, [u64; 4]> as numo::__private::IntegerLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / array_literals!(
+  | |   u64, b64: parse_array_u64, parse_array_i64;
+  | |   u8, b8: parse_array_u8, parse_array_i8;
+  | |   u16, b16: parse_array_u16, parse_array_i16;
+  | |   u32, b32: parse_array_u32, parse_array_i32;
+  | |   u128, b128: parse_array_u128, parse_array_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `array_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:15:17
+   |
+15 | const _: u256 = n!(-0 as u256);
+   |                 ^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is negative, and the type is unsigned
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, [u64; 4]> as numo::__private::IntegerLiteral<_::_::__Literal>>::VALUE` failed here
+...
+  | / array_literals!(
+  | |   u64, b64: parse_array_u64, parse_array_i64;
+  | |   u8, b8: parse_array_u8, parse_array_i8;
+  | |   u16, b16: parse_array_u16, parse_array_i16;
+  | |   u32, b32: parse_array_u32, parse_array_i32;
+  | |   u128, b128: parse_array_u128, parse_array_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `array_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:15:17
+   |
+15 | const _: u256 = n!(-0 as u256);
+   |                 ^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is out of range of the type
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B1>, u8> as numo::__private::IntegerLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:18:15
+   |
+18 | const _: u7 = n!(128 as u7);
+   |               ^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is out of range of the type
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B1>, u8> as numo::__private::IntegerLiteral<_::_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:18:15
+   |
+18 | const _: u7 = n!(128 as u7);
+   |               ^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is out of range of the type
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Int<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B1>, i8> as numo::__private::IntegerLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:19:15
+   |
+19 | const _: i7 = n!(0xff as i7);
+   |               ^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is out of range of the type
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Int<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B1>, i8> as numo::__private::IntegerLiteral<_::_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:19:15
+   |
+19 | const _: i7 = n!(0xff as i7);
+   |               ^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is out of range of the type
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Int<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, i8> as numo::__private::IntegerLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:20:20
+   |
+20 | const _: Int<U8> = n!(0xff as Int<U8>);
+   |                    ^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is out of range of the type
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Int<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, i8> as numo::__private::IntegerLiteral<_::_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:20:20
+   |
+20 | const _: Int<U8> = n!(0xff as Int<U8>);
+   |                    ^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is out of range of the type
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UTerm, [u64; 0]> as numo::__private::IntegerLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / array_literals!(
+  | |   u64, b64: parse_array_u64, parse_array_i64;
+  | |   u8, b8: parse_array_u8, parse_array_i8;
+  | |   u16, b16: parse_array_u16, parse_array_i16;
+  | |   u32, b32: parse_array_u32, parse_array_i32;
+  | |   u128, b128: parse_array_u128, parse_array_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `array_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:21:15
+   |
+21 | const _: u0 = n!(1 as u0);
+   |               ^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is out of range of the type
+ --> src/integer/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::Uint<numo::typenum::UTerm, [u64; 0]> as numo::__private::IntegerLiteral<_::_::__Literal>>::VALUE` failed here
+...
+  | / array_literals!(
+  | |   u64, b64: parse_array_u64, parse_array_i64;
+  | |   u8, b8: parse_array_u8, parse_array_i8;
+  | |   u16, b16: parse_array_u16, parse_array_i16;
+  | |   u32, b32: parse_array_u32, parse_array_i32;
+  | |   u128, b128: parse_array_u128, parse_array_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `array_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:21:15
+   |
+21 | const _: u0 = n!(1 as u0);
+   |               ^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is zero, and the type is non-zero
+ --> src/integer/literal.rs
+  |
+  |             None => reject(Kind::Zero),
+  |                     ^^^^^^^^^^^^^^^^^^ evaluation of `<numo::NonZeroUint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B1>, std::num::NonZero<u8>> as numo::__private::IntegerLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:24:22
+   |
+24 | const _: NonZeroU7 = n!(0 as NonZeroU7);
+   |                      ^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is zero, and the type is non-zero
+ --> src/integer/literal.rs
+  |
+  |             None => reject(Kind::Zero),
+  |                     ^^^^^^^^^^^^^^^^^^ evaluation of `<numo::NonZeroUint<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B1>, std::num::NonZero<u8>> as numo::__private::IntegerLiteral<_::_::__Literal>>::VALUE` failed here
+...
+  | / native_literals!(
+  | |   u8, i8, U8: parse_native_u8, parse_native_i8;
+  | |   u16, i16, U16: parse_native_u16, parse_native_i16;
+  | |   u32, i32, U32: parse_native_u32, parse_native_i32;
+  | |   u64, i64, U64: parse_native_u64, parse_native_i64;
+  | |   u128, i128, U128: parse_native_u128, parse_native_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:24:22
+   |
+24 | const _: NonZeroU7 = n!(0 as NonZeroU7);
+   |                      ^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is zero, and the type is non-zero
+ --> src/integer/literal.rs
+  |
+  |             None => reject(Kind::Zero),
+  |                     ^^^^^^^^^^^^^^^^^^ evaluation of `<numo::NonZeroInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, [u64; 4]> as numo::__private::IntegerLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / array_literals!(
+  | |   u64, b64: parse_array_u64, parse_array_i64;
+  | |   u8, b8: parse_array_u8, parse_array_i8;
+  | |   u16, b16: parse_array_u16, parse_array_i16;
+  | |   u32, b32: parse_array_u32, parse_array_i32;
+  | |   u128, b128: parse_array_u128, parse_array_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `array_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:25:24
+   |
+25 | const _: NonZeroI256 = n!(-0 as NonZeroI256);
+   |                        ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the integer literal is zero, and the type is non-zero
+ --> src/integer/literal.rs
+  |
+  |             None => reject(Kind::Zero),
+  |                     ^^^^^^^^^^^^^^^^^^ evaluation of `<numo::NonZeroInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, [u64; 4]> as numo::__private::IntegerLiteral<_::_::__Literal>>::VALUE` failed here
+...
+  | / array_literals!(
+  | |   u64, b64: parse_array_u64, parse_array_i64;
+  | |   u8, b8: parse_array_u8, parse_array_i8;
+  | |   u16, b16: parse_array_u16, parse_array_i16;
+  | |   u32, b32: parse_array_u32, parse_array_i32;
+  | |   u128, b128: parse_array_u128, parse_array_i128;
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `array_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/n_bad_literals.rs:25:24
+   |
+25 | const _: NonZeroI256 = n!(-0 as NonZeroI256);
+   |                        ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)

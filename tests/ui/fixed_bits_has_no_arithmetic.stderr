@@ -1,0 +1,202 @@
+error[E0369]: cannot add `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` to `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+ --> tests/ui/fixed_bits_has_no_arithmetic.rs:9:13
+  |
+9 |   let _ = a + b;
+  |           - ^ - FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>
+  |           |
+  |           FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>
+  |
+note: `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` does not implement `Add`
+ --> src/integer/fixed_bits/mod.rs
+  |
+  | pub struct FixedBits<Bits, Repr = <Bits as BitWidth>::Unsigned> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` is defined in another crate
+
+error[E0369]: cannot subtract `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` from `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+  --> tests/ui/fixed_bits_has_no_arithmetic.rs:10:13
+   |
+10 |   let _ = a - b;
+   |           - ^ - FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>
+   |           |
+   |           FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>
+   |
+note: `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` does not implement `Sub`
+  --> src/integer/fixed_bits/mod.rs
+   |
+   | pub struct FixedBits<Bits, Repr = <Bits as BitWidth>::Unsigned> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` is defined in another crate
+
+error[E0369]: cannot multiply `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` by `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+  --> tests/ui/fixed_bits_has_no_arithmetic.rs:11:13
+   |
+11 |   let _ = a * b;
+   |           - ^ - FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>
+   |           |
+   |           FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>
+   |
+note: `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` does not implement `Mul`
+  --> src/integer/fixed_bits/mod.rs
+   |
+   | pub struct FixedBits<Bits, Repr = <Bits as BitWidth>::Unsigned> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` is defined in another crate
+
+error[E0369]: cannot divide `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` by `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+  --> tests/ui/fixed_bits_has_no_arithmetic.rs:12:13
+   |
+12 |   let _ = a / b;
+   |           - ^ - FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>
+   |           |
+   |           FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>
+   |
+note: `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` does not implement `Div`
+  --> src/integer/fixed_bits/mod.rs
+   |
+   | pub struct FixedBits<Bits, Repr = <Bits as BitWidth>::Unsigned> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` is defined in another crate
+
+error[E0369]: cannot calculate the remainder of `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` divided by `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+  --> tests/ui/fixed_bits_has_no_arithmetic.rs:13:13
+   |
+13 |   let _ = a % b;
+   |           - ^ - FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>
+   |           |
+   |           FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>
+   |
+note: `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` does not implement `Rem`
+  --> src/integer/fixed_bits/mod.rs
+   |
+   | pub struct FixedBits<Bits, Repr = <Bits as BitWidth>::Unsigned> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` is defined in another crate
+
+error[E0600]: cannot apply unary operator `-` to type `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+  --> tests/ui/fixed_bits_has_no_arithmetic.rs:14:11
+   |
+14 |   let _ = -a;
+   |           ^^ cannot apply unary operator `-`
+   |
+note: `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` does not implement `Neg`
+  --> src/integer/fixed_bits/mod.rs
+   |
+   | pub struct FixedBits<Bits, Repr = <Bits as BitWidth>::Unsigned> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>` is defined in another crate
+
+error[E0308]: mismatched types
+  --> tests/ui/fixed_bits_has_no_arithmetic.rs:17:16
+   |
+17 |   let _ = a == 0u32;
+   |           -    ^^^^ expected `FixedBits<UInt<UInt<_, B0>, B0>, u32>`, found `u32`
+   |           |
+   |           expected because this is `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+   |
+   = note: expected struct `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+                found type `u32`
+
+error[E0308]: mismatched types
+  --> tests/ui/fixed_bits_has_no_arithmetic.rs:18:15
+   |
+18 |   let _ = a < 1u32;
+   |           -   ^^^^ expected `FixedBits<UInt<UInt<_, B0>, B0>, u32>`, found `u32`
+   |           |
+   |           expected because this is `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+   |
+   = note: expected struct `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+                found type `u32`
+
+error[E0277]: the trait bound `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>: Binary` is not satisfied
+  --> tests/ui/fixed_bits_has_no_arithmetic.rs:21:20
+   |
+21 |   let _ = format!("{a:b}");
+   |                    ^^^^^ the trait `Binary` is not implemented for `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+   |
+   = help: the following other types implement trait `Binary`:
+             &T
+             &mut T
+             NInt<U>
+             NonZeroInt<B, R>
+             NonZeroUint<B, R>
+             PInt<U>
+             UInt<UInt<U, B>, B0>
+             UInt<UInt<U, B>, B1>
+           and $N others
+
+error[E0277]: the trait bound `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>: Octal` is not satisfied
+  --> tests/ui/fixed_bits_has_no_arithmetic.rs:22:20
+   |
+22 |   let _ = format!("{a:o}");
+   |                    ^^^^^ the trait `Octal` is not implemented for `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+   |
+   = help: the following other types implement trait `Octal`:
+             &T
+             &mut T
+             NonZeroInt<B, R>
+             NonZeroUint<B, R>
+             Uint<B, R>
+             i128
+             i16
+             i32
+           and $N others
+
+error[E0277]: the trait bound `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>: LowerExp` is not satisfied
+  --> tests/ui/fixed_bits_has_no_arithmetic.rs:23:20
+   |
+23 |   let _ = format!("{a:e}");
+   |                    ^^^^^ the trait `LowerExp` is not implemented for `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+   |
+   = help: the following other types implement trait `LowerExp`:
+             &T
+             &mut T
+             Decimal<I, F, R>
+             NonZeroInt<B, R>
+             NonZeroUint<B, R>
+             Uint<B, R>
+             core::num::bfloat::f16b
+             f16
+           and $N others
+
+error[E0608]: cannot index into a value of type `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+  --> tests/ui/fixed_bits_has_no_arithmetic.rs:24:12
+   |
+24 |   let _ = a[0];
+   |            ^^^
+
+error[E0599]: the associated function or constant `from_be_bytes` exists for struct `FixedBits<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B0>, B0>, u16>`, but its trait bounds were not satisfied
+  --> tests/ui/fixed_bits_has_no_arithmetic.rs:27:29
+   |
+27 |   let _ = FixedBits::<U12>::from_be_bytes([0x0f, 0xff]);
+   |                             ^^^^^^^^^^^^^ associated function or constant cannot be called due to unsatisfied trait bounds
+   |
+  ::: src/integer/mod.rs
+   |
+   | pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
+   | ---------------------------------------------------------- doesn't satisfy `_: FromByteArray`
+   |
+  ::: $CARGO/typenum-$VERSION/src/uint.rs
+   |
+   | pub struct UInt<U, B> {
+   | --------------------- doesn't satisfy `_: WholeBytes`
+   |
+note: if you're trying to build a new `FixedBits<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B0>, B0>, u16>` consider using one of the following associated functions:
+      FixedBits::<B, R>::from_uint
+      FixedBits::<B, R>::checked_from_be_bytes
+      FixedBits::<B, R>::checked_from_le_bytes
+      FixedBits::<B, R>::checked_from_be_slice
+      FixedBits::<B, R>::checked_from_le_slice
+  --> src/integer/fixed_bits/mod.rs
+   |
+   |   pub const fn from_uint(uint: Uint<B, R>) -> Self {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+   |   pub fn checked_from_be_bytes(bytes: <Uint<B, R> as ByteArray>::Bytes) -> Option<Self> {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+   |   pub fn checked_from_le_bytes(bytes: <Uint<B, R> as ByteArray>::Bytes) -> Option<Self> {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+   |   pub fn checked_from_be_slice(bytes: &[u8]) -> Option<Self> {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+   |   pub fn checked_from_le_slice(bytes: &[u8]) -> Option<Self> {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: the following trait bounds were not satisfied:
+           `UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B0>, B0>: WholeBytes`
+           which is required by `Uint<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B0>, B0>, u16>: FromByteArray`

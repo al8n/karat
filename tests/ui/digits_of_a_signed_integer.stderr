@@ -8,11 +8,13 @@ error[E0277]: the digits in a base are those of an unsigned integer
   |
   = help: the trait `UnsignedDigits` is not implemented for `numo::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8>`
   = note: an `Int` gives the digits of its magnitude through `unsigned_abs`, and those of its bits through `cast_unsigned`
-help: the trait `UnsignedDigits` is implemented for `Uint<B, R>`
- --> src/integer/digits/mod.rs
-  |
-  | impl<B: FitsBits<R>, R: UintRepr> UnsignedDigits for Uint<B, R> {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: the following other types implement trait `UnsignedDigits`:
+            Uint<B, R>
+            u128
+            u16
+            u32
+            u64
+            u8
 note: required by a bound in `digits`
  --> tests/ui/digits_of_a_signed_integer.rs:4:14
   |

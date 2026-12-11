@@ -1,0 +1,47 @@
+error[E0308]: mismatched types
+  --> tests/ui/native_reference_receiver.rs:10:27
+   |
+10 |     let _ = x.checked_add(1);
+   |               ----------- ^ expected `&u8`, found integer
+   |               |
+   |               arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/integer/arithmetic/mod.rs
+   |
+   |       fn checked_add(&self, rhs: &Self) -> Option<Self>
+   |          ^^^^^^^^^^^
+   |
+  ::: src/integer/traits/mod.rs
+   |
+   |   checked_table!(trait_items![]);
+   |   ------------------------------ in this macro invocation
+note: the `checked_add` call is resolved to the method in `numo::CheckedOps`, shadowing the method of the same name on the inherent impl for `core::num::<impl u8>`
+  --> tests/ui/native_reference_receiver.rs:10:15
+   |
+ 1 | use numo::CheckedOps;
+   |     ---------------- `numo::CheckedOps` imported here
+...
+10 |     let _ = x.checked_add(1);
+   |               ^^^^^^^^^^^ refers to `numo::CheckedOps::checked_add`
+   = note: additionally, there are 4 other available methods that aren't in scope
+   = note: this error originates in the macro `checked_table` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider borrowing here
+   |
+10 |     let _ = x.checked_add(&1);
+   |                           +
+help: you might have meant to call one of the other methods; you can use the fully-qualified path to call one of them explicitly
+   |
+10 -     let _ = x.checked_add(1);
+10 +     let _ = u8::checked_add(x, 1);
+   |
+10 -     let _ = x.checked_add(1);
+10 +     let _ = <_ as compiler_builtins::math::libm_math::support::int_traits::Int>::checked_add(x, 1);
+   |
+10 -     let _ = x.checked_add(1);
+10 +     let _ = <_ as numo::FixedDecimal>::checked_add(&x, 1);
+   |
+10 -     let _ = x.checked_add(1);
+10 +     let _ = <_ as numo::UnsignedNonZero>::checked_add(&x, 1);
+   |
+   = and 1 other candidate

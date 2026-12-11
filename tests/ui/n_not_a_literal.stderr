@@ -1,0 +1,31 @@
+error: no rules expected `+`
+ --> tests/ui/n_not_a_literal.rs:6:20
+  |
+6 | const _: u256 = n!(+5);
+  |                    ^ no rules expected this token in macro call
+  |
+note: while trying to match `-`
+ --> src/integer/literal.rs
+  |
+  |   (- $literal:literal $(as $ty:ty)?) => {
+  |    ^
+
+error: no rules expected `VALUE`
+ --> tests/ui/n_not_a_literal.rs:7:20
+  |
+7 | const _: u256 = n!(VALUE);
+  |                    ^^^^^ no rules expected this token in macro call
+  |
+note: while trying to match `-`
+ --> src/integer/literal.rs
+  |
+  |   (- $literal:literal $(as $ty:ty)?) => {
+  |    ^
+
+error: no rules expected `2`
+ --> tests/ui/n_not_a_literal.rs:8:22
+  |
+8 | const _: u256 = n!(1 2);
+  |                      ^ no rules expected this token in macro call
+  |
+  = note: while trying to match sequence start
