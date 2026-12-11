@@ -137,7 +137,8 @@ macro_rules! check_const_views {
       assert_eq!(&*view_mut, &wrap($v0));
       *view_mut = wrap($v1);
     }
-    assert_eq!(mutable, $v1);
+    let expected: $inner = $v1;
+    assert_eq!(mutable, expected);
 
     // `from_slice` and `as_inner_slice` (populated and empty)
     let items: [$inner; 3] = [$v0, $v1, $v2];
@@ -175,7 +176,8 @@ macro_rules! check_const_views {
       view_slice_mut[0] = wrap($v3);
       view_slice_mut[2] = wrap($v1);
     }
-    assert_eq!(mut_items, [$v3, $v1, $v1]);
+    let expected: [$inner; 3] = [$v3, $v1, $v1];
+    assert_eq!(mut_items, expected);
 
     let mut wrapped_items = [wrap($v0), wrap($v1), wrap($v2)];
     let wrapped_ptr = wrapped_items.as_ptr().cast::<()>();
@@ -225,7 +227,8 @@ macro_rules! check_const_views {
       arr_view_mut[0] = wrap($v2);
       arr_view_mut[1] = wrap($v3);
     }
-    assert_eq!(mut_arr, [$v2, $v3, $v2]);
+    let expected: [$inner; 3] = [$v2, $v3, $v2];
+    assert_eq!(mut_arr, expected);
 
     let mut mut_warr = [wrap($v0), wrap($v1), wrap($v2)];
     let mut_warr_addr = ptr::from_ref(&mut_warr).cast::<()>();
