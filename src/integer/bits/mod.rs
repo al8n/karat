@@ -453,6 +453,18 @@ macro_rules! cast_other {
   };
 }
 
+/// Reads bit `$index` of `$self`, calling `IntegerBits::bit` in native integer impls to avoid
+/// colliding with nightly's unstable inherent `bit`, and using `.bit` elsewhere so `const fn`
+/// inherent methods remain constant.
+macro_rules! read_bit {
+  ([$core:ident], $self:ident, $index:expr) => {
+    $crate::IntegerBits::bit(&$self, $index)
+  };
+  ($args:tt, $self:ident, $index:expr) => {
+    $self.bit($index)
+  };
+}
+
 /// Passes the bit methods of `Uint` alone to `$callback`, after the tokens of `$args`: the bit
 /// width and the casts to `Int`. The checked and the strict cast read the sign bit of the result
 /// with `bit`, so that every storage has them, and the storage computes the saturating one, whose
@@ -479,7 +491,7 @@ macro_rules! uint_bits_table {
       /// ([#154650](https://github.com/rust-lang/rust/issues/154650)). Zero bits hold only zero,
       /// which converts.
       fn checked_cast_signed(self) -> Option<cast_other!($args, Signed)> {
-        if self.bit(Self::BITS.wrapping_sub(1)) {
+        if read_bit!($args, self, Self::BITS.wrapping_sub(1)) {
           None
         } else {
           Some(self.cast_signed())
@@ -502,7 +514,7 @@ macro_rules! uint_bits_table {
       /// native `strict_cast_signed`, reporting the caller.
       #[track_caller]
       fn strict_cast_signed(self) -> cast_other!($args, Signed) {
-        if self.bit(Self::BITS.wrapping_sub(1)) {
+        if read_bit!($args, self, Self::BITS.wrapping_sub(1)) {
           $crate::integer::arithmetic::overflow::cast()
         } else {
           self.cast_signed()
@@ -531,7 +543,7 @@ macro_rules! int_bits_table {
       /// `None` if it is negative, as the native `checked_cast_unsigned` does, still unstable
       /// ([#154650](https://github.com/rust-lang/rust/issues/154650)).
       fn checked_cast_unsigned(self) -> Option<cast_other!($args, Magnitude)> {
-        if self.bit(Self::BITS.wrapping_sub(1)) {
+        if read_bit!($args, self, Self::BITS.wrapping_sub(1)) {
           None
         } else {
           Some(self.cast_unsigned())
@@ -554,7 +566,7 @@ macro_rules! int_bits_table {
       /// `strict_cast_unsigned`, reporting the caller.
       #[track_caller]
       fn strict_cast_unsigned(self) -> cast_other!($args, Magnitude) {
-        if self.bit(Self::BITS.wrapping_sub(1)) {
+        if read_bit!($args, self, Self::BITS.wrapping_sub(1)) {
           $crate::integer::arithmetic::overflow::cast()
         } else {
           self.cast_unsigned()
