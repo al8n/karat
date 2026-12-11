@@ -1575,10 +1575,12 @@ fn transparent_serde() {
   assert_tokens(&s7.compact(), &[Token::I8(-64)]);
 
   let big = u256::MAX;
-  let big_str = Box::leak(big.to_string().into_boxed_str());
+  const U256_MAX_STR: &str =
+    "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+  assert_eq!(big.to_string(), U256_MAX_STR);
   let w256 = Wrapping(big);
-  assert_tokens(&w256.readable(), &[Token::Str(big_str)]);
-  assert_tokens(&w256.compact(), &[Token::Str(big_str)]);
+  assert_tokens(&w256.readable(), &[Token::Str(U256_MAX_STR)]);
+  assert_tokens(&w256.compact(), &[Token::Str(U256_MAX_STR)]);
 
   // `NewtypeStruct` is rejected, matching `Uint`/`Int`'s visitor.
   assert_de_tokens_error::<Readable<Wrapping<u7>>>(

@@ -1231,10 +1231,14 @@ mod boxed {
     let s_addr = address(&smost.0);
     let clamped = allocates!(0, 1; smost + ssmall);
     assert_eq!(address(&clamped.0), s_addr);
-    let sub_zero = allocates!(0, 0; Saturating(boxed(3)) - &clamped);
+    let s3 = Saturating(boxed(3));
+    let s3_addr = address(&s3.0);
+    let sub_zero = allocates!(0, 0; s3 - &clamped);
+    assert_eq!(address(&sub_zero.0), s3_addr);
     assert_eq!(sub_zero.0, <Boxed as FixedInteger>::zero());
+    let s2 = Saturating(boxed(2));
     let right_s_addr = address(&clamped.0);
-    let mul_clamp = allocates!(0, 0; &Saturating(boxed(2)) * clamped);
+    let mul_clamp = allocates!(0, 0; &s2 * clamped);
     assert_eq!(address(&mul_clamp.0), right_s_addr);
 
     let sl_addr = address(&sleast.0);
@@ -1258,15 +1262,18 @@ mod boxed {
     allocates!(0, 0; target <<= 9u32);
     allocates!(0, 0; target >>= shift_r);
     allocates!(0, 1; target += other_wrap);
-    allocates!(0, 1; target += boxed(13));
+    let other13 = boxed(13);
+    allocates!(0, 1; target += other13);
     assert_eq!(address(&target.0), target_addr);
 
     let mut starget = Saturating(largest());
     let starget_addr = address(&starget.0);
     allocates!(0, 0; starget += &other_raw);
     allocates!(0, 0; starget %= &other_raw);
-    allocates!(0, 1; starget += Saturating(boxed(5)));
-    allocates!(0, 1; starget /= boxed(3));
+    let s5 = Saturating(boxed(5));
+    allocates!(0, 1; starget += s5);
+    let raw3 = boxed(3);
+    allocates!(0, 1; starget /= raw3);
     assert_eq!(address(&starget.0), starget_addr);
 
     // `Sum` and `Product` reuse the first item's allocation on owned items, and allocate once on
@@ -1302,20 +1309,14 @@ mod boxed {
     assert_panics_without_allocating(|| &wrap_again % &wz);
     assert_panics_without_allocating(|| &mul_clamp / &sz);
     assert_panics_without_allocating(|| &mul_clamp % &sz);
-    assert_panics_without_allocating(|| {
-      let mut t = Wrapping(boxed(9));
-      t /= &raw_z;
-    });
-    assert_panics_without_allocating(|| {
-      let mut t = Saturating(boxed(9));
-      t %= &raw_z;
-    });
+    let mut tw = Wrapping(boxed(9));
+    assert_panics_without_allocating(|| tw /= &raw_z);
+    let mut ts = Saturating(boxed(9));
+    assert_panics_without_allocating(|| ts %= &raw_z);
     let sleast2 = Saturating(smallest());
     assert_panics_without_allocating(|| &sleast2 % &sm1);
-    assert_panics_without_allocating(|| {
-      let mut t = Saturating(smallest());
-      t %= &sm1;
-    });
+    let mut ts_min = Saturating(smallest());
+    assert_panics_without_allocating(|| ts_min %= &sm1);
   }
 
   /// `FixedBits` over `Box` matches `Uint`'s allocation counts: bridge conversions move the box
@@ -1466,16 +1467,17 @@ mod boxed {
     allocates!(0, 0; target >>= over_r);
     allocates!(0, 0; target.set_bit(42, true));
     allocates!(0, 0; target.clone_from(&rhs_ref));
-    allocates!(0, 1; target &= BoxBits::from_uint(boxed(0x55)));
-    allocates!(0, 1; target |= BoxBits::from_uint(boxed(0xaa)));
-    allocates!(0, 1; target ^= BoxBits::from_uint(boxed(0x0f)));
+    let rhs_and = BoxBits::from_uint(boxed(0x55));
+    let rhs_or = BoxBits::from_uint(boxed(0xaa));
+    let rhs_xor = BoxBits::from_uint(boxed(0x0f));
+    allocates!(0, 1; target &= rhs_and);
+    allocates!(0, 1; target |= rhs_or);
+    allocates!(0, 1; target ^= rhs_xor);
     assert_eq!(address(target.as_uint()), target_addr);
 
     // Zero allocations before panicking.
-    assert_panics_without_allocating(|| {
-      let mut t = BoxBits::from_uint(boxed(1));
-      t.set_bit(256, true);
-    });
+    let mut t_bit = BoxBits::from_uint(boxed(1));
+    assert_panics_without_allocating(|| t_bit.set_bit(256, true));
     assert_panics_without_allocating(|| target.byte(32));
     assert_panics_without_allocating(|| {
       let mut short = [0u8; 31];
@@ -2351,9 +2353,11 @@ macro_rules! shared_storage {
         allocates!(1, 1; Wrapping(a2) + Wrapping(b2));
         assert_eq!(keep, shared(1_000_000));
         let (a3, b3) = pair();
-        allocates!(1, 1; Wrapping(a3) + &Wrapping(b3));
+        let wb3 = Wrapping(b3);
+        allocates!(1, 1; Wrapping(a3) + &wb3);
         let (a4, b4) = pair();
-        allocates!(1, 1; &Wrapping(a4) + Wrapping(b4));
+        let wa4 = Wrapping(a4);
+        allocates!(1, 1; &wa4 + Wrapping(b4));
         let a5 = shared(42);
         allocates!(1, 1; -Wrapping(a5));
         let least = smallest();
@@ -3454,11 +3458,17 @@ mod working_space {
     let least256 = black_box(<Boxed256Int as FixedInteger>::min_value());
     let m1_256 = black_box(Boxed256Int::from(-1i64));
     let sdiv256 = black_box(-Boxed256Int::from_limbs([3, 1, 0, 0]));
-    allocates!(1, 0; &Wrapping(least256.clone()) / &Wrapping(m1_256.clone()));
-    allocates!(1, 0; &Wrapping(least256.clone()) % &Wrapping(m1_256.clone()));
-    allocates!(1, 0; &Saturating(least256.clone()) / &Saturating(m1_256));
-    allocates!(1 + WORK, WORK; &Wrapping(least256.clone()) / &Wrapping(sdiv256.clone()));
-    allocates!(1 + WORK, WORK; &Saturating(least256) % &Saturating(sdiv256));
+    let w_least256 = Wrapping(least256.clone());
+    let w_m1_256 = Wrapping(m1_256.clone());
+    let w_sdiv256 = Wrapping(sdiv256.clone());
+    let s_least256 = Saturating(least256);
+    let s_m1_256 = Saturating(m1_256);
+    let s_sdiv256 = Saturating(sdiv256);
+    allocates!(1, 0; &w_least256 / &w_m1_256);
+    allocates!(1, 0; &w_least256 % &w_m1_256);
+    allocates!(1, 0; &s_least256 / &s_m1_256);
+    allocates!(1 + WORK, WORK; &w_least256 / &w_sdiv256);
+    allocates!(1 + WORK, WORK; &s_least256 % &s_sdiv256);
 
     // Inline twins spill working space only when `small-stack` is enabled (`INLINE_WORK`).
     let in_a = Wrapping(black_box(Inline::from_limbs([5, 0, 0, 1])));
