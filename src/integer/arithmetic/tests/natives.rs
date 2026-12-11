@@ -756,7 +756,7 @@ macro_rules! check_unsigned_native {
       pairs.clone()
     );
 
-    let unchecked_subset: Vec<U> = values.iter().copied().take(12).collect();
+    let unchecked_subset = unchecked_sample(&values, 0);
     check_unchecked!(unchecked_subset);
 
     for &x in &values {
@@ -1026,7 +1026,7 @@ macro_rules! check_signed_native {
       pairs.clone()
     );
 
-    let unchecked_subset: Vec<I> = values.iter().copied().take(12).collect();
+    let unchecked_subset = unchecked_sample(&values, 0);
     check_unchecked!(unchecked_subset, neg);
 
     for &x in &values {
@@ -1169,6 +1169,25 @@ macro_rules! check_signed_native {
       }
     }
   }};
+}
+
+/// Picks up to 12 values spanning the low end, around zero, and the high end of a sorted sample
+/// slice so `check_unchecked!` exercises non-overflowing additions, subtractions, multiplications,
+/// negations, and exact divisions for both unsigned and signed types.
+fn unchecked_sample<T: Copy + Ord>(values: &[T], zero: T) -> Vec<T> {
+  if values.len() <= 12 {
+    return values.to_vec();
+  }
+  let mut out = Vec::with_capacity(12);
+  out.extend_from_slice(&values[..3]);
+  let mid = values.partition_point(|&v| v < zero);
+  let start = mid.saturating_sub(3);
+  let end = (start + 6).min(values.len());
+  out.extend_from_slice(&values[start..end]);
+  out.extend_from_slice(&values[values.len() - 3..]);
+  out.sort_unstable();
+  out.dedup();
+  out
 }
 
 fn pairs_of<T: Copy>(values: &[T]) -> Vec<(T, T)> {
@@ -1382,8 +1401,11 @@ fn native_trait_panics_match_twins_and_report_the_caller() {
   panics_here!(<i64 as FixedInteger>::from_str_radix("0", 37), bad_radix);
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
-    panics_here!(FixedInteger::to_str_radix(&0u16, 1), bad_radix);
-    panics_here!(FixedInteger::to_str_radix(&0i32, 37), bad_radix);
+    let to_bad_radix = msg_of(|| {
+      let _ = Uint::<U8, u8>::ZERO.to_str_radix(1);
+    });
+    panics_here!(FixedInteger::to_str_radix(&0u16, 1), to_bad_radix);
+    panics_here!(FixedInteger::to_str_radix(&0i32, 37), to_bad_radix);
   }
 
   let add_ov = msg_of(|| {
@@ -1720,8 +1742,8 @@ fn generic_functions_work_across_native_subwidth_wide_and_heap_integers() {
   exercise_generic_field_i128::<i7>();
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
-    exercise_generic_field_u128(Uint::<U128, Box<[u64; 2]>>::from(5u64));
-    exercise_generic_field_i128::<Int<U128, Box<[u64; 2]>>>();
+    exercise_generic_field_u128(Uint::<U100, Box<[u64; 2]>>::from(5u64));
+    exercise_generic_field_i128::<Int<U100, Box<[u64; 2]>>>();
   }
 
   const U8_SUM: (u32, bool, u8, u8, u8, u8) = const_summary::<u8>();

@@ -655,10 +655,13 @@ fn native_nonzero_panics_track_caller() {
   panics_here!(<NZI64 as FixedNonZero>::from_str_radix("1", 37), rad);
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
+    let to_rad = msg_of(|| {
+      let _ = NonZeroUint::<U8, NonZero<u8>>::MIN.to_str_radix(1);
+    });
     let one_u8 = NonZero::<u8>::MIN;
     let one_i32 = NonZero::<i32>::MAX;
-    panics_here!(FixedNonZero::to_str_radix(&one_u8, 1), rad);
-    panics_here!(FixedNonZero::to_str_radix(&one_i32, 37), rad);
+    panics_here!(FixedNonZero::to_str_radix(&one_u8, 1), to_rad);
+    panics_here!(FixedNonZero::to_str_radix(&one_i32, 37), to_rad);
   }
 
   let neg_ov = "attempt to negate with overflow".to_string();
