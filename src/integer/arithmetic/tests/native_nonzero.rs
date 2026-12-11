@@ -353,7 +353,13 @@ macro_rules! check_unsigned_nonzero {
     let values: Vec<U> = $values;
     let pairs: Vec<(U, U)> = $pairs;
 
-    check_common_nonzero!(U, TwinInt, Twin, values.clone(), pairs.clone());
+    check_common_nonzero!(
+      $uint,
+      Uint<$bits, $uint>,
+      NonZeroUint<$bits, NonZero<$uint>>,
+      values.clone(),
+      pairs.clone()
+    );
 
     assert_eq!(
       TypeId::of::<<NZ as UnsignedNonZero>::Signed>(),
@@ -441,7 +447,13 @@ macro_rules! check_signed_nonzero {
     let values: Vec<I> = $values;
     let pairs: Vec<(I, I)> = $pairs;
 
-    check_common_nonzero!(I, TwinInt, Twin, values.clone(), pairs);
+    check_common_nonzero!(
+      $int,
+      Int<$bits, $int>,
+      NonZeroInt<$bits, NonZero<$int>>,
+      values.clone(),
+      pairs
+    );
 
     assert_eq!(
       TypeId::of::<<NZ as SignedNonZero>::Unsigned>(),

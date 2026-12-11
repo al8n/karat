@@ -746,7 +746,15 @@ macro_rules! check_unsigned_native {
     let values: Vec<U> = $values;
     let pairs: Vec<(U, U)> = $pairs;
 
-    check_common_native!(U, Twin, U, $int, false, values.clone(), pairs.clone());
+    check_common_native!(
+      $uint,
+      Uint<$bits, $uint>,
+      $uint,
+      $int,
+      false,
+      values.clone(),
+      pairs.clone()
+    );
 
     let unchecked_subset: Vec<U> = values.iter().copied().take(12).collect();
     check_unchecked!(unchecked_subset);
@@ -1008,7 +1016,15 @@ macro_rules! check_signed_native {
     let values: Vec<I> = $values;
     let pairs: Vec<(I, I)> = $pairs;
 
-    check_common_native!(I, Twin, $uint, I, true, values.clone(), pairs.clone());
+    check_common_native!(
+      $int,
+      Int<$bits, $int>,
+      $uint,
+      $int,
+      true,
+      values.clone(),
+      pairs.clone()
+    );
 
     let unchecked_subset: Vec<I> = values.iter().copied().take(12).collect();
     check_unchecked!(unchecked_subset, neg);
