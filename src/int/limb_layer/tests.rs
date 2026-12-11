@@ -847,6 +847,13 @@ macro_rules! limb_layer_tests {
       assert!(
         overflowing_mul_need(96, 96, 190, THRESHOLDS) < low_product_need(190, THRESHOLDS)
       );
+      assert_eq!(
+        overflowing_mul_need(140, 137, 274, THRESHOLDS),
+        multiply_need(137, 137, THRESHOLDS)
+      );
+      assert!(
+        overflowing_mul_need(140, 137, 274, THRESHOLDS) < 137 + low_product_need(137, THRESHOLDS)
+      );
       let mut rng = Rng(0x0f17_a51c);
       let max = bigint::from_limbs(&[Limb::MAX; 17], false);
       let modulus = &max + 1u8;
@@ -860,7 +867,9 @@ macro_rules! limb_layer_tests {
           (15, 5),
           (16, 6),
           (13, 6),
+          (15, 7),
           (17, 8),
+          (16, 8),
           (11, 8),
           (9, 10),
           (10, 10),
@@ -3394,6 +3403,10 @@ macro_rules! limb_layer_tests {
       // Small-bit base power stays in the local buffer rather than using width-sized scratch.
       assert!(overflowing_pow_need(2, 16, 512, THRESHOLDS) <= LOCAL_LIMBS);
       assert!(overflowing_pow_need(2, 64, 512, THRESHOLDS) <= LOCAL_LIMBS);
+      assert_eq!(overflowing_pow_need(8 * B as u64, 2, 512, THRESHOLDS), 16);
+      assert!(overflowing_pow_need(8 * B as u64, 3, 512, THRESHOLDS) <= LOCAL_LIMBS);
+      assert!(overflowing_pow_need(8 * B as u64, 4, 512, THRESHOLDS) <= LOCAL_LIMBS);
+      assert_eq!(div_rem_need(500, 250, PLAIN), 751);
 
       // Local-buffer widening multiplication for both `la + lb <= N` and `la + lb > N`.
       let mut rng = Rng(0x16b1_7fa1);
@@ -3432,7 +3445,12 @@ macro_rules! limb_layer_tests {
       for (a, b) in cases_4 {
         let (ln, dn) = (significant_limbs(&a), significant_limbs(&b));
         assert!(div_rem_takes_work(&a, &b, ln, dn));
-        assert_eq!(div_rem_single_arrays(&a, &b, ln, dn), div_rem(&a, &b));
+        let expected = div_rem(&a, &b);
+        assert_eq!(div_rem_single_arrays(&a, &b, ln, dn), expected);
+        assert_eq!(
+          div_rem_local(&a, &b, ln, dn, div_rem_need(ln, dn, PLAIN), PLAIN),
+          expected
+        );
       }
       let draw_count = if cfg!(miri) { 8 } else { 64 };
       for _ in 0..draw_count {
@@ -3458,11 +3476,20 @@ macro_rules! limb_layer_tests {
         [MAX, MAX, MAX, MAX],
         rng.significant::<4>(3),
       ] {
+        let length = significant_limbs(&base);
+        let bits = significant_bits(&base, length);
         for exp in [2u32, 3, 4, 5, 17] {
+          let expected = overflowing_pow(&base, exp);
           assert_eq!(
             overflowing_pow_rows(&base, exp),
-            overflowing_pow(&base, exp),
+            expected,
             "base={base:x?}, exp={exp}"
+          );
+          let plain_need = overflowing_pow_need(bits, exp, 4, PLAIN);
+          assert_eq!(
+            overflowing_pow_local(&base, length, exp, plain_need, PLAIN),
+            expected,
+            "plain base={base:x?}, exp={exp}"
           );
         }
       }
@@ -3481,6 +3508,10 @@ macro_rules! limb_layer_tests {
       let dl = smaller(dn, qn);
       assert_eq!(
         exact_quotient_in(&prod, &d, shift, qn, dl, &mut work, PLAIN),
+        q
+      );
+      assert_eq!(
+        exact_quotient_local(&prod, &d, shift, qn, dl, dl, PLAIN),
         q
       );
     }
