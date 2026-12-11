@@ -1524,7 +1524,6 @@ where
     + UnsignedMath
     + IntegerBits
     + UnsignedBits
-    + FieldOf<u128>
     + IntegerBytes
     + UnsignedDigits
     + IntegerFloat,
@@ -1557,9 +1556,7 @@ where
   assert_eq!(three.mul_mod(&inv, &m), one);
   assert_eq!(two.pow_mod(&three, &m), one);
 
-  // Bits & FieldOf<u128> & Bytes & Digits & Float.
-  let extracted = T::extract_u128(0b101_0000, 4);
-  assert_eq!(extracted, five);
+  // Bits & Bytes & Digits & Float.
   let bit_w = five.bit_width();
   let low_byte = five.byte(0);
   let digits: Vec<u64> = five.to_base_le(2).collect();
@@ -1596,7 +1593,6 @@ where
     + SignedMath
     + IntegerBits
     + SignedBits
-    + FieldOf<i128>
     + IntegerBytes
     + IntegerFloat,
 {
@@ -1625,9 +1621,8 @@ where
   let (_g, x, y) = ExtendedGcd::extended_gcd(&minus_three, &seven);
   assert_eq!(minus_three.clone() * x + seven.clone() * y, one);
 
-  // FieldOf<i128>, Bytes, Float.
-  let from_field = T::extract_i128(5 << 3u32, 3);
-  assert_eq!(from_field.byte(0), 5);
+  // Bytes & Float.
+  assert_eq!(seven.byte(0), 7);
   assert_eq!(T::checked_from_f64(-3.9), Some(minus_three.clone()));
   assert_eq!(
     T::round_from_f64(-2.5, RoundingMode::HalfEven),
@@ -1644,6 +1639,15 @@ where
 
 const fn const_summary<T: ConstFixedInteger + ConstIntegerOne>() -> (u32, bool, T, T, T, T) {
   (T::BITS, T::SIGNED, T::ZERO, T::MIN, T::MAX, T::ONE)
+}
+
+fn exercise_generic_field_u128<T: FixedInteger + IntegerBits + FieldOf<u128>>(expected: T) {
+  assert_eq!(T::extract_u128(0b101_0000, 4), expected);
+}
+
+fn exercise_generic_field_i128<T: FixedInteger + IntegerBits + FieldOf<i128> + IntegerBytes>() {
+  let from_field = T::extract_i128(5 << 3u32, 3);
+  assert_eq!(from_field.byte(0), 5);
 }
 
 #[test]
@@ -1691,6 +1695,18 @@ fn generic_functions_work_across_native_subwidth_wide_and_heap_integers() {
     exercise_generic_signed::<Int<U256, Box<[u64; 4]>>>(),
     (256, true, "-3".into(), -3.0)
   );
+
+  exercise_generic_field_u128(5u8);
+  exercise_generic_field_u128(5u64);
+  exercise_generic_field_u128(u7::new(5));
+  exercise_generic_field_i128::<i8>();
+  exercise_generic_field_i128::<i64>();
+  exercise_generic_field_i128::<i7>();
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    exercise_generic_field_u128(Uint::<U128, Box<[u64; 2]>>::from(5u64));
+    exercise_generic_field_i128::<Int<U128, Box<[u64; 2]>>>();
+  }
 
   const U8_SUM: (u32, bool, u8, u8, u8, u8) = const_summary::<u8>();
   const I64_SUM: (u32, bool, i64, i64, i64, i64) = const_summary::<i64>();

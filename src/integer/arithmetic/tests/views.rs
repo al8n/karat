@@ -122,14 +122,14 @@ macro_rules! check_const_views {
     let wrap: fn($inner) -> $wrapper = $wrap;
 
     // `from_ref`
-    let single = $v0;
+    let single: $inner = $v0;
     let single_addr = ptr::from_ref(&single).cast::<()>();
     let single_view = <$wrapper>::from_ref(&single);
     assert_eq!(ptr::from_ref(single_view).cast::<()>(), single_addr);
     assert_eq!(single_view, &wrap($v0));
 
     // `from_mut`
-    let mut mutable = $v0;
+    let mut mutable: $inner = $v0;
     let mut_addr = ptr::from_ref(&mutable).cast::<()>();
     {
       let view_mut = <$wrapper>::from_mut(&mut mutable);
@@ -140,7 +140,7 @@ macro_rules! check_const_views {
     assert_eq!(mutable, $v1);
 
     // `from_slice` and `as_inner_slice` (populated and empty)
-    let items = [$v0, $v1, $v2];
+    let items: [$inner; 3] = [$v0, $v1, $v2];
     let slice_ref: &[$inner] = &items;
     let slice_view = <$wrapper>::from_slice(slice_ref);
     assert_eq!(slice_view.len(), 3);
@@ -166,7 +166,7 @@ macro_rules! check_const_views {
     assert_eq!(empty_back.as_ptr(), empty_ref.as_ptr());
 
     // `from_slice_mut` and `as_inner_slice_mut` (populated and empty)
-    let mut mut_items = [$v0, $v1, $v2];
+    let mut mut_items: [$inner; 3] = [$v0, $v1, $v2];
     let mut_items_ptr = mut_items.as_ptr().cast::<()>();
     {
       let view_slice_mut = <$wrapper>::from_slice_mut(&mut mut_items);
@@ -197,7 +197,7 @@ macro_rules! check_const_views {
     assert_eq!(empty_inner_mut.as_ptr().cast::<()>(), empty_mut_ptr);
 
     // `from_array_ref` and `as_inner_array` (`N = 3` and `N = 0`)
-    let arr = [$v0, $v1, $v2];
+    let arr: [$inner; 3] = [$v0, $v1, $v2];
     let arr_addr = ptr::from_ref(&arr).cast::<()>();
     let arr_view: &[$wrapper; 3] = <$wrapper>::from_array_ref(&arr);
     assert_eq!(ptr::from_ref(arr_view).cast::<()>(), arr_addr);
@@ -214,7 +214,7 @@ macro_rules! check_const_views {
     assert_eq!(ptr::from_ref(zero_back).cast::<()>(), zero_addr);
 
     // `from_array_mut` and `as_inner_array_mut` (`N = 3` and `N = 0`)
-    let mut mut_arr = [$v0, $v1, $v2];
+    let mut mut_arr: [$inner; 3] = [$v0, $v1, $v2];
     let mut_arr_addr = ptr::from_ref(&mut_arr).cast::<()>();
     {
       let arr_view_mut: &mut [$wrapper; 3] = <$wrapper>::from_array_mut(&mut mut_arr);
@@ -585,7 +585,7 @@ fn in_place_operator_mutations_through_mutable_views_affect_the_original() {
   for mask in FixedBits::from_slice_mut(&mut masks) {
     *mask >>= 8u32;
   }
-  assert_eq!(masks[0], n!(0x0f));
+  assert_eq!(masks[0], n!(0x0f as u256));
   assert_eq!(masks[1].leading_zeros(), 8);
 }
 
