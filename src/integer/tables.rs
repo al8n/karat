@@ -1107,6 +1107,9 @@ macro_rules! native_items {
 
     native_items!([$core] $($rest)*);
   };
+  // Trait method bounds on `Self` (such as `Self: FieldOf<u8>`) stay enforced on the trait
+  // declaration; repeating them on a concrete native integer impl triggers well-formedness errors
+  // whenever `Self` does not satisfy the bound (for example `u16: FieldOf<u8>`).
   (
     [$core:ident]
     $(#[$meta:meta])*
@@ -1118,10 +1121,7 @@ macro_rules! native_items {
   ) => {
     $(#[$meta])*
     #[inline]
-    fn $name($($param)*) -> $ret
-    where
-      Self: $bound,
-    $body
+    fn $name($($param)*) -> $ret $body
 
     native_items!([$core] $($rest)*);
   };
