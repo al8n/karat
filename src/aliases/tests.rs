@@ -352,5 +352,72 @@ fn fixed_bytes_aliases() {
     assert_eq!(TypeId::of::<B0>(), TypeId::of::<typenum::B0>());
     assert_eq!(TypeId::of::<B1>(), TypeId::of::<typenum::B1>());
     let _ = B256::ZERO;
+    let _ = H256::ZERO;
   }
+}
+
+/// The twenty-five [`FixedHash`] aliases `H1` to `H2048`: each matches `FixedHash<U*>` and
+/// `FixedHash<U*, Repr>`, and every whole-byte alias unifies with `HashBytes<BYTES>`.
+#[test]
+fn fixed_hash_aliases() {
+  use crate::{HashBytes, HashBytesArray};
+
+  macro_rules! check_hash_alias {
+    ($($alias:ident: $width:ty, $bits:literal, $bytes:literal, $storage:ty);+ $(;)?) => {$({
+      assert_eq!(TypeId::of::<$alias>(), TypeId::of::<FixedHash<$width>>());
+      assert_eq!(TypeId::of::<$alias>(), TypeId::of::<FixedHash<$width, $storage>>());
+      assert_eq!(<$alias>::BITS, $bits);
+      assert_eq!(<$alias>::BYTES, $bytes);
+      assert_eq!(size_of::<$alias>(), size_of::<$storage>());
+      assert_eq!(align_of::<$alias>(), align_of::<$storage>());
+      const ZERO: $alias = <$alias>::ZERO;
+      assert_eq!(ZERO, <$alias>::default());
+    })+};
+  }
+
+  macro_rules! check_whole_hash_alias {
+    ($($alias:ident: $width:ty, $bits:literal, $bytes:literal, $storage:ty);+ $(;)?) => {$({
+      check_hash_alias!($alias: $width, $bits, $bytes, $storage);
+      assert_eq!(TypeId::of::<$alias>(), TypeId::of::<HashBytes<$bytes>>());
+    })+};
+  }
+
+  check_hash_alias!(
+    H1: U1, 1, 1, u8;
+    H20: U20, 20, 3, u32;
+  );
+
+  check_whole_hash_alias!(
+    H8: U8, 8, 1, u8;
+    H16: U16, 16, 2, u16;
+    H24: U24, 24, 3, u32;
+    H32: U32, 32, 4, u32;
+    H40: U40, 40, 5, u64;
+    H48: U48, 48, 6, u64;
+    H56: U56, 56, 7, u64;
+    H64: U64, 64, 8, u64;
+    H96: U96, 96, 12, u128;
+    H128: U128, 128, 16, u128;
+    H160: U160, 160, 20, [u8; 20];
+    H192: U192, 192, 24, [u64; 3];
+    H224: U224, 224, 28, [u8; 28];
+    H256: U256, 256, 32, [u64; 4];
+    H264: U264, 264, 33, [u8; 33];
+    H320: U320, 320, 40, [u64; 5];
+    H384: U384, 384, 48, [u64; 6];
+    H448: U448, 448, 56, [u64; 7];
+    H512: U512, 512, 64, [u64; 8];
+    H520: U520, 520, 65, [u8; 65];
+    H768: U768, 768, 96, [u64; 12];
+    H1024: U1024, 1024, 128, [u64; 16];
+    H2048: U2048, 2048, 256, [u64; 32];
+  );
+
+  assert_eq!(TypeId::of::<HashBytes<20>>(), TypeId::of::<H160>());
+  assert_eq!(TypeId::of::<HashBytes<32>>(), TypeId::of::<H256>());
+  assert_eq!(
+    TypeId::of::<HashBytesArray<32>>(),
+    TypeId::of::<FixedHash<U256, [u8; 32]>>()
+  );
+  assert_eq!(TypeId::of::<HashBytesArray<20>>(), TypeId::of::<H160>());
 }
