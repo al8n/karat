@@ -498,6 +498,20 @@
 //! # Ok::<(), ParseBitsError>(())
 //! ```
 //!
+//! [`FixedBytes<Bits, Repr>`](FixedBytes) models big-endian wire-ordered binary data of arbitrary
+//! bit width `Bits` (`0..=65536` with the optimal default storage from [`ByteWidth`], plus
+//! byte-count aliases [`FixedBytesN<N>`](FixedBytesN) and [`FixedBytesArray<N>`](FixedBytesArray)
+//! via [`ByteCount`] and uppercase aliases [`B8`] through [`B2048`], omitting `B0` and `B1` so
+//! `typenum::B0` and `typenum::B1` never collide). Native registers (`u8` to `u128`) back `1..=128`
+//! bits, MSB-first `[u64; Bits / 64]` backs 64-bit multiples above 128 bits, and wire-order
+//! `[u8; ceil(Bits / 8)]` (`align = 1`, zero padding) backs non-64-bit multiples up to 8192 bits,
+//! with selectable native, array, and heap (`Box`, `Rc`, `Arc`, `triomphe::Arc`) storages.
+//! Bitwise operators, logical shifts, concatenation, splitting, zero-padding, lossless `0x`
+//! fixed-width hex formatting and strict `FromStr` parsing ([`ParseBytesError`]), exact-length
+//! slice conversion ([`TryFromSliceError`]), explicit big-endian conversions with [`Uint`] and
+//! [`FixedBits`], and `Deref`/`DerefMut` on filled `[u8; N]` storages ([`FillsBytes`]) all keep
+//! unused bits above `Bits` canonically zero.
+//!
 //! # Working space
 //!
 //! Wide-integer multiplication, division, remainder, exponentiation, greatest common divisor,
@@ -739,6 +753,11 @@ mod bigint;
 pub use typenum;
 
 pub use aliases::*;
+pub use bytes::{
+  ByteCount, ByteWidth, ByteWidthOf, BytesRepr, BytesReprMut, ConstFixedByteSeq, FillsBytes,
+  FitsBytes, FixedByteSeq, FixedBytes, FixedBytesArray, FixedBytesN, InlineBytesRepr,
+  ParseBytesError, TryFromSliceError,
+};
 pub use decimal::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
   DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError,
@@ -865,6 +884,7 @@ pub mod aliases;
 #[cfg(feature = "arbitrary")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
 mod arbitrary;
+mod bytes;
 mod decimal;
 mod format;
 mod int;

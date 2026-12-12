@@ -24,13 +24,13 @@ pub(crate) use array_size::{Array, ArrayLength};
 ))]
 pub(crate) use heap::{ArrayLimb, ArrayRepr};
 pub(crate) use sealed::{
-  InlineIntConsts, InlineUintConsts, IntCore, IntWidth, ReprLimb, TypenumNumber, UintCore,
-  UintWidth, View,
+  Canonical, InlineIntConsts, InlineUintConsts, IntCore, IntWidth, ReprLimb, TypenumNumber,
+  UintCore, UintWidth, View,
 };
 
 use sealed::{
-  BitsBelow2Pow32, BitsFill, BitsFit, BitsOf, Canonical, DefaultArray, DefaultRepr, LimbFor,
-  MutableRepr, NativeBitsFit, NativeReprFilled, NonZeroRepr, ReprFilled, Width,
+  BitsBelow2Pow32, BitsFill, BitsFit, BitsOf, DefaultArray, DefaultRepr, LimbFor, MutableRepr,
+  NativeBitsFit, NativeReprFilled, NonZeroRepr, ReprFilled, Width,
 };
 
 use crate::{

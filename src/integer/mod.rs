@@ -9,6 +9,7 @@ use core::{
 };
 
 pub use bits::FieldOf;
+pub(crate) use bytes::byte_count;
 pub use bytes::{ByteArray, FromByteArray, IntegerByteOrder, IntegerBytes};
 pub use cast::{BoundedCastFrom, CheckedCastFrom, TruncateFrom, WidenFrom};
 pub use digits::UnsignedDigits;
