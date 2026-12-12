@@ -1084,7 +1084,7 @@ fn wide_non_mult64_and_large_boundary_hashing() {
     assert_eq!(Fb::BITS, 8193);
     assert_eq!(Fb::BYTES, 1025);
 
-    let mut raw_a: Vec<u8> = (0..1025)
+    let mut raw_a: Vec<u8> = (0usize..1025)
       .map(|i| (i.wrapping_mul(31).wrapping_add(7)) as u8)
       .collect();
     raw_a[0] = 0x01;
@@ -1183,7 +1183,7 @@ fn wide_non_mult64_and_large_boundary_hashing() {
     assert_eq!(Wide::BITS, 65537);
     assert_eq!(Wide::BYTES, 8193);
 
-    let mut raw: Vec<u8> = (0..8193)
+    let mut raw: Vec<u8> = (0usize..8193)
       .map(|i| (i.wrapping_mul(17).wrapping_add(5)) as u8)
       .collect();
     raw[0] = 0x01;
