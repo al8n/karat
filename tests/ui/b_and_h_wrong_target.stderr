@@ -1,0 +1,73 @@
+error[E0277]: `b!` writes a `FixedBytes` in an inline storage
+ --> tests/ui/b_and_h_wrong_target.rs:4:16
+  |
+4 | const _: H32 = b!("0x12345678" as H32);
+  |                ^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+  = help: the trait `numo::__private::BytesLiteral<_::__Literal>` is not implemented for `FixedHash<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+  = note: use `h!` for `FixedHash`, or convert an inline literal for a heap storage
+  = help: the following other types implement trait `numo::__private::BytesLiteral<T>`:
+            FixedBytes<B, [u128; N]>
+            FixedBytes<B, [u16; N]>
+            FixedBytes<B, [u32; N]>
+            FixedBytes<B, [u64; N]>
+            FixedBytes<B, [u8; N]>
+            FixedBytes<B, u128>
+            FixedBytes<B, u16>
+            FixedBytes<B, u32>
+          and $N others
+  = note: this error originates in the macro `$crate::b` which comes from the expansion of the macro `b` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `b!` writes a `FixedBytes` in an inline storage
+ --> tests/ui/b_and_h_wrong_target.rs:4:16
+  |
+4 | const _: H32 = b!("0x12345678" as H32);
+  |                ^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+  = help: the trait `numo::__private::BytesLiteral<_::_::__Literal>` is not implemented for `FixedHash<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+  = note: use `h!` for `FixedHash`, or convert an inline literal for a heap storage
+  = help: the following other types implement trait `numo::__private::BytesLiteral<T>`:
+            FixedBytes<B, [u128; N]>
+            FixedBytes<B, [u16; N]>
+            FixedBytes<B, [u32; N]>
+            FixedBytes<B, [u64; N]>
+            FixedBytes<B, [u8; N]>
+            FixedBytes<B, u128>
+            FixedBytes<B, u16>
+            FixedBytes<B, u32>
+          and $N others
+  = note: this error originates in the macro `$crate::b` which comes from the expansion of the macro `b` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `h!` writes a `FixedHash` in an inline storage
+ --> tests/ui/b_and_h_wrong_target.rs:5:16
+  |
+5 | const _: B32 = h!("0x12345678" as B32);
+  |                ^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+  = help: the trait `numo::__private::HashLiteral<_::__Literal>` is not implemented for `FixedBytes<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+  = note: use `b!` for `FixedBytes`, or convert an inline literal for a heap storage
+help: the trait `numo::__private::HashLiteral<T>` is implemented for `FixedHash<B, R>`
+ --> src/bytes/literal.rs
+  |
+  | / impl<B, R, T> HashLiteral<T> for FixedHash<B, R>
+  | | where
+  | |   FixedBytes<B, R>: BytesLiteral<T>,
+  | |____________________________________^
+  = note: this error originates in the macro `$crate::h` which comes from the expansion of the macro `h` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `h!` writes a `FixedHash` in an inline storage
+ --> tests/ui/b_and_h_wrong_target.rs:5:16
+  |
+5 | const _: B32 = h!("0x12345678" as B32);
+  |                ^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+  = help: the trait `numo::__private::HashLiteral<_::_::__Literal>` is not implemented for `FixedBytes<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
+  = note: use `b!` for `FixedBytes`, or convert an inline literal for a heap storage
+help: the trait `numo::__private::HashLiteral<T>` is implemented for `FixedHash<B, R>`
+ --> src/bytes/literal.rs
+  |
+  | / impl<B, R, T> HashLiteral<T> for FixedHash<B, R>
+  | | where
+  | |   FixedBytes<B, R>: BytesLiteral<T>,
+  | |____________________________________^
+  = note: this error originates in the macro `$crate::h` which comes from the expansion of the macro `h` (in Nightly builds, run with -Z macro-backtrace for more info)

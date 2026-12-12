@@ -1,0 +1,270 @@
+error[E0080]: evaluation panicked: hex string contains a non-hexadecimal character
+ --> src/bytes/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::FixedBytes<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, u32> as numo::__private::BytesLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_bytes_literals!(
+  | |   u8 => native_u8,
+  | |   u16 => native_u16,
+  | |   u32 => native_u32,
+  | |   u64 => native_u64,
+  | |   u128 => native_u128,
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_bytes_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:11:16
+   |
+11 | const _: B32 = b!("0xdeadbeeg");
+   |                ^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::b` which comes from the expansion of the macro `b` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+ --> src/bytes/literal.rs
+  |
+  |   const VALUE: Self = Self::from_fixed_bytes(<FixedBytes<B, R> as BytesLiteral<T>>::VALUE);
+  |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:12:16
+   |
+12 | const _: H32 = h!("0xdeadbeeZ");
+   |                ^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::h` which comes from the expansion of the macro `h` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:13:16
+   |
+13 | const _: H32 = h!("0xdeadbee\u{00e9}");
+   |                ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::h` which comes from the expansion of the macro `h` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: hex string contains a non-hexadecimal character
+ --> src/bytes/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::FixedBytes<numo::typenum::UTerm, [u8; 0]> as numo::__private::BytesLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / array_bytes_literals!(
+  | |   u8 => array_u8,
+  | |   u16 => array_u16,
+  | |   u32 => array_u32,
+  | |   u64 => array_u64,
+  | |   u128 => array_u128,
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `array_bytes_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:14:27
+   |
+14 | const _: FixedBytes<U0> = b!("_");
+   |                           ^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::b` which comes from the expansion of the macro `b` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: hex string length does not match type width
+ --> src/bytes/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::FixedBytes<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, u32> as numo::__private::BytesLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_bytes_literals!(
+  | |   u8 => native_u8,
+  | |   u16 => native_u16,
+  | |   u32 => native_u32,
+  | |   u64 => native_u64,
+  | |   u128 => native_u128,
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_bytes_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:17:16
+   |
+17 | const _: B32 = b!("");
+   |                ^^^^^^
+   |
+   = note: this note originates in the macro `$crate::b` which comes from the expansion of the macro `b` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:18:16
+   |
+18 | const _: H32 = h!("0x");
+   |                ^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::h` which comes from the expansion of the macro `h` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: hex string length does not match type width
+ --> src/bytes/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::FixedBytes<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, [u8; 20]> as numo::__private::BytesLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / array_bytes_literals!(
+  | |   u8 => array_u8,
+  | |   u16 => array_u16,
+  | |   u32 => array_u32,
+  | |   u64 => array_u64,
+  | |   u128 => array_u128,
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `array_bytes_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:19:17
+   |
+19 | const _: H160 = h!("0xdeadbeef");
+   |                 ^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::h` which comes from the expansion of the macro `h` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: hex string length does not match type width
+ --> src/bytes/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::FixedBytes<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, u8> as numo::__private::BytesLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_bytes_literals!(
+  | |   u8 => native_u8,
+  | |   u16 => native_u16,
+  | |   u32 => native_u32,
+  | |   u64 => native_u64,
+  | |   u128 => native_u128,
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_bytes_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:20:15
+   |
+20 | const _: B8 = b!("0x0102");
+   |               ^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::b` which comes from the expansion of the macro `b` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: hex string sets bits above the bit width of the type
+ --> src/bytes/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::FixedBytes<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, u16> as numo::__private::BytesLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_bytes_literals!(
+  | |   u8 => native_u8,
+  | |   u16 => native_u16,
+  | |   u32 => native_u32,
+  | |   u64 => native_u64,
+  | |   u128 => native_u128,
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_bytes_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:23:28
+   |
+23 | const _: FixedBytes<U12> = b!("0x1000");
+   |                            ^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::b` which comes from the expansion of the macro `b` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:24:27
+   |
+24 | const _: FixedHash<U12> = h!("0x1fff");
+   |                           ^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::h` which comes from the expansion of the macro `h` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: hex string sets bits above the bit width of the type
+ --> src/bytes/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::FixedBytes<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, u32> as numo::__private::BytesLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_bytes_literals!(
+  | |   u8 => native_u8,
+  | |   u16 => native_u16,
+  | |   u32 => native_u32,
+  | |   u64 => native_u64,
+  | |   u128 => native_u128,
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_bytes_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:25:16
+   |
+25 | const _: H20 = h!("0x1abcde");
+   |                ^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::h` which comes from the expansion of the macro `h` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: hex string sets bits above the bit width of the type
+ --> src/bytes/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::FixedBytes<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, u8> as numo::__private::BytesLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_bytes_literals!(
+  | |   u8 => native_u8,
+  | |   u16 => native_u16,
+  | |   u32 => native_u32,
+  | |   u64 => native_u64,
+  | |   u128 => native_u128,
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_bytes_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:26:15
+   |
+26 | const _: H1 = h!(0x02);
+   |               ^^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::h` which comes from the expansion of the macro `h` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: the literal is not a hexadecimal string or hex integer literal
+ --> src/bytes/literal.rs
+  |
+  |           Err(kind) => reject(kind),
+  |                        ^^^^^^^^^^^^ evaluation of `<numo::FixedBytes<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::B0>, numo::typenum::B0>, numo::typenum::B0>, u8> as numo::__private::BytesLiteral<_::__Literal>>::VALUE` failed here
+...
+  | / native_bytes_literals!(
+  | |   u8 => native_u8,
+  | |   u16 => native_u16,
+  | |   u32 => native_u32,
+  | |   u64 => native_u64,
+  | |   u128 => native_u128,
+  | | );
+  | |_- in this macro invocation
+  |
+  = note: this error originates in the macro `native_bytes_literals` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:29:15
+   |
+29 | const _: B8 = b!(12);
+   |               ^^^^^^
+   |
+   = note: this note originates in the macro `$crate::b` which comes from the expansion of the macro `b` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/b_and_h_bad_literals.rs:30:15
+   |
+30 | const _: H8 = h!(1.5);
+   |               ^^^^^^^
+   |
+   = note: this note originates in the macro `$crate::h` which comes from the expansion of the macro `h` (in Nightly builds, run with -Z macro-backtrace for more info)
