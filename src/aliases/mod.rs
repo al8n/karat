@@ -1,5 +1,5 @@
-//! Aliases of [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`] and [`FixedBits`] for common
-//! widths.
+//! Aliases of [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`] and [`FixedBytes`]
+//! for common widths.
 //!
 //! An integer alias is named after its sign and width, as the primitive integers are: `uN` is
 //! `Uint<UN>` and `iN` is `Int<UN>`, an integer of `N` bits in its default storage. `u0` to
@@ -35,19 +35,27 @@
 //! whereas uppercase [`typenum::B0`] and [`typenum::B1`] (exported in [`numo::typenum`](typenum))
 //! are `typenum`'s type-level bit types.
 //!
+//! [`FixedBytes`] has twenty-nine uppercase aliases in the optimal default storage of each width:
+//! [`B8`], [`B16`], [`B24`], [`B32`], [`B40`], [`B48`], [`B56`], [`B64`], [`B72`], [`B80`],
+//! [`B88`], [`B96`], [`B104`], [`B112`], [`B120`], [`B128`], [`B160`], [`B192`], [`B224`],
+//! [`B256`], [`B264`], [`B320`], [`B384`], [`B448`], [`B512`], [`B520`], [`B768`], [`B1024`] and
+//! [`B2048`]. `B0` and `B1` are intentionally omitted so `use numo::{*, typenum::*};` never
+//! collides with [`typenum::B0`] and [`typenum::B1`]; zero-bit and one-bit byte sequences are
+//! spelled `FixedBytes<U0>` and `FixedBytes<U1>`.
+//!
 //! The crate root re-exports every alias, so `numo::u7` and `numo::aliases::u7` are the same type,
-//! and so are `numo::NonZeroU7`, `numo::aliases::NonZeroU7`, `numo::b256` and
-//! `numo::aliases::b256`.
+//! and so are `numo::NonZeroU7`, `numo::aliases::NonZeroU7`, `numo::b256`, `numo::aliases::b256`,
+//! `numo::B256` and `numo::aliases::B256`.
 
 // The aliases follow the names of the primitive integers.
 #![allow(non_camel_case_types)]
 
 use typenum::{
-  U, U0, U1, U8, U16, U32, U64, U128, U160, U192, U256, U320, U384, U448, U512, U768, U1024, U2048,
-  U4096,
+  U, U0, U1, U8, U16, U24, U32, U40, U48, U56, U64, U72, U80, U88, U96, U104, U112, U120, U128,
+  U160, U192, U224, U256, U264, U320, U384, U448, U512, U520, U768, U1024, U2048, U4096,
 };
 
-use crate::{FixedBits, Int, NonZeroInt, NonZeroUint, Uint};
+use crate::{FixedBits, FixedBytes, Int, NonZeroInt, NonZeroUint, Uint};
 
 /// Passes the aliases of the native storages to `$callback`. Each row is a sign, a native integer
 /// and the aliases that it stores, written `name nonzero_name = bits`: the integer alias and the
@@ -1230,6 +1238,93 @@ pub type b2048 = FixedBits<U2048, [u64; 32]>;
 
 /// A 4096-bit (512-byte) bit array, stored in `[u64; 64]`.
 pub type b4096 = FixedBits<U4096, [u64; 64]>;
+
+/// An 8-bit (1-byte) big-endian byte sequence, stored in a `u8`.
+pub type B8 = FixedBytes<U8, u8>;
+
+/// A 16-bit (2-byte) big-endian byte sequence, stored in a `u16`.
+pub type B16 = FixedBytes<U16, u16>;
+
+/// A 24-bit (3-byte) big-endian byte sequence, stored in a `u32`.
+pub type B24 = FixedBytes<U24, u32>;
+
+/// A 32-bit (4-byte) big-endian byte sequence, stored in a `u32`.
+pub type B32 = FixedBytes<U32, u32>;
+
+/// A 40-bit (5-byte) big-endian byte sequence, stored in a `u64`.
+pub type B40 = FixedBytes<U40, u64>;
+
+/// A 48-bit (6-byte) big-endian byte sequence, stored in a `u64`.
+pub type B48 = FixedBytes<U48, u64>;
+
+/// A 56-bit (7-byte) big-endian byte sequence, stored in a `u64`.
+pub type B56 = FixedBytes<U56, u64>;
+
+/// A 64-bit (8-byte) big-endian byte sequence, stored in a `u64`.
+pub type B64 = FixedBytes<U64, u64>;
+
+/// A 72-bit (9-byte) big-endian byte sequence, stored in a `u128`.
+pub type B72 = FixedBytes<U72, u128>;
+
+/// An 80-bit (10-byte) big-endian byte sequence, stored in a `u128`.
+pub type B80 = FixedBytes<U80, u128>;
+
+/// An 88-bit (11-byte) big-endian byte sequence, stored in a `u128`.
+pub type B88 = FixedBytes<U88, u128>;
+
+/// A 96-bit (12-byte) big-endian byte sequence, stored in a `u128`.
+pub type B96 = FixedBytes<U96, u128>;
+
+/// A 104-bit (13-byte) big-endian byte sequence, stored in a `u128`.
+pub type B104 = FixedBytes<U104, u128>;
+
+/// A 112-bit (14-byte) big-endian byte sequence, stored in a `u128`.
+pub type B112 = FixedBytes<U112, u128>;
+
+/// A 120-bit (15-byte) big-endian byte sequence, stored in a `u128`.
+pub type B120 = FixedBytes<U120, u128>;
+
+/// A 128-bit (16-byte) big-endian byte sequence, stored in a `u128`.
+pub type B128 = FixedBytes<U128, u128>;
+
+/// A 160-bit (20-byte) big-endian byte sequence, stored in `[u8; 20]` (`align = 1`, zero padding).
+pub type B160 = FixedBytes<U160, [u8; 20]>;
+
+/// A 192-bit (24-byte) big-endian byte sequence, stored in `[u64; 3]`.
+pub type B192 = FixedBytes<U192, [u64; 3]>;
+
+/// A 224-bit (28-byte) big-endian byte sequence, stored in `[u8; 28]` (`align = 1`, zero padding).
+pub type B224 = FixedBytes<U224, [u8; 28]>;
+
+/// A 256-bit (32-byte) big-endian byte sequence, stored in `[u64; 4]`.
+pub type B256 = FixedBytes<U256, [u64; 4]>;
+
+/// A 264-bit (33-byte) big-endian byte sequence, stored in `[u8; 33]` (`align = 1`, zero padding).
+pub type B264 = FixedBytes<U264, [u8; 33]>;
+
+/// A 320-bit (40-byte) big-endian byte sequence, stored in `[u64; 5]`.
+pub type B320 = FixedBytes<U320, [u64; 5]>;
+
+/// A 384-bit (48-byte) big-endian byte sequence, stored in `[u64; 6]`.
+pub type B384 = FixedBytes<U384, [u64; 6]>;
+
+/// A 448-bit (56-byte) big-endian byte sequence, stored in `[u64; 7]`.
+pub type B448 = FixedBytes<U448, [u64; 7]>;
+
+/// A 512-bit (64-byte) big-endian byte sequence, stored in `[u64; 8]`.
+pub type B512 = FixedBytes<U512, [u64; 8]>;
+
+/// A 520-bit (65-byte) big-endian byte sequence, stored in `[u8; 65]` (`align = 1`, zero padding).
+pub type B520 = FixedBytes<U520, [u8; 65]>;
+
+/// A 768-bit (96-byte) big-endian byte sequence, stored in `[u64; 12]`.
+pub type B768 = FixedBytes<U768, [u64; 12]>;
+
+/// A 1024-bit (128-byte) big-endian byte sequence, stored in `[u64; 16]`.
+pub type B1024 = FixedBytes<U1024, [u64; 16]>;
+
+/// A 2048-bit (256-byte) big-endian byte sequence, stored in `[u64; 32]`.
+pub type B2048 = FixedBytes<U2048, [u64; 32]>;
 
 #[cfg(test)]
 mod tests;

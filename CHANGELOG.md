@@ -865,3 +865,26 @@ FEATURES
 - `Storage`, `InlineStorage`, `MutableStorage`, `DigitCount`, `FitsDigits`, `Layout`, `Widen`,
   `WidenRepr` and `Pick`: the type-level capacity and sign checks, with compile-time diagnostics for
   invalid digit counts and storages.
+- `FixedBytes<Bits, Repr>`: `#[repr(transparent)]` fixed-width big-endian binary sequences of
+  arbitrary `typenum` bit width `Bits` (with zero trait bounds on the struct definition, optimal
+  default inline storage `<Bits as ByteWidth>::Repr` for `0..=65536` bits, and selectable native,
+  array, and heap `Box` / `Rc` / `Arc` / `triomphe::Arc` storages):
+  - `ByteWidth` selects `[u8; 0]` for `0` bits, `u8` to `u128` for `1..=128` bits, `[u64; Bits /
+    64]` for 64-bit multiples above 128 bits, `[u8; ceil(Bits / 8)]` (alignment 1, zero padding)
+    for non-64-bit multiples in `129..=8192` bits, and `[u64; ceil(Bits / 64)]` above 8192 bits.
+  - `BytesRepr`, `BytesReprMut`, `InlineBytesRepr`, `FitsBytes`, `FillsBytes`, `FixedByteSeq`,
+    `ConstFixedByteSeq`, `ByteCount`, `ByteWidthOf<const N: usize>`, `FixedBytesN<const N: usize>`
+    (`FixedBytesN<20>` identical to `B160` and `FixedBytesN<32>` identical to `B256`),
+    `FixedBytesArray<const N: usize>`, and twenty-nine uppercase aliases `B8` through `B2048`
+    (omitting `B0` and `B1` to avoid colliding with `typenum::B0` and `typenum::B1`).
+  - Canonical zero high-bit invariant on partial widths, storage-independent big-endian `Ord` and
+    `Hash` (matching `[u8]` and `[u8; BYTES]`), `Deref` / `DerefMut` / `Borrow` / `BorrowMut` /
+    `AsMut` gated strictly on `Bits: FillsBytes<[u8; N]>`, bitwise `!`, `&`, `|`, `^` and logical
+    shifts `<<`, `>>` (with in-place `Box` allocation reuse and compound assignments for
+    `BytesReprMut`), bit queries and rotations, `concat`, `split`, `split_at`,
+    `left_padding_from`, `right_padding_from`, `repeat_byte`, `as_bytes`, `as_words`,
+    `to_be_bytes`, `from_be_bytes`, `checked_from_be_bytes`, `try_from_slice`, `copy_be_bytes_to`,
+    `try_copy_be_bytes_to`, `to_vec`, explicit big-endian conversions `to_uint_be` / `from_uint_be`
+    and `to_fixed_bits_be` / `from_fixed_bits_be`, lossless `0x` fixed-width hex `Display` /
+    `Debug` / `LowerHex` / `UpperHex` / `FromStr`, and `#[non_exhaustive]` `IsVariant` errors
+    `ParseBytesError` and `TryFromSliceError`.
