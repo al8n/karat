@@ -614,7 +614,12 @@ fn partial_widths_and_stepwise_folds() {
   // Limb-array storages at partial widths (`U7`, `U9`, `U24`, `U65`).
   type U7Arr = Uint<U7, [u8; 1]>;
   type I7Arr = Int<U7, [u8; 1]>;
-  let u7a = [U7Arr::ZERO, U7Arr::ONE, U7Arr::from_limbs([45]), U7Arr::MAX];
+  let u7a = [
+    U7Arr::ZERO,
+    U7Arr::ONE,
+    U7Arr::checked_from_limbs([45]).expect("in range"),
+    U7Arr::MAX,
+  ];
   let i7a = [
     I7Arr::MIN,
     I7Arr::checked_from_limbs(limbs_of(-1)).expect("in range"),
@@ -738,7 +743,7 @@ fn full_native_widths_match_core_num() {
       assert_eq!(Wrapping::<Uint<$width, $prim>>::MAX.0.value(), CoreWrapping($prim::MAX).0);
       assert_eq!(Saturating::<Uint<$width, $prim>>::MIN.0.value(), CoreSaturating($prim::MIN).0);
       assert_eq!(Saturating::<Uint<$width, $prim>>::MAX.0.value(), CoreSaturating($prim::MAX).0);
-      assert_eq!(Wrapping::<Uint<$width, $prim>>::BITS, CoreWrapping::<$prim>::BITS);
+      assert_eq!(Wrapping::<Uint<$width, $prim>>::BITS, $prim::BITS);
       assert_eq!(Saturating::<Uint<$width, $prim>>::BITS, CoreSaturating::<$prim>::BITS);
 
       for &a in samples {
@@ -750,20 +755,26 @@ fn full_native_widths_match_core_num() {
         assert_eq!((-Wrapping(aa)).0, <Uint<$width, $arr>>::from((-cw_a).0));
         assert_eq!((!Wrapping(ua)).0.value(), (!cw_a).0);
         assert_eq!((!Saturating(ua)).0.value(), (!cs_a).0);
-        assert_eq!(Wrapping(ua).count_ones(), cw_a.count_ones());
+        assert_eq!(Wrapping(ua).count_ones(), a.count_ones());
         assert_eq!(Saturating(ua).count_zeros(), cs_a.count_zeros());
-        assert_eq!(Wrapping(ua).leading_zeros(), cw_a.leading_zeros());
+        assert_eq!(Wrapping(ua).leading_zeros(), a.leading_zeros());
         assert_eq!(Saturating(ua).trailing_zeros(), cs_a.trailing_zeros());
         assert_eq!(Wrapping(ua).reverse_bits().0.value(), cw_a.reverse_bits().0);
         assert_eq!(Saturating(ua).swap_bytes().0.value(), cs_a.swap_bytes().0);
-        assert_eq!(Wrapping(ua).to_be().0.value(), cw_a.to_be().0);
+        assert_eq!(Wrapping(ua).to_be().0.value(), a.to_be());
         assert_eq!(Saturating(ua).to_le().0.value(), cs_a.to_le().0);
-        assert_eq!(Wrapping::from_be(Wrapping(ua)).0.value(), CoreWrapping::from_be(cw_a).0);
-        assert_eq!(Saturating::from_le(Saturating(ua)).0.value(), CoreSaturating::from_le(cs_a).0);
-        assert_eq!(Wrapping(ua).is_power_of_two(), cw_a.is_power_of_two());
+        assert_eq!(Wrapping::from_be(Wrapping(ua)).0.value(), $prim::from_be(a));
+        assert_eq!(
+          Saturating::from_le(Saturating(ua)).0.value(),
+          CoreSaturating::<$prim>::from_le(cs_a).0
+        );
+        assert_eq!(Wrapping(ua).is_power_of_two(), a.is_power_of_two());
         assert_eq!(Saturating(ua).is_power_of_two(), cs_a.is_power_of_two());
-        assert_eq!(Wrapping(ua).next_power_of_two().0.value(), cw_a.next_power_of_two().0);
-        assert_eq!(Wrapping(ua).pow(3).0.value(), cw_a.pow(3).0);
+        assert_eq!(
+          Wrapping(ua).next_power_of_two().0.value(),
+          a.checked_next_power_of_two().unwrap_or(0)
+        );
+        assert_eq!(Wrapping(ua).pow(3).0.value(), a.wrapping_pow(3));
         assert_eq!(Saturating(ua).pow(3).0.value(), cs_a.pow(3).0);
         assert_eq!(format!("{:?}", Wrapping(ua)), format!("{cw_a:?}"));
         assert_eq!(format!("{:?}", Saturating(ua)), format!("{cs_a:?}"));
@@ -771,7 +782,7 @@ fn full_native_widths_match_core_num() {
         for &k in &shifts {
           assert_eq!((Wrapping(ua) << k).0.value(), (cw_a << (k as usize)).0);
           assert_eq!((Wrapping(ua) >> k).0.value(), (cw_a >> (k as usize)).0);
-          assert_eq!(Wrapping(ua).rotate_left(k).0.value(), cw_a.rotate_left(k).0);
+          assert_eq!(Wrapping(ua).rotate_left(k).0.value(), a.rotate_left(k));
           assert_eq!(Saturating(ua).rotate_right(k).0.value(), cs_a.rotate_right(k).0);
         }
 
@@ -814,7 +825,7 @@ fn full_native_widths_match_core_num() {
       }
 
       let w_vec: Vec<Wrapping<Uint<$width, $prim>>> =
-        samples.iter().map(|&v| Wrapping(Uint::new(v))).collect();
+        samples.iter().map(|&v| Wrapping(Uint::<$width, $prim>::new(v))).collect();
       let cw_vec: Vec<CoreWrapping<$prim>> = samples.iter().copied().map(CoreWrapping).collect();
       assert_eq!(
         w_vec.iter().sum::<Wrapping<Uint<$width, $prim>>>().0.value(),
@@ -846,15 +857,15 @@ fn full_native_widths_match_core_num() {
         assert_eq!((-Saturating(aa)).0, <Int<$width, $arr>>::from((-cs_a).0));
         assert_eq!((!Wrapping(ia)).0.value(), (!cw_a).0);
         assert_eq!((!Saturating(ia)).0.value(), (!cs_a).0);
-        assert_eq!(Wrapping(ia).abs().0.value(), cw_a.abs().0);
+        assert_eq!(Wrapping(ia).abs().0.value(), a.wrapping_abs());
         assert_eq!(Saturating(ia).abs().0.value(), cs_a.abs().0);
-        assert_eq!(Wrapping(ia).signum().0.value(), cw_a.signum().0);
+        assert_eq!(Wrapping(ia).signum().0.value(), a.signum());
         assert_eq!(Saturating(ia).signum().0.value(), cs_a.signum().0);
-        assert_eq!(Wrapping(ia).is_positive(), cw_a.is_positive());
+        assert_eq!(Wrapping(ia).is_positive(), a.is_positive());
         assert_eq!(Saturating(ia).is_positive(), cs_a.is_positive());
-        assert_eq!(Wrapping(ia).is_negative(), cw_a.is_negative());
+        assert_eq!(Wrapping(ia).is_negative(), a.is_negative());
         assert_eq!(Saturating(ia).is_negative(), cs_a.is_negative());
-        assert_eq!(Wrapping(ia).pow(3).0.value(), cw_a.pow(3).0);
+        assert_eq!(Wrapping(ia).pow(3).0.value(), a.wrapping_pow(3));
         assert_eq!(Saturating(ia).pow(3).0.value(), cs_a.pow(3).0);
         assert_eq!(format!("{:?}", Wrapping(ia)), format!("{cw_a:?}"));
         assert_eq!(format!("{:?}", Saturating(ia)), format!("{cs_a:?}"));
@@ -1033,8 +1044,8 @@ fn check_wide_u129() {
   let vals = [
     u129::ZERO,
     u129::ONE,
-    u129::from_limbs([3, 1, 0]),
-    u129::from_limbs([u64::MAX, u64::MAX, 0]),
+    u129::checked_from_limbs([3, 1, 0]).expect("in range"),
+    u129::checked_from_limbs([u64::MAX, u64::MAX, 0]).expect("in range"),
     u129::MAX,
   ];
   for x in &vals {
@@ -1061,7 +1072,7 @@ fn check_wide_u200() {
   let vals = [
     u200::ZERO,
     u200::ONE,
-    u200::from_limbs([7, 3, 0, 0]),
+    u200::checked_from_limbs([7, 3, 0, 0]).expect("in range"),
     u200::MAX,
   ];
   for x in &vals {
@@ -1150,6 +1161,8 @@ fn wide_multi_limb_widths() {
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[inline(never)]
 fn check_boxed_u256() {
+  use crate::FromLimbs;
+
   type BoxU256 = Uint<U256, Box<[u64; 4]>>;
   type BoxI256 = Int<U256, Box<[u64; 4]>>;
   let shifts = [0u32, 1, 64, 255, 256, 257, u32::MAX];
@@ -1209,6 +1222,8 @@ macro_rules! check_shared_pointer {
   ($fn_name:ident, $ptr:ident) => {
     #[inline(never)]
     fn $fn_name() {
+      use crate::FromLimbs;
+
       type SharedU = Uint<U256, $ptr<[u64; 4]>>;
       type SharedI = Int<U256, $ptr<[u64; 4]>>;
 
@@ -1509,7 +1524,9 @@ fn generic_operator_and_width_bounds() {
     x &= raw.clone();
     x |= raw.clone();
     x ^= raw;
-    (x << 1) | (Wrapping(x.0.clone()) >> 1) & Wrapping(x.0)
+    let copy = x.0.clone();
+    let copy2 = x.0.clone();
+    (x << 1) | (Wrapping(copy) >> 1) & Wrapping(copy2)
   }
 
   fn over_width<B: BitWidth>(a: Uint<B>, b: Uint<B>, sa: Int<B>, sb: Int<B>) -> (Uint<B>, Int<B>) {
@@ -1547,7 +1564,7 @@ fn generic_operator_and_width_bounds() {
 #[cfg(feature = "serde")]
 #[test]
 fn transparent_serde() {
-  use serde_test::{Configure, Token, assert_de_tokens_error, assert_tokens};
+  use serde_test::{Compact, Configure, Readable, Token, assert_de_tokens_error, assert_tokens};
 
   let w7 = Wrapping(u7::new(105));
   assert_tokens(&w7.readable(), &[Token::U8(105)]);
@@ -1558,18 +1575,20 @@ fn transparent_serde() {
   assert_tokens(&s7.compact(), &[Token::I8(-64)]);
 
   let big = u256::MAX;
-  let big_str = Box::leak(big.to_string().into_boxed_str());
+  const U256_MAX_STR: &str =
+    "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+  assert_eq!(big.to_string(), U256_MAX_STR);
   let w256 = Wrapping(big);
-  assert_tokens(&w256.readable(), &[Token::Str(big_str)]);
-  assert_tokens(&w256.compact(), &[Token::Str(big_str)]);
+  assert_tokens(&w256.readable(), &[Token::Str(U256_MAX_STR)]);
+  assert_tokens(&w256.compact(), &[Token::Str(U256_MAX_STR)]);
 
   // `NewtypeStruct` is rejected, matching `Uint`/`Int`'s visitor.
-  assert_de_tokens_error::<Wrapping<u7>>(
-    &[Token::NewtypeStruct { name: "Wrapping" }, Token::U8(5)].readable(),
+  assert_de_tokens_error::<Readable<Wrapping<u7>>>(
+    &[Token::NewtypeStruct { name: "Wrapping" }, Token::U8(5)],
     "expected an integer",
   );
-  assert_de_tokens_error::<Saturating<i7>>(
-    &[Token::NewtypeStruct { name: "Saturating" }, Token::I8(5)].compact(),
+  assert_de_tokens_error::<Compact<Saturating<i7>>>(
+    &[Token::NewtypeStruct { name: "Saturating" }, Token::I8(5)],
     "expected an integer",
   );
 
@@ -1607,6 +1626,8 @@ fn transparent_serde() {
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
+    use crate::FromLimbs;
+
     type BoxU256 = Uint<U256, Box<[u64; 4]>>;
     type BoxI256 = Int<U256, Box<[u64; 4]>>;
     check_formats!(

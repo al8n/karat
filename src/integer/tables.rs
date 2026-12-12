@@ -45,14 +45,15 @@
 //! A derived body calls the inherent `const fn`s of the storage in an inherent block, and the trait
 //! methods, which must be in scope, in a generic implementation; a derived row may also state a
 //! bound on `Self`, `fn name(..) -> Ret where Self: Bound { body }`, which each callback writes on
-//! the method that it emits. A row writes `Self::bound(max)` for the largest value if `max` and the
-//! smallest otherwise, `self.duplicate()` for a copy of the value, and
-//! `Self::field(source, start, source_bits)` for a bit field of a native source: an inherent block
-//! defines these, `of`, `store` and `holds_zero` as `const fn`s that read the constants, copy the
-//! value, extract the field, write the storage and test a storage for zero, and the generic
-//! implementations reach them through the helper trait `Rows` of `integer::traits`, which computes
-//! the limits from their words, clones the value, extracts into the storage and tests the inline
-//! storage.
+//! the method that it emits, except `native_items!`, which omits it on concrete native
+//! implementations so that the trait declaration enforces it. A row writes `Self::bound(max)` for
+//! the largest value if `max` and the smallest otherwise, `self.duplicate()` for a copy of the
+//! value, and `Self::field(source, start, source_bits)` for a bit field of a native source: an
+//! inherent block defines these, `of`, `store` and `holds_zero` as `const fn`s that read the
+//! constants, copy the value, extract the field, write the storage and test a storage for zero,
+//! and the generic implementations reach them through the helper trait `Rows` of `integer::traits`,
+//! which computes the limits from their words, clones the value, extracts into the storage and
+//! tests the inline storage.
 //!
 //! An unchecked row, `unsafe fn name(..) -> Self = unchecked method(operands), "message";`,
 //! declares an unsafe method whose caller guarantees that `method`, the overflowing method of the
@@ -1107,6 +1108,9 @@ macro_rules! native_items {
 
     native_items!([$core] $($rest)*);
   };
+  // Trait method bounds on `Self` (such as `Self: FieldOf<u8>`) stay enforced on the trait
+  // declaration; repeating them on a concrete native integer impl triggers well-formedness errors
+  // whenever `Self` does not satisfy the bound (for example `u16: FieldOf<u8>`).
   (
     [$core:ident]
     $(#[$meta:meta])*
@@ -1118,10 +1122,7 @@ macro_rules! native_items {
   ) => {
     $(#[$meta])*
     #[inline]
-    fn $name($($param)*) -> $ret
-    where
-      Self: $bound,
-    $body
+    fn $name($($param)*) -> $ret $body
 
     native_items!([$core] $($rest)*);
   };

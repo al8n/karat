@@ -746,9 +746,17 @@ macro_rules! check_unsigned_native {
     let values: Vec<U> = $values;
     let pairs: Vec<(U, U)> = $pairs;
 
-    check_common_native!(U, Twin, U, $int, false, values.clone(), pairs.clone());
+    check_common_native!(
+      $uint,
+      Uint<$bits, $uint>,
+      $uint,
+      $int,
+      false,
+      values.clone(),
+      pairs.clone()
+    );
 
-    let unchecked_subset: Vec<U> = values.iter().copied().take(12).collect();
+    let unchecked_subset = unchecked_sample(&values, 0);
     check_unchecked!(unchecked_subset);
 
     for &x in &values {
@@ -1008,9 +1016,17 @@ macro_rules! check_signed_native {
     let values: Vec<I> = $values;
     let pairs: Vec<(I, I)> = $pairs;
 
-    check_common_native!(I, Twin, $uint, I, true, values.clone(), pairs.clone());
+    check_common_native!(
+      $int,
+      Int<$bits, $int>,
+      $uint,
+      $int,
+      true,
+      values.clone(),
+      pairs.clone()
+    );
 
-    let unchecked_subset: Vec<I> = values.iter().copied().take(12).collect();
+    let unchecked_subset = unchecked_sample(&values, 0);
     check_unchecked!(unchecked_subset, neg);
 
     for &x in &values {
@@ -1153,6 +1169,25 @@ macro_rules! check_signed_native {
       }
     }
   }};
+}
+
+/// Picks up to 12 values spanning the low end, around zero, and the high end of a sorted sample
+/// slice so `check_unchecked!` exercises non-overflowing additions, subtractions, multiplications,
+/// negations, and exact divisions for both unsigned and signed types.
+fn unchecked_sample<T: Copy + Ord>(values: &[T], zero: T) -> Vec<T> {
+  if values.len() <= 12 {
+    return values.to_vec();
+  }
+  let mut out = Vec::with_capacity(12);
+  out.extend_from_slice(&values[..3]);
+  let mid = values.partition_point(|&v| v < zero);
+  let start = mid.saturating_sub(3);
+  let end = (start + 6).min(values.len());
+  out.extend_from_slice(&values[start..end]);
+  out.extend_from_slice(&values[values.len() - 3..]);
+  out.sort_unstable();
+  out.dedup();
+  out
 }
 
 fn pairs_of<T: Copy>(values: &[T]) -> Vec<(T, T)> {
@@ -1366,8 +1401,11 @@ fn native_trait_panics_match_twins_and_report_the_caller() {
   panics_here!(<i64 as FixedInteger>::from_str_radix("0", 37), bad_radix);
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
-    panics_here!(FixedInteger::to_str_radix(&0u16, 1), bad_radix);
-    panics_here!(FixedInteger::to_str_radix(&0i32, 37), bad_radix);
+    let to_bad_radix = msg_of(|| {
+      let _ = Uint::<U8, u8>::ZERO.to_str_radix(1);
+    });
+    panics_here!(FixedInteger::to_str_radix(&0u16, 1), to_bad_radix);
+    panics_here!(FixedInteger::to_str_radix(&0i32, 37), to_bad_radix);
   }
 
   let add_ov = msg_of(|| {
@@ -1524,7 +1562,6 @@ where
     + UnsignedMath
     + IntegerBits
     + UnsignedBits
-    + FieldOf<u128>
     + IntegerBytes
     + UnsignedDigits
     + IntegerFloat,
@@ -1557,9 +1594,7 @@ where
   assert_eq!(three.mul_mod(&inv, &m), one);
   assert_eq!(two.pow_mod(&three, &m), one);
 
-  // Bits & FieldOf<u128> & Bytes & Digits & Float.
-  let extracted = T::extract_u128(0b101_0000, 4);
-  assert_eq!(extracted, five);
+  // Bits & Bytes & Digits & Float.
   let bit_w = five.bit_width();
   let low_byte = five.byte(0);
   let digits: Vec<u64> = five.to_base_le(2).collect();
@@ -1596,7 +1631,6 @@ where
     + SignedMath
     + IntegerBits
     + SignedBits
-    + FieldOf<i128>
     + IntegerBytes
     + IntegerFloat,
 {
@@ -1625,9 +1659,8 @@ where
   let (_g, x, y) = ExtendedGcd::extended_gcd(&minus_three, &seven);
   assert_eq!(minus_three.clone() * x + seven.clone() * y, one);
 
-  // FieldOf<i128>, Bytes, Float.
-  let from_field = T::extract_i128(5 << 3u32, 3);
-  assert_eq!(from_field.byte(0), 5);
+  // Bytes & Float.
+  assert_eq!(seven.byte(0), 7);
   assert_eq!(T::checked_from_f64(-3.9), Some(minus_three.clone()));
   assert_eq!(
     T::round_from_f64(-2.5, RoundingMode::HalfEven),
@@ -1644,6 +1677,15 @@ where
 
 const fn const_summary<T: ConstFixedInteger + ConstIntegerOne>() -> (u32, bool, T, T, T, T) {
   (T::BITS, T::SIGNED, T::ZERO, T::MIN, T::MAX, T::ONE)
+}
+
+fn exercise_generic_field_u128<T: FixedInteger + IntegerBits + FieldOf<u128>>(expected: T) {
+  assert_eq!(T::extract_u128(0b101_0000, 4), expected);
+}
+
+fn exercise_generic_field_i128<T: FixedInteger + IntegerBits + FieldOf<i128> + IntegerBytes>() {
+  let from_field = T::extract_i128(5 << 3u32, 3);
+  assert_eq!(from_field.byte(0), 5);
 }
 
 #[test]
@@ -1691,6 +1733,18 @@ fn generic_functions_work_across_native_subwidth_wide_and_heap_integers() {
     exercise_generic_signed::<Int<U256, Box<[u64; 4]>>>(),
     (256, true, "-3".into(), -3.0)
   );
+
+  exercise_generic_field_u128(5u8);
+  exercise_generic_field_u128(5u64);
+  exercise_generic_field_u128(u7::new(5));
+  exercise_generic_field_i128::<i8>();
+  exercise_generic_field_i128::<i64>();
+  exercise_generic_field_i128::<i7>();
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    exercise_generic_field_u128(Uint::<U100, Box<[u64; 2]>>::from(5u64));
+    exercise_generic_field_i128::<Int<U100, Box<[u64; 2]>>>();
+  }
 
   const U8_SUM: (u32, bool, u8, u8, u8, u8) = const_summary::<u8>();
   const I64_SUM: (u32, bool, i64, i64, i64, i64) = const_summary::<i64>();

@@ -168,25 +168,25 @@ macro_rules! native_trait_pair {
       #[inline]
       #[track_caller]
       fn checked_from_radix_be(digits: &[u8], radix: u32) -> Option<Self> {
-        Uint::<$bits, Self>::checked_from_radix_be(digits, radix).map(Uint::value)
+        Uint::<$bits, Self>::checked_from_radix_be(digits, radix).map(Uint::<$bits, Self>::value)
       }
 
       #[inline]
       #[track_caller]
       fn checked_from_radix_le(digits: &[u8], radix: u32) -> Option<Self> {
-        Uint::<$bits, Self>::checked_from_radix_le(digits, radix).map(Uint::value)
+        Uint::<$bits, Self>::checked_from_radix_le(digits, radix).map(Uint::<$bits, Self>::value)
       }
 
       #[inline]
       #[track_caller]
       fn checked_from_base_be<I: IntoIterator<Item = u64>>(digits: I, base: u64) -> Option<Self> {
-        Uint::<$bits, Self>::checked_from_base_be(digits, base).map(Uint::value)
+        Uint::<$bits, Self>::checked_from_base_be(digits, base).map(Uint::<$bits, Self>::value)
       }
 
       #[inline]
       #[track_caller]
       fn checked_from_base_le<I: IntoIterator<Item = u64>>(digits: I, base: u64) -> Option<Self> {
-        Uint::<$bits, Self>::checked_from_base_le(digits, base).map(Uint::value)
+        Uint::<$bits, Self>::checked_from_base_le(digits, base).map(Uint::<$bits, Self>::value)
       }
 
       #[inline]
@@ -504,7 +504,7 @@ macro_rules! native_trait_pair {
       #[inline]
       #[track_caller]
       fn from_str_radix(src: &str, radix: u32) -> Result<Self, ParseIntError> {
-        $integer::<$bits, Self>::from_str_radix(src, radix).map($integer::value)
+        $integer::<$bits, Self>::from_str_radix(src, radix).map($integer::<$bits, Self>::value)
       }
 
       #[cfg(any(feature = "std", feature = "alloc"))]
@@ -633,12 +633,12 @@ macro_rules! native_trait_pair {
 
       #[inline]
       fn checked_from_le_slice(bytes: &[u8]) -> Option<Self> {
-        $integer::<$bits, Self>::checked_from_le_slice(bytes).map($integer::value)
+        $integer::<$bits, Self>::checked_from_le_slice(bytes).map($integer::<$bits, Self>::value)
       }
 
       #[inline]
       fn checked_from_be_slice(bytes: &[u8]) -> Option<Self> {
-        $integer::<$bits, Self>::checked_from_be_slice(bytes).map($integer::value)
+        $integer::<$bits, Self>::checked_from_be_slice(bytes).map($integer::<$bits, Self>::value)
       }
 
       #[inline]
@@ -730,17 +730,17 @@ macro_rules! native_trait_pair {
 
       #[inline]
       fn checked_from_le_bytes(bytes: [u8; $bytes]) -> Option<Self> {
-        $integer::<$bits, Self>::checked_from_le_bytes(bytes).map($integer::value)
+        $integer::<$bits, Self>::checked_from_le_bytes(bytes).map($integer::<$bits, Self>::value)
       }
 
       #[inline]
       fn checked_from_be_bytes(bytes: [u8; $bytes]) -> Option<Self> {
-        $integer::<$bits, Self>::checked_from_be_bytes(bytes).map($integer::value)
+        $integer::<$bits, Self>::checked_from_be_bytes(bytes).map($integer::<$bits, Self>::value)
       }
 
       #[inline]
       fn checked_from_ne_bytes(bytes: [u8; $bytes]) -> Option<Self> {
-        $integer::<$bits, Self>::checked_from_ne_bytes(bytes).map($integer::value)
+        $integer::<$bits, Self>::checked_from_ne_bytes(bytes).map($integer::<$bits, Self>::value)
       }
     }
 
@@ -801,12 +801,12 @@ macro_rules! native_trait_pair {
 
       #[inline]
       fn checked_from_f64(value: f64) -> Option<Self> {
-        $integer::<$bits, Self>::checked_from_f64(value).map($integer::value)
+        $integer::<$bits, Self>::checked_from_f64(value).map($integer::<$bits, Self>::value)
       }
 
       #[inline]
       fn checked_from_f32(value: f32) -> Option<Self> {
-        $integer::<$bits, Self>::checked_from_f32(value).map($integer::value)
+        $integer::<$bits, Self>::checked_from_f32(value).map($integer::<$bits, Self>::value)
       }
 
       #[inline]
@@ -833,22 +833,22 @@ macro_rules! native_trait_pair {
 
       #[inline]
       fn round_from_f64(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
-        $integer::<$bits, Self>::round_from_f64(value, mode).map($integer::value)
+        $integer::<$bits, Self>::round_from_f64(value, mode).map($integer::<$bits, Self>::value)
       }
 
       #[inline]
       fn round_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
-        $integer::<$bits, Self>::round_from_f32(value, mode).map($integer::value)
+        $integer::<$bits, Self>::round_from_f32(value, mode).map($integer::<$bits, Self>::value)
       }
 
       #[inline]
       fn exact_from_f64(value: f64) -> Result<Self, FromFloatError> {
-        $integer::<$bits, Self>::exact_from_f64(value).map($integer::value)
+        $integer::<$bits, Self>::exact_from_f64(value).map($integer::<$bits, Self>::value)
       }
 
       #[inline]
       fn exact_from_f32(value: f32) -> Result<Self, FromFloatError> {
-        $integer::<$bits, Self>::exact_from_f32(value).map($integer::value)
+        $integer::<$bits, Self>::exact_from_f32(value).map($integer::<$bits, Self>::value)
       }
     }
   };

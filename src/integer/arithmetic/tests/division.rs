@@ -431,7 +431,7 @@ where
   let values: Vec<T> = samples.iter().map(T::from_big).collect();
   for (a, x) in samples.iter().zip(&values) {
     for (b, y) in samples.iter().zip(&values) {
-      let expected = expected_big_division(a, b, bits, T::SIGNED);
+      let expected = expected_big_division(a, b, bits, <T as Big>::SIGNED);
       assert_eq!(
         division_through_traits(x, y, |value| value.to_big()),
         expected,
@@ -439,7 +439,7 @@ where
       );
       assert_eq!(
         math_through_traits(x, y, |value| value.to_big(), |value| value.to_big()),
-        expected_big_math(a, b, bits, T::SIGNED),
+        expected_big_math(a, b, bits, <T as Big>::SIGNED),
         "{a} and {b} in {bits} bits"
       );
       if let Some(quotient) = expected.exact {

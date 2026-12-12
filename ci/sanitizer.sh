@@ -3,10 +3,10 @@
 set -ex
 
 # The builds of numo's tests fill a standard runner when they keep incremental caches, full debug
-# info, or four unthrottled test-binary rustc jobs at once, so build without the caches, cap
-# parallel rustc jobs at two, and keep only the file and line tables that reports need.
+# info, or parallel test-binary rustc jobs at once, so build without the caches, serialize rustc
+# jobs, and keep only the file and line tables that reports need.
 export CARGO_INCREMENTAL=0
-export CARGO_BUILD_JOBS=2
+export CARGO_BUILD_JOBS=1
 export CARGO_PROFILE_DEV_DEBUG=line-tables-only
 export CARGO_PROFILE_TEST_DEBUG=line-tables-only
 

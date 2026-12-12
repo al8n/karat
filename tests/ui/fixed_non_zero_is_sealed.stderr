@@ -9,20 +9,16 @@ help: the trait `numo::integer::traits::sealed::Sealed` is not implemented for `
    |
 11 | struct Local;
    | ^^^^^^^^^^^^
-help: the following other types implement trait `numo::integer::traits::sealed::Sealed`
-  --> src/integer/traits/mod.rs
-   |
-   |   impl<B, R> Sealed for crate::Uint<B, R> {}
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Uint<B, R>`
-   |
-   |   impl<B, R> Sealed for crate::Int<B, R> {}
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `numo::Int<B, R>`
-   |
-   |   impl<B, R> Sealed for crate::NonZeroUint<B, R> {}
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `NonZeroUint<B, R>`
-   |
-   |   impl<B, R> Sealed for crate::NonZeroInt<B, R> {}
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `NonZeroInt<B, R>`
+   = help: the following other types implement trait `numo::integer::traits::sealed::Sealed`:
+             NonZeroInt<B, R>
+             NonZeroUint<B, R>
+             Uint<B, R>
+             i128
+             i16
+             i32
+             i64
+             i8
+           and $N others
 note: required by a bound in `FixedNonZero`
   --> src/integer/traits/mod.rs
    |
@@ -35,3 +31,8 @@ note: required by a bound in `FixedNonZero`
              numo::Int<B, R>
              numo::NonZeroUint<B, R>
              numo::NonZeroInt<B, R>
+             u8
+             u16
+             u32
+             u64
+           and $N others

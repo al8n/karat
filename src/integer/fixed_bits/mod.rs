@@ -183,10 +183,10 @@ impl<B, R> FixedBits<B, R> {
   /// Mutably borrows the underlying [`Uint`].
   ///
   /// ```
-  /// use numo::{Uint, b8};
+  /// use numo::{Uint, b8, typenum::U8};
   ///
   /// let mut bits = b8::ZERO;
-  /// *bits.as_uint_mut() = Uint::new(0xa5);
+  /// *bits.as_uint_mut() = Uint::<U8>::new(0xa5);
   /// assert_eq!(bits.to_string(), "0xa5");
   /// ```
   #[must_use]

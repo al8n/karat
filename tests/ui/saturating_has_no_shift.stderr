@@ -1,0 +1,55 @@
+error[E0369]: no implementation for `numo::Saturating<Uint<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, u8>> << u32`
+ --> tests/ui/saturating_has_no_shift.rs:9:31
+  |
+9 |   let _ = Saturating(u7::ONE) << 1u32;
+  |           ------------------- ^^ ---- u32
+  |           |
+  |           numo::Saturating<Uint<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, u8>>
+  |
+note: `numo::Saturating<Uint<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, u8>>` does not implement `Shl<u32>`
+ --> src/integer/wrappers/mod.rs
+  |
+  | pub struct Saturating<T>(
+  | ^^^^^^^^^^^^^^^^^^^^^^^^ `numo::Saturating<Uint<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, u8>>` is defined in another crate
+
+error[E0369]: no implementation for `numo::Saturating<numo::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8>> >> u32`
+  --> tests/ui/saturating_has_no_shift.rs:10:31
+   |
+10 |   let _ = Saturating(i7::ONE) >> 1u32;
+   |           ------------------- ^^ ---- u32
+   |           |
+   |           numo::Saturating<numo::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8>>
+   |
+note: `numo::Saturating<numo::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8>>` does not implement `Shr<u32>`
+  --> src/integer/wrappers/mod.rs
+   |
+   | pub struct Saturating<T>(
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ `numo::Saturating<numo::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8>>` is defined in another crate
+
+error[E0600]: cannot apply unary operator `-` to type `numo::Saturating<Uint<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, u8>>`
+  --> tests/ui/saturating_has_no_shift.rs:13:11
+   |
+13 |   let _ = -Saturating(u7::ONE);
+   |           ^^^^^^^^^^^^^^^^^^^^ cannot apply unary operator `-`
+   |
+note: `numo::Saturating<Uint<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, u8>>` does not implement `Neg`
+  --> src/integer/wrappers/mod.rs
+   |
+   | pub struct Saturating<T>(
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ `numo::Saturating<Uint<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, u8>>` is defined in another crate
+
+error[E0599]: no method named `next_power_of_two` found for struct `numo::Saturating<T>` in the current scope
+  --> tests/ui/saturating_has_no_shift.rs:14:31
+   |
+14 |   let _ = Saturating(u7::ONE).next_power_of_two();
+   |                               ^^^^^^^^^^^^^^^^^
+   |
+help: one of the expressions' fields has a method of the same name
+   |
+14 |   let _ = Saturating(u7::ONE).0.next_power_of_two();
+   |                               ++
+help: there is a method `is_power_of_two` with a similar name
+   |
+14 -   let _ = Saturating(u7::ONE).next_power_of_two();
+14 +   let _ = Saturating(u7::ONE).is_power_of_two();
+   |

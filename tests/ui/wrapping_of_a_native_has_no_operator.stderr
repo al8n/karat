@@ -1,0 +1,27 @@
+error[E0369]: cannot add `numo::Wrapping<u64>` to `numo::Wrapping<u64>`
+ --> tests/ui/wrapping_of_a_native_has_no_operator.rs:7:26
+  |
+7 |   let _ = Wrapping(1u64) + Wrapping(2u64);
+  |           -------------- ^ -------------- numo::Wrapping<u64>
+  |           |
+  |           numo::Wrapping<u64>
+  |
+note: `numo::Wrapping<u64>` does not implement `Add`
+ --> src/integer/wrappers/mod.rs
+  |
+  | pub struct Wrapping<T>(
+  | ^^^^^^^^^^^^^^^^^^^^^^ `numo::Wrapping<u64>` is defined in another crate
+
+error[E0369]: cannot add `numo::Saturating<i32>` to `numo::Saturating<i32>`
+ --> tests/ui/wrapping_of_a_native_has_no_operator.rs:8:28
+  |
+8 |   let _ = Saturating(1i32) + Saturating(2i32);
+  |           ---------------- ^ ---------------- numo::Saturating<i32>
+  |           |
+  |           numo::Saturating<i32>
+  |
+note: `numo::Saturating<i32>` does not implement `Add`
+ --> src/integer/wrappers/mod.rs
+  |
+  | pub struct Saturating<T>(
+  | ^^^^^^^^^^^^^^^^^^^^^^^^ `numo::Saturating<i32>` is defined in another crate

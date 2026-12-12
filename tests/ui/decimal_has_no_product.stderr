@@ -8,12 +8,12 @@ error[E0277]: a value of type `Decimal<UInt<UTerm, B1>, UInt<UTerm, B1>, i8>` ca
   = help: the following other types implement trait `Product<A>`:
             `Option<T>` implements `Product<Option<U>>`
             `Result<T, E>` implements `Product<Result<U, E>>`
-            `Saturating<u128>` implements `Product<&'a Saturating<u128>>`
-            `Saturating<u128>` implements `Product`
-            `Saturating<u16>` implements `Product<&'a Saturating<u16>>`
-            `Saturating<u16>` implements `Product`
-            `Saturating<u32>` implements `Product<&'a Saturating<u32>>`
-            `Saturating<u32>` implements `Product`
+            `Simd<f32, N>` implements `Product<&'a Simd<f32, N>>`
+            `Simd<f32, N>` implements `Product`
+            `Simd<f64, N>` implements `Product<&'a Simd<f64, N>>`
+            `Simd<f64, N>` implements `Product`
+            `Simd<i16, N>` implements `Product<&'a Simd<i16, N>>`
+            `Simd<i16, N>` implements `Product`
           and $N others
 note: the method call chain might not have had the expected associated types
  --> tests/ui/decimal_has_no_product.rs:9:33

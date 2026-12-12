@@ -1,0 +1,36 @@
+error[E0308]: mismatched types
+  --> tests/ui/native_reference_receiver.rs:10:40
+   |
+10 |     let _ = x.checked_next_multiple_of(2);
+   |               ------------------------ ^ expected `&u8`, found integer
+   |               |
+   |               arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/integer/arithmetic/mod.rs
+   |
+   |       fn checked_next_multiple_of(&self, rhs: &Self) -> Option<Self>
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: src/integer/traits/mod.rs
+   |
+   |   checked_table!(trait_items![]);
+   |   ------------------------------ in this macro invocation
+note: the `checked_next_multiple_of` call is resolved to the method in `numo::CheckedOps`, shadowing the method of the same name on the inherent impl for `core::num::<impl u8>`
+  --> tests/ui/native_reference_receiver.rs:10:15
+   |
+ 1 | use numo::CheckedOps;
+   |     ---------------- `numo::CheckedOps` imported here
+...
+10 |     let _ = x.checked_next_multiple_of(2);
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^ refers to `numo::CheckedOps::checked_next_multiple_of`
+   = note: this error originates in the macro `checked_table` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider borrowing here
+   |
+10 |     let _ = x.checked_next_multiple_of(&2);
+   |                                        +
+help: you might have meant to call the other method; you can use the fully-qualified path to call it explicitly
+   |
+10 -     let _ = x.checked_next_multiple_of(2);
+10 +     let _ = u8::checked_next_multiple_of(x, 2);
+   |

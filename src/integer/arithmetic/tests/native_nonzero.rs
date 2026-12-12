@@ -353,7 +353,13 @@ macro_rules! check_unsigned_nonzero {
     let values: Vec<U> = $values;
     let pairs: Vec<(U, U)> = $pairs;
 
-    check_common_nonzero!(U, TwinInt, Twin, values.clone(), pairs.clone());
+    check_common_nonzero!(
+      $uint,
+      Uint<$bits, $uint>,
+      NonZeroUint<$bits, NonZero<$uint>>,
+      values.clone(),
+      pairs.clone()
+    );
 
     assert_eq!(
       TypeId::of::<<NZ as UnsignedNonZero>::Signed>(),
@@ -441,7 +447,13 @@ macro_rules! check_signed_nonzero {
     let values: Vec<I> = $values;
     let pairs: Vec<(I, I)> = $pairs;
 
-    check_common_nonzero!(I, TwinInt, Twin, values.clone(), pairs);
+    check_common_nonzero!(
+      $int,
+      Int<$bits, $int>,
+      NonZeroInt<$bits, NonZero<$int>>,
+      values.clone(),
+      pairs
+    );
 
     assert_eq!(
       TypeId::of::<<NZ as SignedNonZero>::Unsigned>(),
@@ -643,10 +655,13 @@ fn native_nonzero_panics_track_caller() {
   panics_here!(<NZI64 as FixedNonZero>::from_str_radix("1", 37), rad);
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
+    let to_rad = msg_of(|| {
+      let _ = NonZeroUint::<U8, NonZero<u8>>::MIN.to_str_radix(1);
+    });
     let one_u8 = NonZero::<u8>::MIN;
     let one_i32 = NonZero::<i32>::MAX;
-    panics_here!(FixedNonZero::to_str_radix(&one_u8, 1), rad);
-    panics_here!(FixedNonZero::to_str_radix(&one_i32, 37), rad);
+    panics_here!(FixedNonZero::to_str_radix(&one_u8, 1), to_rad);
+    panics_here!(FixedNonZero::to_str_radix(&one_i32, 37), to_rad);
   }
 
   let neg_ov = "attempt to negate with overflow".to_string();

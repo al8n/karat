@@ -722,7 +722,7 @@ fn formatting_at_all_boundary_widths_with_padding_and_flags() {
         format!("{raw_upper}....")
       );
       assert_eq!(
-        format!("{bits:=^width$#X}", width = pad_w),
+        format!("{bits:=^#width$X}", width = pad_w),
         format!("==0x{raw_upper}===")
       );
     }
@@ -894,7 +894,7 @@ fn from_str_and_parse_bits_error_precedence() {
 fn const_bridge_traits_literals_aliases_and_panics() {
   const fn build_and_tweak(seed: u16) -> FixedBits<U12> {
     let mut bits = FixedBits::from_uint(Uint::<U12>::new(seed));
-    *bits.as_uint_mut() = bits.as_uint().bitxor(Uint::<U12>::new(0x0f0));
+    *bits.as_uint_mut() = (*bits.as_uint()).bitxor(Uint::<U12>::new(0x0f0));
     bits
   }
 
@@ -1063,8 +1063,8 @@ fn heap_storages_semantics_and_copy_on_write() {
     type PartialBox = FixedBits<U255, Box<[u64; 4]>>;
     type RcBits = FixedBits<U256, Rc<[u64; 4]>>;
 
-    let a = BoxBits::from_uint(Uint::from_limbs([0xdead_beef, 1, 2, 3]));
-    let b = BoxBits::from_uint(Uint::from_limbs([0x0000_ffff, 4, 5, 6]));
+    let a = BoxBits::from_uint(FromLimbs::from_limbs([0xdead_beef, 1, 2, 3]));
+    let b = BoxBits::from_uint(FromLimbs::from_limbs([0x0000_ffff, 4, 5, 6]));
     assert_bits_binop!(a, b, &, &=, BoxBits::from_uint(a.as_uint() & b.as_uint()));
     assert_bits_binop!(a, b, |, |=, BoxBits::from_uint(a.as_uint() | b.as_uint()));
     assert_bits_binop!(a, b, ^, ^=, BoxBits::from_uint(a.as_uint() ^ b.as_uint()));
@@ -1102,7 +1102,7 @@ fn heap_storages_semantics_and_copy_on_write() {
     assert_eq!(target, a);
 
     // `Rc` shared copy-on-write on `set_bit`.
-    let shared = RcBits::from_uint(Uint::from_limbs([7, 0, 0, 0]));
+    let shared = RcBits::from_uint(FromLimbs::from_limbs([7, 0, 0, 0]));
     let mut copy = shared.clone();
     copy.set_bit(128, true);
     assert!(!shared.bit(128) && copy.bit(128));
@@ -1113,7 +1113,7 @@ fn heap_storages_semantics_and_copy_on_write() {
     {
       use std::sync::Arc;
       type ArcBits = FixedBits<U256, Arc<[u64; 4]>>;
-      let arc_a = ArcBits::from_uint(Uint::from_limbs([9, 0, 0, 1]));
+      let arc_a = ArcBits::from_uint(FromLimbs::from_limbs([9, 0, 0, 1]));
       assert_eq!((&arc_a >> 256u32), ArcBits::default());
       assert_eq!(arc_a.to_string().parse::<ArcBits>(), Ok(arc_a));
     }
@@ -1122,7 +1122,7 @@ fn heap_storages_semantics_and_copy_on_write() {
   #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
   {
     type TriBits = FixedBits<U256, triomphe::Arc<[u64; 4]>>;
-    let tri_a = TriBits::from_uint(Uint::from_limbs([15, 0, 0, 2]));
+    let tri_a = TriBits::from_uint(FromLimbs::from_limbs([15, 0, 0, 2]));
     let mut tri_b = tri_a.clone();
     tri_b.set_bit(64, true);
     assert!(!tri_a.bit(64) && tri_b.bit(64));
@@ -1137,31 +1137,26 @@ fn heap_storages_semantics_and_copy_on_write() {
 #[cfg(feature = "serde")]
 #[test]
 fn serde_default_and_helpers_preserve_forms_and_messages() {
-  use serde_test::{Configure, Token, assert_de_tokens_error, assert_tokens};
+  use serde_test::{Compact, Configure, Readable, Token, assert_de_tokens_error, assert_tokens};
 
   use crate::NonZeroUint;
 
   #[derive(Debug, PartialEq, serde_full::Serialize, serde_full::Deserialize)]
   #[serde(crate = "serde_full")]
-  struct Bundle<B: BitWidth>
-  where
-    FixedBits<B>: crate::serde::fixed_hex::FixedHex
-      + crate::serde::be_bytes::BeBytes
-      + crate::serde::le_bytes::LeBytes,
-  {
-    plain: FixedBits<B>,
+  struct Bundle {
+    plain: FixedBits<U12>,
     #[serde(with = "crate::serde::fixed_hex::required")]
-    hex_req: FixedBits<B>,
+    hex_req: FixedBits<U12>,
     #[serde(default, with = "crate::serde::fixed_hex::optional")]
-    hex_opt: Option<FixedBits<B>>,
+    hex_opt: Option<FixedBits<U12>>,
     #[serde(with = "crate::serde::be_bytes::required")]
-    be_req: FixedBits<B>,
+    be_req: FixedBits<U12>,
     #[serde(default, with = "crate::serde::be_bytes::optional")]
-    be_opt: Option<FixedBits<B>>,
+    be_opt: Option<FixedBits<U12>>,
     #[serde(with = "crate::serde::le_bytes::required")]
-    le_req: FixedBits<B>,
+    le_req: FixedBits<U12>,
     #[serde(default, with = "crate::serde::le_bytes::optional")]
-    le_opt: Option<FixedBits<B>>,
+    le_opt: Option<FixedBits<U12>>,
   }
 
   #[derive(Debug, PartialEq, serde_full::Serialize, serde_full::Deserialize)]
@@ -1191,8 +1186,8 @@ fn serde_default_and_helpers_preserve_forms_and_messages() {
       Token::Str("0x0abc"),
     ][..],
   ] {
-    assert_de_tokens_error::<FixedBits<U12>>(bad.readable(), "expected a hexadecimal string");
-    assert_de_tokens_error::<FixedBits<U12>>(bad.compact(), "expected a hexadecimal string");
+    assert_de_tokens_error::<Readable<FixedBits<U12>>>(bad, "expected a hexadecimal string");
+    assert_de_tokens_error::<Compact<FixedBits<U12>>>(bad, "expected a hexadecimal string");
   }
 
   // JSON and postcard round-trip identically as the fixed-width hex string at every width.
@@ -1232,12 +1227,15 @@ fn serde_default_and_helpers_preserve_forms_and_messages() {
     use crate::FromLimbs;
 
     type BoxBits = FixedBits<U256, Box<[u64; 4]>>;
-    check_serde_roundtrip!(BoxBits, BoxBits::from_uint(Uint::from_limbs([1, 2, 3, 4])));
+    check_serde_roundtrip!(
+      BoxBits,
+      BoxBits::from_uint(FromLimbs::from_limbs([1, 2, 3, 4]))
+    );
   }
 
   // `Bundle` with all 3 helpers (`required` + `optional` `Some` and `None`) in JSON and postcard.
   for opt in [None, Some(n!(0x0f0 as FixedBits<U12>))] {
-    let bundle = Bundle::<U12> {
+    let bundle = Bundle {
       plain: m12,
       hex_req: m12,
       hex_opt: opt,
@@ -1248,12 +1246,12 @@ fn serde_default_and_helpers_preserve_forms_and_messages() {
     };
     let json = serde_json::to_string(&bundle).expect("bundle json");
     assert_eq!(
-      serde_json::from_str::<Bundle<U12>>(&json).expect("bundle json de"),
+      serde_json::from_str::<Bundle>(&json).expect("bundle json de"),
       bundle
     );
     let pc = postcard::to_stdvec(&bundle).expect("bundle postcard");
     assert_eq!(
-      postcard::from_bytes::<Bundle<U12>>(&pc).expect("bundle postcard de"),
+      postcard::from_bytes::<Bundle>(&pc).expect("bundle postcard de"),
       bundle
     );
   }
