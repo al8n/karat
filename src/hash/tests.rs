@@ -707,18 +707,21 @@ fn try_from_hex_str_and_from_hex_str_exhaustive() {
   );
 
   // Every single non-hex ASCII byte rejected (eliminating silent nibble corruption).
+  assert_eq!(B8::try_from_hex_str("0x"), Err(ParseBytesError::Length));
+  assert_eq!(H8::try_from_hex_str("0X"), Err(ParseBytesError::Length));
   for byte in 0u8..=127u8 {
     let is_hex = byte.is_ascii_hexdigit();
-    let s_arr = [b'0', byte];
-    let s = core::str::from_utf8(&s_arr).unwrap();
-    let res_b = B8::try_from_hex_str(s);
-    let res_h = H8::try_from_hex_str(s);
-    if is_hex {
-      assert!(res_b.is_ok(), "expected hex byte {byte:#x} to parse");
-      assert!(res_h.is_ok(), "expected hex byte {byte:#x} to parse");
-    } else {
-      assert_eq!(res_b, Err(ParseBytesError::InvalidDigit), "byte {byte:#x}");
-      assert_eq!(res_h, Err(ParseBytesError::InvalidDigit), "byte {byte:#x}");
+    for s_arr in [&[b'1', byte][..], &[b'0', b'x', b'0', byte][..]] {
+      let s = core::str::from_utf8(s_arr).unwrap();
+      let res_b = B8::try_from_hex_str(s);
+      let res_h = H8::try_from_hex_str(s);
+      if is_hex {
+        assert!(res_b.is_ok(), "expected hex byte {byte:#x} to parse");
+        assert!(res_h.is_ok(), "expected hex byte {byte:#x} to parse");
+      } else {
+        assert_eq!(res_b, Err(ParseBytesError::InvalidDigit), "byte {byte:#x}");
+        assert_eq!(res_h, Err(ParseBytesError::InvalidDigit), "byte {byte:#x}");
+      }
     }
   }
 

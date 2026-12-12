@@ -59,7 +59,12 @@ fn write_hex_byte_range<B: FitsBytes<R>, R: BytesRepr>(
   let mut written = 0usize;
   while written < count {
     let chunk = (count - written).min(32);
-    for (k, pair) in buf[..2 * chunk].chunks_exact_mut(2).enumerate() {
+    for (k, pair) in buf[..2 * chunk]
+      .as_chunks_mut::<2>()
+      .0
+      .iter_mut()
+      .enumerate()
+    {
       let b = bytes.byte(start + written + k);
       pair[0] = HEX_LOWER[(b >> 4) as usize];
       pair[1] = HEX_LOWER[(b & 0x0f) as usize];
