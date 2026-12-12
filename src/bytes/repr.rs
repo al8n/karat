@@ -4,17 +4,19 @@
 use core::{
   cmp::Ordering,
   hash::{Hash, Hasher},
+  hint::black_box,
 };
 
-use super::TryFromSliceError;
+use super::{ParseBytesError, TryFromSliceError};
 use crate::{integer::byte_count, layout::Token};
 
-pub(super) use sealed::{BytesCore, BytesCoreMut, InlineBytesConsts};
+pub(crate) use sealed::BytesCore;
+pub(super) use sealed::{BytesCoreMut, InlineBytesConsts};
 
 mod sealed {
   use core::{cmp::Ordering, hash::Hasher};
 
-  use super::{BytesRepr, TryFromSliceError};
+  use super::{BytesRepr, ParseBytesError, TryFromSliceError};
   use crate::layout::Token;
 
   /// Seals [`BytesRepr`](super::BytesRepr) and provides storage-polymorphic operations on the
@@ -43,6 +45,9 @@ mod sealed {
     /// Returns `true` if every bit is zero.
     fn is_zero(&self, token: Token) -> bool;
 
+    /// Branchless constant-time equality across all words/bytes.
+    fn ct_eq(&self, other: &Self, token: Token) -> bool;
+
     /// Compares two values in big-endian lexicographical order.
     fn compare(&self, other: &Self, token: Token) -> Ordering;
 
@@ -60,6 +65,10 @@ mod sealed {
     /// Reads exact `ceil(bits / 8)` big-endian wire bytes from `src`, rejecting wrong lengths and
     /// non-zero bits at or above `bits`.
     fn try_read_be_bytes(src: &[u8], bits: u32, token: Token) -> Result<Self, TryFromSliceError>;
+
+    /// Parses optional `0x`/`0X` plus exact `2 * ceil(bits / 8)` ASCII hex digits, rejecting
+    /// non-zero bits at or above `bits`.
+    fn try_from_hex_str(src: &str, bits: u32, token: Token) -> Result<Self, ParseBytesError>;
 
     /// Returns canonical big-endian wire byte `index` (`0 <= index < ceil(bits / 8)`, `0` = MSB).
     fn be_byte_at(&self, index: usize, bits: u32, token: Token) -> u8;
@@ -191,12 +200,146 @@ pub(super) const fn copy_len_panic() -> ! {
   panic!("copy_be_bytes_to: destination slice length does not match `BYTES`")
 }
 
+/// Panics when `from_hex_str` receives an invalid hexadecimal string, reporting the caller.
+#[cold]
+#[track_caller]
+pub(crate) const fn hex_str_panic(err: ParseBytesError) -> ! {
+  match err {
+    ParseBytesError::Prefix => panic!("hex string is missing the 0x prefix"),
+    ParseBytesError::Length => panic!("hex string length does not match type width"),
+    ParseBytesError::InvalidDigit => panic!("hex string contains a non-hexadecimal character"),
+    ParseBytesError::Overflow => panic!("hex string sets bits above the bit width of the type"),
+  }
+}
+
+/// Decodes a single ASCII hexadecimal character (`0-9`, `a-f`, `A-F`) into its nibble `0..=15`.
+#[inline]
+pub(crate) const fn decode_hex_nibble(c: u8) -> Option<u8> {
+  match c {
+    b'0'..=b'9' => Some(c - b'0'),
+    b'a'..=b'f' => Some(c - b'a' + 10),
+    b'A'..=b'F' => Some(c - b'A' + 10),
+    _ => None,
+  }
+}
+
+/// Decodes two validated ASCII hexadecimal digits into one byte.
+#[inline(always)]
+const fn decode_hex_byte(hi: u8, lo: u8) -> u8 {
+  let h = match decode_hex_nibble(hi) {
+    Some(v) => v,
+    None => 0,
+  };
+  let l = match decode_hex_nibble(lo) {
+    Some(v) => v,
+    None => 0,
+  };
+  (h << 4) | l
+}
+
+/// Returns the next hexadecimal nibble in `bytes` starting at `i` (skipping `_` separators) and
+/// the index immediately after it.
+#[inline]
+pub(crate) const fn next_hex_nibble(bytes: &[u8], mut i: usize) -> (u8, usize) {
+  while i < bytes.len() {
+    let b = bytes[i];
+    i += 1;
+    if let Some(v) = decode_hex_nibble(b) {
+      return (v, i);
+    }
+  }
+  (0, i)
+}
+
+/// Returns the next byte formed from two hexadecimal nibbles in `bytes` (skipping `_` separators)
+/// and the index immediately after the second nibble.
+#[inline]
+pub(crate) const fn next_hex_byte(bytes: &[u8], i: usize) -> (u8, usize) {
+  let (hi, i) = next_hex_nibble(bytes, i);
+  let (lo, i) = next_hex_nibble(bytes, i);
+  ((hi << 4) | lo, i)
+}
+
+/// Validates a hexadecimal string with optional `0x` or `0X` prefix and exact `2 * ceil(bits / 8)`
+/// ASCII hex digits, checking rules in order: `Length`, `InvalidDigit`, `Overflow`.
+pub(crate) const fn check_hex_str(src: &str, bits: u32) -> Result<&[u8], ParseBytesError> {
+  let digits = match src.as_bytes() {
+    [b'0', b'x' | b'X', rest @ ..] => rest,
+    bytes => bytes,
+  };
+  let expected = 2 * (bits.div_ceil(8) as u64);
+  if (digits.len() as u64) != expected {
+    return Err(ParseBytesError::Length);
+  }
+  let mut i = 0;
+  while i < digits.len() {
+    if decode_hex_nibble(digits[i]).is_none() {
+      return Err(ParseBytesError::InvalidDigit);
+    }
+    i += 1;
+  }
+  if digits.len() >= 2 {
+    let rem = bits % 8;
+    if rem != 0 {
+      let first = decode_hex_byte(digits[0], digits[1]);
+      if (first >> rem) != 0 {
+        return Err(ParseBytesError::Overflow);
+      }
+    }
+  }
+  Ok(digits)
+}
+
 /// Generates `const fn` core helpers plus `BytesRepr`, `BytesReprMut`, `InlineBytesRepr`,
 /// `BytesCore`, `BytesCoreMut`, and `InlineBytesConsts` for each native unsigned integer.
 macro_rules! native_bytes_repr {
   ($($native:ident => $mod_name:ident),+ $(,)?) => {$(
-    pub(super) mod $mod_name {
+    pub(crate) mod $mod_name {
       use super::*;
+
+      #[inline(always)]
+      pub(crate) const fn ct_eq(a: $native, b: $native) -> bool {
+        black_box(a ^ b) == 0
+      }
+
+      #[inline]
+      pub(crate) const fn from_hex_digits(digits: &[u8]) -> $native {
+        let mut out: $native = 0;
+        let mut i = 0;
+        while i < digits.len() {
+          let nibble = match decode_hex_nibble(digits[i]) {
+            Some(v) => v as $native,
+            None => 0,
+          };
+          out = (out << 4) | nibble;
+          i += 1;
+        }
+        out
+      }
+
+      #[inline]
+      pub(crate) const fn from_hex_digits_sep(digits: &[u8]) -> $native {
+        let mut out: $native = 0;
+        let mut i = 0;
+        while i < digits.len() {
+          if let Some(v) = decode_hex_nibble(digits[i]) {
+            out = (out << 4) | (v as $native);
+          }
+          i += 1;
+        }
+        out
+      }
+
+      #[inline]
+      pub(crate) const fn try_from_hex_str(
+        src: &str,
+        bits: u32,
+      ) -> Result<$native, ParseBytesError> {
+        match check_hex_str(src, bits) {
+          Ok(digits) => Ok(from_hex_digits(digits)),
+          Err(err) => Err(err),
+        }
+      }
 
       #[inline(always)]
       pub(in crate::bytes) const fn low_mask(bits: u32) -> $native {
@@ -340,6 +483,11 @@ macro_rules! native_bytes_repr {
         }
 
         #[inline(always)]
+        fn ct_eq(&self, other: &Self, _: Token) -> bool {
+          ct_eq(*self, *other)
+        }
+
+        #[inline(always)]
         fn compare(&self, other: &Self, _: Token) -> Ordering {
           self.cmp(other)
         }
@@ -364,6 +512,11 @@ macro_rules! native_bytes_repr {
         #[inline]
         fn try_read_be_bytes(src: &[u8], bits: u32, _: Token) -> Result<Self, TryFromSliceError> {
           try_read_be_bytes_slice(src, bits)
+        }
+
+        #[inline]
+        fn try_from_hex_str(src: &str, bits: u32, _: Token) -> Result<Self, ParseBytesError> {
+          try_from_hex_str(src, bits)
         }
 
         #[inline]
@@ -574,7 +727,7 @@ native_bytes_repr!(
 /// `[$limb; N]`.
 macro_rules! array_bytes_repr {
   ($($limb:ident => $mod_name:ident, $hash_kind:ident, $word_kind:ident);+ $(;)?) => {$(
-    pub(super) mod $mod_name {
+    pub(crate) mod $mod_name {
       use super::*;
 
       const WORD_BITS: u32 = <$limb>::BITS;
@@ -582,6 +735,109 @@ macro_rules! array_bytes_repr {
 
       array_bytes_repr!(@byte_pos $hash_kind);
       array_bytes_repr!(@hash_helpers $limb, $hash_kind);
+
+      #[inline]
+      pub(crate) const fn ct_eq<const N: usize>(a: &[$limb; N], b: &[$limb; N]) -> bool {
+        let mut diff: $limb = 0;
+        let mut i = 0;
+        while i < N {
+          diff |= a[i] ^ b[i];
+          i += 1;
+        }
+        black_box(diff) == 0
+      }
+
+      #[inline]
+      pub(crate) const fn xor<const N: usize>(a: &[$limb; N], b: &[$limb; N]) -> [$limb; N] {
+        let mut out = [0; N];
+        let mut i = 0;
+        while i < N {
+          out[i] = a[i] ^ b[i];
+          i += 1;
+        }
+        out
+      }
+
+      #[inline]
+      pub(crate) const fn from_hex_digits<const N: usize>(digits: &[u8]) -> [$limb; N] {
+        let mut out = [0; N];
+        let bytes = digits.len() / 2;
+        if bytes == 0 {
+          return out;
+        }
+        let skip = N * WORD_BYTES - bytes;
+        let (first_w, first_b) = word_and_byte(skip);
+        let mut pos = 0usize;
+        let mut first_buf = [0u8; WORD_BYTES];
+        let mut b = first_b;
+        while b < WORD_BYTES {
+          first_buf[b] = decode_hex_byte(digits[pos], digits[pos + 1]);
+          pos += 2;
+          b += 1;
+        }
+        out[first_w] = <$limb>::from_be_bytes(first_buf);
+        let mut w = first_w + 1;
+        while w < N {
+          let mut buf = [0u8; WORD_BYTES];
+          let mut j = 0;
+          while j < WORD_BYTES {
+            buf[j] = decode_hex_byte(digits[pos], digits[pos + 1]);
+            pos += 2;
+            j += 1;
+          }
+          out[w] = <$limb>::from_be_bytes(buf);
+          w += 1;
+        }
+        out
+      }
+
+      #[inline]
+      pub(crate) const fn from_hex_digits_sep<const N: usize>(
+        digits: &[u8],
+        bytes: usize,
+      ) -> [$limb; N] {
+        let mut out = [0; N];
+        if bytes == 0 {
+          return out;
+        }
+        let skip = N * WORD_BYTES - bytes;
+        let (first_w, first_b) = word_and_byte(skip);
+        let mut pos = 0usize;
+        let mut first_buf = [0u8; WORD_BYTES];
+        let mut b = first_b;
+        while b < WORD_BYTES {
+          let (byte, next) = next_hex_byte(digits, pos);
+          first_buf[b] = byte;
+          pos = next;
+          b += 1;
+        }
+        out[first_w] = <$limb>::from_be_bytes(first_buf);
+        let mut w = first_w + 1;
+        while w < N {
+          let mut buf = [0u8; WORD_BYTES];
+          let mut j = 0;
+          while j < WORD_BYTES {
+            let (byte, next) = next_hex_byte(digits, pos);
+            buf[j] = byte;
+            pos = next;
+            j += 1;
+          }
+          out[w] = <$limb>::from_be_bytes(buf);
+          w += 1;
+        }
+        out
+      }
+
+      #[inline]
+      pub(crate) const fn try_from_hex_str<const N: usize>(
+        src: &str,
+        bits: u32,
+      ) -> Result<[$limb; N], ParseBytesError> {
+        match check_hex_str(src, bits) {
+          Ok(digits) => Ok(from_hex_digits(digits)),
+          Err(err) => Err(err),
+        }
+      }
 
       #[inline]
       pub(in crate::bytes) const fn is_zero<const N: usize>(words: &[$limb; N]) -> bool {
@@ -841,6 +1097,11 @@ macro_rules! array_bytes_repr {
         }
 
         #[inline]
+        fn ct_eq(&self, other: &Self, _: Token) -> bool {
+          ct_eq(self, other)
+        }
+
+        #[inline]
         fn compare(&self, other: &Self, _: Token) -> Ordering {
           self.cmp(other)
         }
@@ -860,6 +1121,11 @@ macro_rules! array_bytes_repr {
         #[inline]
         fn try_read_be_bytes(src: &[u8], bits: u32, _: Token) -> Result<Self, TryFromSliceError> {
           try_read_be_bytes_slice(src, bits)
+        }
+
+        #[inline]
+        fn try_from_hex_str(src: &str, bits: u32, _: Token) -> Result<Self, ParseBytesError> {
+          try_from_hex_str(src, bits)
         }
 
         #[inline]

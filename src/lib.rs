@@ -502,15 +502,21 @@
 //! bit width `Bits` (`0..=65536` with the optimal default storage from [`ByteWidth`], plus
 //! byte-count aliases [`FixedBytesN<N>`](FixedBytesN) and [`FixedBytesArray<N>`](FixedBytesArray)
 //! via [`ByteCount`] and uppercase aliases [`B8`] through [`B2048`], omitting `B0` and `B1` so
-//! `typenum::B0` and `typenum::B1` never collide). Native registers (`u8` to `u128`) back `1..=128`
-//! bits, MSB-first `[u64; Bits / 64]` backs 64-bit multiples above 128 bits, and wire-order
-//! `[u8; ceil(Bits / 8)]` (`align = 1`, zero padding) backs non-64-bit multiples up to 8192 bits,
-//! with selectable native, array, and heap (`Box`, `Rc`, `Arc`, `triomphe::Arc`) storages.
-//! Bitwise operators, logical shifts, concatenation, splitting, zero-padding, lossless `0x`
-//! fixed-width hex formatting and strict `FromStr` parsing ([`ParseBytesError`]), exact-length
-//! slice conversion ([`TryFromSliceError`]), explicit big-endian conversions with [`Uint`] and
-//! [`FixedBits`], and `Deref`/`DerefMut` on filled `[u8; N]` storages ([`FillsBytes`]) all keep
-//! unused bits above `Bits` canonically zero.
+//! `typenum::B0` and `typenum::B1` never collide), and [`FixedHash<Bits, Repr>`](FixedHash) wraps
+//! it with `#[repr(transparent)]` for strongly typed digests, addresses, keys, signatures, and
+//! Kademlia DHT identifiers (with aliases [`H1`] through [`H2048`], [`HashBytes<N>`](HashBytes),
+//! [`HashBytesArray<N>`](HashBytesArray), and curated domain aliases in [`web3`]). Native
+//! registers (`u8` to `u128`) back `1..=128` bits, MSB-first `[u64; Bits / 64]` backs 64-bit
+//! multiples above 128 bits, and wire-order `[u8; ceil(Bits / 8)]` (`align = 1`, zero padding)
+//! backs non-64-bit multiples up to 8192 bits, with selectable native, array, and heap (`Box`,
+//! `Rc`, `Arc`, `triomphe::Arc`) storages. Bitwise operators, logical shifts, concatenation,
+//! splitting, zero-padding, constant-time equality (`ct_eq`), `into_option`, Kademlia
+//! `xor_distance` and `common_prefix_len`, lossless `0x` fixed-width hex formatting, explicit
+//! zero-allocation abbreviated formatting ([`Abbr`]), strict `FromStr` parsing
+//! ([`ParseBytesError`]), `const fn try_from_hex_str` / `from_hex_str`, compile-time [`b!`] and
+//! [`h!`] literals, exact-length slice conversion ([`TryFromSliceError`]), explicit big-endian
+//! conversions with [`Uint`] and [`FixedBits`], and `Deref`/`DerefMut` on filled `[u8; N]`
+//! storages ([`FillsBytes`]) all keep unused bits above `Bits` canonically zero.
 //!
 //! # Working space
 //!
@@ -763,6 +769,7 @@ pub use decimal::{
   DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError,
   ParseErrorKind, QuantizeError, Scaled, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
 };
+pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};
 pub use integer::{
   ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
   ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FieldOf, FixedBits, FixedInteger, FixedNonZero,
@@ -887,6 +894,7 @@ mod arbitrary;
 mod bytes;
 mod decimal;
 mod format;
+mod hash;
 mod int;
 mod integer;
 mod layout;
@@ -902,21 +910,24 @@ mod sample;
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
 mod view;
+pub mod web3;
 mod width;
 
-/// The items that the expansions of [`dec!`] and [`n!`] name from the crate that calls them. They
-/// are not part of the API, and may change in any release.
+/// The items that the expansions of [`dec!`], [`n!`], [`b!`] and [`h!`] name from the crate that
+/// calls them. They are not part of the API, and may change in any release.
 #[doc(hidden)]
 pub mod __private {
   pub use core::{concat, primitive::str, stringify};
 
   pub use crate::{
+    bytes::{BytesLiteral, HashLiteral},
     decimal::{DecimalLiteral, LiteralText},
     integer::IntegerLiteral,
   };
 
-  /// A value of type `T`. The expansions of `dec!` and `n!` with `as Type` give their value the
-  /// type through this struct, outside the block whose items would shadow a name in the type.
+  /// A value of type `T`. The expansions of `dec!`, `n!`, `b!` and `h!` with `as Type` give their
+  /// value the type through this struct, outside the block whose items would shadow a name in the
+  /// type.
   pub struct Typed<T> {
     /// The value.
     pub value: T,

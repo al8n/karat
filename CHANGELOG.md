@@ -885,6 +885,30 @@ FEATURES
     `left_padding_from`, `right_padding_from`, `repeat_byte`, `as_bytes`, `as_words`,
     `to_be_bytes`, `from_be_bytes`, `checked_from_be_bytes`, `try_from_slice`, `copy_be_bytes_to`,
     `try_copy_be_bytes_to`, `to_vec`, explicit big-endian conversions `to_uint_be` / `from_uint_be`
-    and `to_fixed_bits_be` / `from_fixed_bits_be`, lossless `0x` fixed-width hex `Display` /
-    `Debug` / `LowerHex` / `UpperHex` / `FromStr`, and `#[non_exhaustive]` `IsVariant` errors
-    `ParseBytesError` and `TryFromSliceError`.
+    and `to_fixed_bits_be` / `from_fixed_bits_be`, `into_option`, branchless constant-time
+    equality `ct_eq`, `const fn try_from_hex_str` / `from_hex_str`, compile-time `b!` literals,
+    lossless `0x` fixed-width hex `Display` / `Debug` / `LowerHex` / `UpperHex` / `FromStr`,
+    explicit zero-allocation abbreviated formatting `.abbr()` / `.abbr_bytes::<HEAD, TAIL>()`
+    (`Abbr`), and `#[non_exhaustive]` `IsVariant` errors `ParseBytesError` and
+    `TryFromSliceError`.
+- `FixedHash<Bits, Repr>`: `#[repr(transparent)]` strong-typed cryptographic hash, digest,
+  address, key, signature, and Kademlia DHT identifier wrapper over `FixedBytes<Bits, Repr>` (with
+  zero trait bounds on the struct definition, optimal default inline storage `<Bits as
+  ByteWidth>::Repr`, and selectable native, array, and heap `Box` / `Rc` / `Arc` / `triomphe::Arc`
+  storages):
+  - Twenty-five uppercase aliases `H1` through `H2048`, plus byte-count aliases
+    `HashBytes<const N: usize>` (`HashBytes<20>` identical to `H160` and `HashBytes<32>` identical
+    to `H256`) and `HashBytesArray<const N: usize>`.
+  - Explicit `const fn` bridges `from_fixed_bytes`, `as_fixed_bytes`, `as_fixed_bytes_mut`,
+    `into_fixed_bytes`, bidirectional `From` and `Borrow`/`AsRef` with `FixedBytes`, explicit
+    big-endian `Uint` / `FixedBits` conversions, `FillsBytes`-gated `Deref` / `DerefMut` /
+    `Borrow` / `BorrowMut` / `AsMut` / `From<[u8; N]>` / heap pointer `From`, `FixedByteSeq` /
+    `ConstFixedByteSeq`, bitwise and logical shift operators with in-place `Box` reuse,
+    `into_option`, branchless `ct_eq`, Kademlia `xor_distance` and allocation-free
+    `common_prefix_len`, `const fn try_from_hex_str` / `from_hex_str`, compile-time `h!` literals,
+    lossless `Display` / `Debug` / `LowerHex` / `UpperHex` / `FromStr`, and explicit
+    zero-allocation `.abbr()` / `.abbr_bytes::<HEAD, TAIL>()` (`Abbr`).
+- `pub mod web3`: unconditional zero-dependency curated domain aliases (`Address`, `TxHash`,
+  `BlockHash`, `StorageKey`, `Selector`, `BlockNonce`, `Bloom`, `BoxedBloom` under `std`/`alloc`,
+  `CompressedPubkey`, `EthSignature`, `Pubkey`, `Signature`, `U256`, `I256`) and macro/type
+  re-exports (`b!`, `h!`, `n!`, `dec!`, `FixedBytes`, `FixedHash`, `FixedBytesN`, `HashBytes`).

@@ -1,5 +1,5 @@
-//! Aliases of [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`] and [`FixedBytes`]
-//! for common widths.
+//! Aliases of [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`], [`FixedBytes`]
+//! and [`FixedHash`] for common widths.
 //!
 //! An integer alias is named after its sign and width, as the primitive integers are: `uN` is
 //! `Uint<UN>` and `iN` is `Int<UN>`, an integer of `N` bits in its default storage. `u0` to
@@ -43,19 +43,24 @@
 //! collides with [`typenum::B0`] and [`typenum::B1`]; zero-bit and one-bit byte sequences are
 //! spelled `FixedBytes<U0>` and `FixedBytes<U1>`.
 //!
+//! [`FixedHash`] has twenty-five uppercase aliases in the optimal default storage of each width:
+//! [`H1`], [`H8`], [`H16`], [`H20`], [`H24`], [`H32`], [`H40`], [`H48`], [`H56`], [`H64`],
+//! [`H96`], [`H128`], [`H160`], [`H192`], [`H224`], [`H256`], [`H264`], [`H320`], [`H384`],
+//! [`H448`], [`H512`], [`H520`], [`H768`], [`H1024`] and [`H2048`].
+//!
 //! The crate root re-exports every alias, so `numo::u7` and `numo::aliases::u7` are the same type,
 //! and so are `numo::NonZeroU7`, `numo::aliases::NonZeroU7`, `numo::b256`, `numo::aliases::b256`,
-//! `numo::B256` and `numo::aliases::B256`.
+//! `numo::B256`, `numo::aliases::B256`, `numo::H256` and `numo::aliases::H256`.
 
 // The aliases follow the names of the primitive integers.
 #![allow(non_camel_case_types)]
 
 use typenum::{
-  U, U0, U1, U8, U16, U24, U32, U40, U48, U56, U64, U72, U80, U88, U96, U104, U112, U120, U128,
-  U160, U192, U224, U256, U264, U320, U384, U448, U512, U520, U768, U1024, U2048, U4096,
+  U, U0, U1, U8, U16, U20, U24, U32, U40, U48, U56, U64, U72, U80, U88, U96, U104, U112, U120,
+  U128, U160, U192, U224, U256, U264, U320, U384, U448, U512, U520, U768, U1024, U2048, U4096,
 };
 
-use crate::{FixedBits, FixedBytes, Int, NonZeroInt, NonZeroUint, Uint};
+use crate::{FixedBits, FixedBytes, FixedHash, Int, NonZeroInt, NonZeroUint, Uint};
 
 /// Passes the aliases of the native storages to `$callback`. Each row is a sign, a native integer
 /// and the aliases that it stores, written `name nonzero_name = bits`: the integer alias and the
@@ -1325,6 +1330,81 @@ pub type B1024 = FixedBytes<U1024, [u64; 16]>;
 
 /// A 2048-bit (256-byte) big-endian byte sequence, stored in `[u64; 32]`.
 pub type B2048 = FixedBytes<U2048, [u64; 32]>;
+
+/// A 1-bit fixed hash, stored in a `u8`.
+pub type H1 = FixedHash<U1, u8>;
+
+/// An 8-bit (1-byte) fixed hash, stored in a `u8`.
+pub type H8 = FixedHash<U8, u8>;
+
+/// A 16-bit (2-byte) fixed hash, stored in a `u16`.
+pub type H16 = FixedHash<U16, u16>;
+
+/// A 20-bit (3-byte) compact fixed hash, stored in a `u32`.
+pub type H20 = FixedHash<U20, u32>;
+
+/// A 24-bit (3-byte) fixed hash, stored in a `u32`.
+pub type H24 = FixedHash<U24, u32>;
+
+/// A 32-bit (4-byte) fixed hash, stored in a `u32`.
+pub type H32 = FixedHash<U32, u32>;
+
+/// A 40-bit (5-byte) fixed hash, stored in a `u64`.
+pub type H40 = FixedHash<U40, u64>;
+
+/// A 48-bit (6-byte) fixed hash, stored in a `u64`.
+pub type H48 = FixedHash<U48, u64>;
+
+/// A 56-bit (7-byte) fixed hash, stored in a `u64`.
+pub type H56 = FixedHash<U56, u64>;
+
+/// A 64-bit (8-byte) fixed hash, stored in a `u64`.
+pub type H64 = FixedHash<U64, u64>;
+
+/// A 96-bit (12-byte) fixed hash, stored in a `u128`.
+pub type H96 = FixedHash<U96, u128>;
+
+/// A 128-bit (16-byte) fixed hash, stored in a `u128`.
+pub type H128 = FixedHash<U128, u128>;
+
+/// A 160-bit (20-byte) fixed hash, stored in `[u8; 20]` (`align = 1`, zero padding).
+pub type H160 = FixedHash<U160, [u8; 20]>;
+
+/// A 192-bit (24-byte) fixed hash, stored in `[u64; 3]`.
+pub type H192 = FixedHash<U192, [u64; 3]>;
+
+/// A 224-bit (28-byte) fixed hash, stored in `[u8; 28]` (`align = 1`, zero padding).
+pub type H224 = FixedHash<U224, [u8; 28]>;
+
+/// A 256-bit (32-byte) fixed hash, stored in `[u64; 4]`.
+pub type H256 = FixedHash<U256, [u64; 4]>;
+
+/// A 264-bit (33-byte) fixed hash, stored in `[u8; 33]` (`align = 1`, zero padding).
+pub type H264 = FixedHash<U264, [u8; 33]>;
+
+/// A 320-bit (40-byte) fixed hash, stored in `[u64; 5]`.
+pub type H320 = FixedHash<U320, [u64; 5]>;
+
+/// A 384-bit (48-byte) fixed hash, stored in `[u64; 6]`.
+pub type H384 = FixedHash<U384, [u64; 6]>;
+
+/// A 448-bit (56-byte) fixed hash, stored in `[u64; 7]`.
+pub type H448 = FixedHash<U448, [u64; 7]>;
+
+/// A 512-bit (64-byte) fixed hash, stored in `[u64; 8]`.
+pub type H512 = FixedHash<U512, [u64; 8]>;
+
+/// A 520-bit (65-byte) fixed hash, stored in `[u8; 65]` (`align = 1`, zero padding).
+pub type H520 = FixedHash<U520, [u8; 65]>;
+
+/// A 768-bit (96-byte) fixed hash, stored in `[u64; 12]`.
+pub type H768 = FixedHash<U768, [u64; 12]>;
+
+/// A 1024-bit (128-byte) fixed hash, stored in `[u64; 16]`.
+pub type H1024 = FixedHash<U1024, [u64; 16]>;
+
+/// A 2048-bit (256-byte) fixed hash, stored in `[u64; 32]`.
+pub type H2048 = FixedHash<U2048, [u64; 32]>;
 
 #[cfg(test)]
 mod tests;

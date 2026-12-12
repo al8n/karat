@@ -3886,3 +3886,272 @@ mod fixed_bytes {
   #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
   shared_fixed_bytes!(triomphe_arc, TriompheArc);
 }
+
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+mod fixed_hash {
+  use core::{fmt::Write as _, hint::black_box};
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  use std::rc::Rc;
+  #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+  use std::sync::Arc;
+
+  use numo::{
+    FixedHash,
+    typenum::{U130, U256},
+  };
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  use triomphe::Arc as TriompheArc;
+
+  use super::*;
+
+  const RAW_A: [u8; 32] = [
+    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10,
+    0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00,
+  ];
+  const RAW_B: [u8; 32] = [
+    0x80, 0x70, 0x60, 0x50, 0x40, 0x30, 0x20, 0x10, 0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a, 0x69, 0x78,
+    0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99,
+  ];
+  const HEX_A: &str = "0x0123456789abcdeffedcba9876543210112233445566778899aabbccddeeff00";
+  const HEX_BAD_DIGIT: &str = "0x0123456789abcdeffedcba9876543210112233445566778899aabbccddeeff0g";
+  const HEX_OVERFLOW_130: &str = "0x0400000000000000000000000000000000";
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  mod boxed {
+    use numo::{
+      FixedByteSeq, FixedBytes, H256,
+      typenum::{U0, U128, U160},
+      web3::BoxedBloom,
+    };
+
+    use super::*;
+
+    const HEX_A_BARE: &str = "0123456789abcdeffedcba9876543210112233445566778899aabbccddeeff00";
+    const OK_130: [u8; 17] = [
+      0x03, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee,
+      0xff, 0x42,
+    ];
+    const BAD_130: [u8; 17] = [
+      0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00,
+    ];
+
+    type BoxH256 = FixedHash<U256, Box<[u64; 4]>>;
+    type BoxH160 = FixedHash<U160, Box<[u8; 20]>>;
+    type BoxH130 = FixedHash<U130, Box<[u8; 17]>>;
+    type BoxH0 = FixedHash<U0, Box<[u8; 0]>>;
+
+    fn pair() -> (BoxH256, BoxH256) {
+      (
+        black_box(BoxH256::from_be_bytes(RAW_A)),
+        black_box(BoxH256::from_be_bytes(RAW_B)),
+      )
+    }
+
+    #[test]
+    fn construction_and_errors() {
+      allocates!(1, 0; BoxH256::zero());
+      allocates!(1, 0; BoxH256::default());
+      allocates!(1, 0; <BoxH256 as FixedByteSeq>::zero());
+      allocates!(0, 0; BoxH0::zero());
+      allocates!(0, 0; BoxH0::zero().to_vec());
+
+      allocates!(1, 0; BoxH256::repeat_byte(0xaa));
+      allocates!(1, 0; BoxH256::from_be_bytes(black_box(RAW_A)));
+      assert!(allocates!(1, 0; BoxH130::checked_from_be_bytes(black_box(OK_130))).is_some());
+      assert!(allocates!(0, 0; BoxH130::checked_from_be_bytes(black_box(BAD_130))).is_none());
+
+      assert!(allocates!(1, 0; BoxH130::try_from_slice(black_box(&OK_130))).is_ok());
+      assert!(allocates!(0, 0; BoxH130::try_from_slice(black_box(&[0u8; 16]))).is_err());
+      assert!(allocates!(0, 0; BoxH130::try_from_slice(black_box(&BAD_130))).is_err());
+
+      assert!(allocates!(1, 0; BoxH256::left_padding_from(black_box(&[1, 2, 3, 4]))).is_some());
+      assert!(allocates!(0, 0; BoxH256::left_padding_from(black_box(&[0u8; 33]))).is_none());
+      assert!(allocates!(1, 0; BoxH256::right_padding_from(black_box(&[1, 2, 3, 4]))).is_some());
+      assert!(allocates!(0, 0; BoxH256::right_padding_from(black_box(&[0u8; 33]))).is_none());
+
+      // Strict FromStr and optional-prefix try_from_hex_str / from_hex_str.
+      assert!(allocates!(1, 0; black_box(HEX_A).parse::<BoxH256>()).is_ok());
+      assert!(allocates!(0, 0; black_box("deadbeef").parse::<BoxH256>()).is_err());
+      assert!(allocates!(0, 0; black_box(HEX_BAD_DIGIT).parse::<BoxH256>()).is_err());
+      assert!(allocates!(0, 0; black_box(HEX_OVERFLOW_130).parse::<BoxH130>()).is_err());
+
+      assert!(allocates!(1, 0; BoxH256::try_from_hex_str(black_box(HEX_A))).is_ok());
+      assert!(allocates!(1, 0; BoxH256::try_from_hex_str(black_box(HEX_A_BARE))).is_ok());
+      allocates!(1, 0; BoxH256::from_hex_str(black_box(HEX_A)));
+      assert!(allocates!(0, 0; BoxH256::try_from_hex_str(black_box("0x00"))).is_err());
+      assert!(allocates!(0, 0; BoxH256::try_from_hex_str(black_box(HEX_BAD_DIGIT))).is_err());
+      assert!(allocates!(0, 0; BoxH130::try_from_hex_str(black_box(HEX_OVERFLOW_130))).is_err());
+
+      // BoxedBloom allocation and in-place reuse.
+      let mut bloom = allocates!(1, 0; BoxedBloom::zero());
+      let bloom_other = allocates!(1, 0; BoxedBloom::repeat_byte(0x0f));
+      let addr_bloom = std::ptr::from_ref(bloom.as_words());
+      allocates!(0, 0; bloom |= &bloom_other);
+      assert_eq!(std::ptr::from_ref(bloom.as_words()), addr_bloom);
+    }
+
+    #[test]
+    fn operators_kademlia_abbr_and_reuse() {
+      let (a, b) = pair();
+      allocates!(1, 0; &a & &b);
+      allocates!(1, 0; &a | &b);
+      allocates!(1, 0; &a ^ &b);
+      allocates!(1, 0; !&a);
+      allocates!(1, 0; &a << 7u32);
+      allocates!(1, 0; &a >> 7u32);
+      allocates!(1, 0; a.xor_distance(&b));
+      allocates!(0, 0; a.common_prefix_len(&b));
+      allocates!(0, 0; a.ct_eq(&b));
+
+      // `into_option` moves without allocating (dropping on zero).
+      let (nz, _) = pair();
+      let addr_nz = std::ptr::from_ref(nz.as_words());
+      let kept = allocates!(0, 0; nz.into_option()).unwrap();
+      assert_eq!(std::ptr::from_ref(kept.as_words()), addr_nz);
+      let z = BoxH256::zero();
+      assert!(allocates!(0, 1; z.into_option()).is_none());
+
+      // Owned operators reuse Box in place.
+      let (a, b) = pair();
+      let addr_a = std::ptr::from_ref(a.as_words());
+      let res = allocates!(0, 1; a ^ b);
+      assert_eq!(std::ptr::from_ref(res.as_words()), addr_a);
+
+      let (a, b) = pair();
+      let addr_a = std::ptr::from_ref(a.as_words());
+      let res = allocates!(0, 0; a & &b);
+      assert_eq!(std::ptr::from_ref(res.as_words()), addr_a);
+
+      let (a, b) = pair();
+      let addr_b = std::ptr::from_ref(b.as_words());
+      let res = allocates!(0, 0; &a | b);
+      assert_eq!(std::ptr::from_ref(res.as_words()), addr_b);
+
+      let (a, _) = pair();
+      let addr_a = std::ptr::from_ref(a.as_words());
+      let res = allocates!(0, 0; !a);
+      assert_eq!(std::ptr::from_ref(res.as_words()), addr_a);
+
+      let (a, _) = pair();
+      let addr_a = std::ptr::from_ref(a.as_words());
+      let res = allocates!(0, 0; a << 5u32);
+      assert_eq!(std::ptr::from_ref(res.as_words()), addr_a);
+
+      let (mut a, b) = pair();
+      let addr_a = std::ptr::from_ref(a.as_words());
+      allocates!(0, 0; a &= &b);
+      allocates!(0, 0; a |= &b);
+      allocates!(0, 0; a ^= &b);
+      allocates!(0, 0; a <<= 3u32);
+      allocates!(0, 0; a >>= 3u32);
+      allocates!(0, 0; a.set_bit(10, true));
+      allocates!(0, 0; a.clone_from(&b));
+      assert_eq!(std::ptr::from_ref(a.as_words()), addr_a);
+
+      // Zero-copy pointer and FixedBytes bridges.
+      let ptr = black_box(Box::new([1u64, 2, 3, 4]));
+      let addr = std::ptr::from_ref(&*ptr);
+      let h = allocates!(0, 0; BoxH256::from(ptr));
+      let fb: FixedBytes<U256, Box<[u64; 4]>> = allocates!(0, 0; h.into_fixed_bytes());
+      let h = allocates!(0, 0; BoxH256::from_fixed_bytes(fb));
+      let ptr = allocates!(0, 0; Box::<[u64; 4]>::from(h));
+      assert_eq!(std::ptr::from_ref(&*ptr), addr);
+
+      let ptr20 = black_box(Box::new([0x33u8; 20]));
+      let addr20 = std::ptr::from_ref(&*ptr20);
+      let h20 = allocates!(0, 0; BoxH160::from(ptr20));
+      let ptr20 = allocates!(0, 0; Box::<[u8; 20]>::from(h20));
+      assert_eq!(std::ptr::from_ref(&*ptr20), addr20);
+
+      // Zero-allocation .abbr() and .abbr_bytes() formatting into a pre-sized buffer.
+      let (a, _) = pair();
+      let mut out = String::with_capacity(64);
+      allocates!(0, 0; write!(&mut out, "{}", a.abbr()).unwrap());
+      assert_eq!(out, "0x01234567..ddeeff00");
+      out.clear();
+      allocates!(0, 0; write!(&mut out, "{:_>24}", a.abbr_bytes::<2, 2>()).unwrap());
+      assert_eq!(out, "____________0x0123..ff00");
+
+      // Split/concat/uint/bits queries allocate nothing on stack results.
+      allocates!(0, 0; a.split::<U128, U128>());
+      allocates!(0, 0; a.split_at::<U128>());
+      allocates!(0, 0; a.concat(&b));
+      allocates!(0, 0; a.to_uint_be());
+      allocates!(0, 0; a.to_fixed_bits_be());
+
+      let inline = black_box(H256::from_be_bytes(RAW_A));
+      let (inline_text, expected) = counted(|| inline.to_string());
+      let (boxed_text, counts) = counted(|| a.to_string());
+      assert_eq!((boxed_text, counts), (inline_text, expected));
+    }
+  }
+
+  macro_rules! shared_fixed_hash {
+    ($module:ident, $pointer:ident) => {
+      mod $module {
+        use super::*;
+
+        type SharedH256 = FixedHash<U256, $pointer<[u64; 4]>>;
+        type SharedH130 = FixedHash<U130, $pointer<[u8; 17]>>;
+
+        fn pair() -> (SharedH256, SharedH256) {
+          (
+            black_box(SharedH256::from_be_bytes(RAW_A)),
+            black_box(SharedH256::from_be_bytes(RAW_B)),
+          )
+        }
+
+        #[test]
+        fn construction_sharing_and_queries() {
+          allocates!(1, 0; SharedH256::zero());
+          assert!(allocates!(1, 0; SharedH256::try_from_hex_str(black_box(HEX_A))).is_ok());
+          assert!(
+            allocates!(0, 0; SharedH256::try_from_hex_str(black_box(HEX_BAD_DIGIT))).is_err()
+          );
+          assert!(
+            allocates!(0, 0; SharedH130::try_from_hex_str(black_box(HEX_OVERFLOW_130))).is_err()
+          );
+
+          let (a, b) = pair();
+          let addr_a = std::ptr::from_ref(a.as_words());
+          let cloned = allocates!(0, 0; a.clone());
+          assert_eq!(std::ptr::from_ref(cloned.as_words()), addr_a);
+
+          allocates!(1, 0; a.xor_distance(&b));
+          allocates!(0, 0; a.common_prefix_len(&b));
+          allocates!(0, 0; a.ct_eq(&b));
+
+          let z = SharedH256::zero();
+          assert!(allocates!(0, 1; z.into_option()).is_none());
+          let keep = a.clone();
+          let kept = allocates!(0, 0; keep.into_option()).unwrap();
+          assert_eq!(std::ptr::from_ref(kept.as_words()), addr_a);
+
+          let ptr = black_box($pointer::new([1u64, 2, 3, 4]));
+          let addr = std::ptr::from_ref(&*ptr);
+          let h = allocates!(0, 0; SharedH256::from(ptr));
+          let ptr = allocates!(0, 0; $pointer::<[u64; 4]>::from(h));
+          assert_eq!(std::ptr::from_ref(&*ptr), addr);
+
+          let mut out = String::with_capacity(64);
+          allocates!(0, 0; write!(&mut out, "{}", a.abbr()).unwrap());
+          assert_eq!(out, "0x01234567..ddeeff00");
+        }
+      }
+    };
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  shared_fixed_hash!(rc, Rc);
+
+  #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+  shared_fixed_hash!(arc, Arc);
+
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  shared_fixed_hash!(triomphe_arc, TriompheArc);
+}

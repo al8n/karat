@@ -299,6 +299,17 @@ pub(crate) fn write_fixed_hex_digits(
   Ok(())
 }
 
+/// Writes `prefix` and a body of `len` bytes padded to the width, fill and alignment of `f`,
+/// ignoring sign and zero-padding flags.
+pub(crate) fn pad_fixed(
+  f: &mut Formatter<'_>,
+  prefix: &str,
+  len: usize,
+  body: impl FnOnce(&mut Formatter<'_>) -> fmt::Result,
+) -> fmt::Result {
+  pad_with(f, None, prefix, false, len, body)
+}
+
 /// Writes the fixed-width hexadecimal digits of `bits` bits, preceded by `"0x"` when `prefix` is
 /// `true`, in uppercase if `upper`, padded to the width, fill and alignment of `f` (ignoring
 /// precision and the `+` and `0` flags, since the digits already have fixed width).
@@ -313,7 +324,7 @@ pub(crate) fn write_fixed_hex(
   // A count beyond `usize` exceeds every width, so the saturated length pads nothing either.
   let len = usize::try_from(count).unwrap_or(usize::MAX);
   let prefix = if prefix { "0x" } else { "" };
-  pad_with(f, None, prefix, false, len, |f| {
+  pad_fixed(f, prefix, len, |f| {
     write_fixed_hex_digits(bits, upper, word, f)
   })
 }
