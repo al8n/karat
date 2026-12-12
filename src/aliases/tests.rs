@@ -292,3 +292,65 @@ fn fixed_bits_aliases() {
     b4096: U4096, 4096, 512, [u64; 64];
   );
 }
+
+/// The twenty-nine [`FixedBytes`] aliases `B8` to `B2048`: each matches `FixedBytes<U*>`,
+/// `FixedBytes<U*, Repr>`, and `FixedBytesN<BYTES>`, while `B0` and `B1` are omitted so
+/// `typenum::B0` and `typenum::B1` never collide under glob imports.
+#[test]
+fn fixed_bytes_aliases() {
+  use crate::FixedBytesN;
+
+  macro_rules! check_bytes_alias {
+    ($($alias:ident: $width:ty, $bits:literal, $bytes:literal, $storage:ty);+ $(;)?) => {$({
+      assert_eq!(TypeId::of::<$alias>(), TypeId::of::<FixedBytes<$width>>());
+      assert_eq!(TypeId::of::<$alias>(), TypeId::of::<FixedBytes<$width, $storage>>());
+      assert_eq!(TypeId::of::<$alias>(), TypeId::of::<FixedBytesN<$bytes>>());
+      assert_eq!(<$alias>::BITS, $bits);
+      assert_eq!(<$alias>::BYTES, $bytes);
+      assert_eq!(size_of::<$alias>(), size_of::<$storage>());
+      assert_eq!(align_of::<$alias>(), align_of::<$storage>());
+      const ZERO: $alias = <$alias>::ZERO;
+      assert_eq!(ZERO, <$alias>::default());
+    })+};
+  }
+
+  check_bytes_alias!(
+    B8: U8, 8, 1, u8;
+    B16: U16, 16, 2, u16;
+    B24: U24, 24, 3, u32;
+    B32: U32, 32, 4, u32;
+    B40: U40, 40, 5, u64;
+    B48: U48, 48, 6, u64;
+    B56: U56, 56, 7, u64;
+    B64: U64, 64, 8, u64;
+    B72: U72, 72, 9, u128;
+    B80: U80, 80, 10, u128;
+    B88: U88, 88, 11, u128;
+    B96: U96, 96, 12, u128;
+    B104: U104, 104, 13, u128;
+    B112: U112, 112, 14, u128;
+    B120: U120, 120, 15, u128;
+    B128: U128, 128, 16, u128;
+    B160: U160, 160, 20, [u8; 20];
+    B192: U192, 192, 24, [u64; 3];
+    B224: U224, 224, 28, [u8; 28];
+    B256: U256, 256, 32, [u64; 4];
+    B264: U264, 264, 33, [u8; 33];
+    B320: U320, 320, 40, [u64; 5];
+    B384: U384, 384, 48, [u64; 6];
+    B448: U448, 448, 56, [u64; 7];
+    B512: U512, 512, 64, [u64; 8];
+    B520: U520, 520, 65, [u8; 65];
+    B768: U768, 768, 96, [u64; 12];
+    B1024: U1024, 1024, 128, [u64; 16];
+    B2048: U2048, 2048, 256, [u64; 32];
+  );
+
+  // Glob importing both crate root and `typenum` keeps `B0` and `B1` unambiguous.
+  {
+    use crate::{typenum::*, *};
+    assert_eq!(TypeId::of::<B0>(), TypeId::of::<typenum::B0>());
+    assert_eq!(TypeId::of::<B1>(), TypeId::of::<typenum::B1>());
+    let _ = B256::ZERO;
+  }
+}
