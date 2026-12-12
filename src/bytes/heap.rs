@@ -16,8 +16,9 @@ use triomphe::Arc as TriompheArc;
 #[cfg(any(feature = "std", feature = "alloc"))]
 use super::repr::{BytesCoreMut, BytesReprMut};
 use super::{
-  BytesRepr, FillsBytes, FitsBytes, FixedBytes, InlineBytesRepr, TryFromSliceError,
-  repr::BytesCore,
+  BytesRepr, FillsBytes, FitsBytes, FixedBytes, InlineBytesRepr, ParseBytesError,
+  TryFromSliceError,
+  repr::{BytesCore, hex_str_panic},
   width::{BytesFillOf, BytesFitOf},
 };
 use crate::{
@@ -126,6 +127,11 @@ macro_rules! heap_bytes_storage {
       }
 
       #[inline]
+      fn ct_eq(&self, other: &Self, token: Token) -> bool {
+        <[L; N] as BytesCore>::ct_eq(self.borrow(), other.borrow(), token)
+      }
+
+      #[inline]
       fn compare(&self, other: &Self, token: Token) -> Ordering {
         <[L; N] as BytesCore>::compare(self.borrow(), other.borrow(), token)
       }
@@ -148,6 +154,11 @@ macro_rules! heap_bytes_storage {
       #[inline]
       fn try_read_be_bytes(src: &[u8], bits: u32, token: Token) -> Result<Self, TryFromSliceError> {
         <[L; N] as BytesCore>::try_read_be_bytes(src, bits, token).map(Self::new)
+      }
+
+      #[inline]
+      fn try_from_hex_str(src: &str, bits: u32, token: Token) -> Result<Self, ParseBytesError> {
+        <[L; N] as BytesCore>::try_from_hex_str(src, bits, token).map(Self::new)
       }
 
       #[inline]
@@ -308,6 +319,46 @@ macro_rules! heap_bytes_storage {
       #[inline]
       pub fn is_zero(&self) -> bool {
         <[L; N] as BytesCore>::is_zero(self.repr.borrow(), Token::new())
+      }
+
+      /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
+      #[must_use]
+      #[inline]
+      pub fn into_option(self) -> Option<Self> {
+        if self.is_zero() { None } else { Some(self) }
+      }
+
+      /// Returns `true` if `self` and `other` have identical bits, comparing every word in
+      /// constant time without short-circuiting.
+      #[must_use]
+      #[inline]
+      pub fn ct_eq(&self, other: &Self) -> bool {
+        <[L; N] as BytesCore>::ct_eq(self.repr.borrow(), other.repr.borrow(), Token::new())
+      }
+
+      /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
+      /// digits, returning an error without allocating on invalid input.
+      #[inline]
+      pub fn try_from_hex_str(s: &str) -> Result<Self, ParseBytesError> {
+        <$pointer<[L; N]> as BytesCore>::try_from_hex_str(s, Self::BITS, Token::new())
+          .map(Self::wrap)
+      }
+
+      /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
+      /// digits, panicking on invalid input.
+      ///
+      /// # Panics
+      ///
+      /// Panics if the digit count does not equal `2 * BYTES`, any character is not an ASCII
+      /// hexadecimal digit, or any bit at or above `Bits` is non-zero.
+      #[must_use]
+      #[inline]
+      #[track_caller]
+      pub fn from_hex_str(s: &str) -> Self {
+        match Self::try_from_hex_str(s) {
+          Ok(value) => value,
+          Err(err) => hex_str_panic(err),
+        }
       }
 
       /// Fills every active byte with `byte` at whole-byte widths.

@@ -1,10 +1,11 @@
-//! Error types for [`FixedBytes`](crate::FixedBytes) hexadecimal parsing and byte-slice
-//! conversions.
+//! Error types for [`FixedBytes`](crate::FixedBytes) and [`FixedHash`](crate::FixedHash)
+//! hexadecimal parsing and byte-slice conversions.
 
 use core::fmt;
 
-/// Error returned when parsing a [`FixedBytes`](crate::FixedBytes) value from hexadecimal text
-/// with [`FromStr`](core::str::FromStr).
+/// Error returned when parsing a [`FixedBytes`](crate::FixedBytes) or
+/// [`FixedHash`](crate::FixedHash) value from hexadecimal text with
+/// [`FromStr`](core::str::FromStr) or `try_from_hex_str`.
 ///
 /// [`FixedBytes`](crate::FixedBytes) parses the strict fixed-width hexadecimal grammar that its
 /// [`Display`](fmt::Display) writes: `0x` or `0X`, followed by `2 * BYTES` ASCII hexadecimal
@@ -52,7 +53,7 @@ impl fmt::Display for ParseBytesError {
 impl core::error::Error for ParseBytesError {}
 
 /// Error returned when converting a byte slice `&[u8]` into [`FixedBytes`](crate::FixedBytes) or
-/// copying into a destination slice of the wrong length.
+/// [`FixedHash`](crate::FixedHash), or copying into a destination slice of the wrong length.
 ///
 /// ```
 /// use numo::{B32, FixedBytes, TryFromSliceError, typenum::U12};

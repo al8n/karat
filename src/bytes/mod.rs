@@ -24,16 +24,17 @@ use core::{
 use typenum::{Diff, Sum, Unsigned};
 
 pub use error::{ParseBytesError, TryFromSliceError};
+pub use literal::{BytesLiteral, HashLiteral};
 pub use repr::{BytesRepr, BytesReprMut, InlineBytesRepr};
 pub use width::{
   ByteCount, ByteWidth, ByteWidthOf, FillsBytes, FitsBytes, FixedBytesArray, FixedBytesN,
 };
 
-use repr::{BytesCore, byte_index_panic, copy_len_panic};
+use repr::{BytesCore, byte_index_panic, copy_len_panic, hex_str_panic};
 use sealed::SealedByteSeq;
 
 use crate::{
-  BitWidth, FixedBits, Uint,
+  Abbr, BitWidth, FixedBits, Uint,
   integer::byte_count,
   layout::Token,
   width::{LimbArray, UintCore, WholeBytes},
@@ -46,9 +47,10 @@ mod format;
   feature = "alloc",
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
-mod heap;
+pub(crate) mod heap;
+mod literal;
 mod ops;
-mod repr;
+pub(crate) mod repr;
 mod width;
 
 #[cfg(test)]
@@ -56,12 +58,14 @@ mod tests;
 
 mod sealed {
   use super::FixedBytes;
+  use crate::FixedHash;
 
   /// Seals [`FixedByteSeq`](super::FixedByteSeq) and
   /// [`ConstFixedByteSeq`](super::ConstFixedByteSeq).
   pub trait SealedByteSeq {}
 
   impl<B, R> SealedByteSeq for FixedBytes<B, R> {}
+  impl<B, R> SealedByteSeq for FixedHash<B, R> {}
 }
 
 /// A fixed-width big-endian binary sequence of `Bits` bits, stored in `Repr`.
@@ -487,6 +491,26 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedBytes<B, R> {
   {
     Self::wrap(self.repr.swap_bytes_bits(Self::BITS, Token::new()))
   }
+
+  /// Returns a zero-allocation abbreviated formatter showing the first 4 bytes and last 4 bytes
+  /// (`0x12345678..abcdef01`) when `BYTES > 8`, or the full `0x...` hex representation when
+  /// `BYTES <= 8`.
+  #[must_use]
+  #[inline(always)]
+  pub const fn abbr(&self) -> Abbr<'_, Self> {
+    Abbr::new(self)
+  }
+
+  /// Returns a zero-allocation abbreviated formatter showing the first `HEAD` bytes and last
+  /// `TAIL` bytes separated by `..` when `BYTES > HEAD + TAIL`, or the full `0x...` hex
+  /// representation when `BYTES <= HEAD + TAIL`.
+  #[must_use]
+  #[inline(always)]
+  pub const fn abbr_bytes<const HEAD: usize, const TAIL: usize>(
+    &self,
+  ) -> Abbr<'_, Self, HEAD, TAIL> {
+    Abbr::new(self)
+  }
 }
 
 impl<B: FitsBytes<R>, R: BytesReprMut> FixedBytes<B, R> {
@@ -522,6 +546,48 @@ macro_rules! native_fixed_bytes_const_methods {
       #[inline(always)]
       pub const fn is_zero(&self) -> bool {
         self.repr == 0
+      }
+
+      /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
+      #[must_use]
+      #[inline(always)]
+      pub const fn into_option(self) -> Option<Self> {
+        if self.is_zero() { None } else { Some(self) }
+      }
+
+      /// Returns `true` if `self` and `other` have identical bits, comparing in constant time
+      /// without short-circuiting.
+      #[must_use]
+      #[inline(always)]
+      pub const fn ct_eq(&self, other: &Self) -> bool {
+        repr::$mod_name::ct_eq(self.repr, other.repr)
+      }
+
+      /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
+      /// digits.
+      #[inline]
+      pub const fn try_from_hex_str(s: &str) -> Result<Self, ParseBytesError> {
+        match repr::$mod_name::try_from_hex_str(s, Self::BITS) {
+          Ok(raw) => Ok(Self::wrap(raw)),
+          Err(err) => Err(err),
+        }
+      }
+
+      /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
+      /// digits, panicking on invalid input.
+      ///
+      /// # Panics
+      ///
+      /// Panics if the digit count does not equal `2 * BYTES`, any character is not an ASCII
+      /// hexadecimal digit, or any bit at or above `Bits` is non-zero.
+      #[must_use]
+      #[inline]
+      #[track_caller]
+      pub const fn from_hex_str(s: &str) -> Self {
+        match Self::try_from_hex_str(s) {
+          Ok(value) => value,
+          Err(err) => hex_str_panic(err),
+        }
       }
 
       /// Fills every active byte with `byte` at whole-byte widths.
@@ -596,6 +662,48 @@ macro_rules! array_fixed_bytes_const_methods {
       #[inline]
       pub const fn is_zero(&self) -> bool {
         repr::$mod_name::is_zero(&self.repr)
+      }
+
+      /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
+      #[must_use]
+      #[inline]
+      pub const fn into_option(self) -> Option<Self> {
+        if self.is_zero() { None } else { Some(self) }
+      }
+
+      /// Returns `true` if `self` and `other` have identical bits, comparing every word in
+      /// constant time without short-circuiting.
+      #[must_use]
+      #[inline]
+      pub const fn ct_eq(&self, other: &Self) -> bool {
+        repr::$mod_name::ct_eq(&self.repr, &other.repr)
+      }
+
+      /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
+      /// digits.
+      #[inline]
+      pub const fn try_from_hex_str(s: &str) -> Result<Self, ParseBytesError> {
+        match repr::$mod_name::try_from_hex_str(s, Self::BITS) {
+          Ok(raw) => Ok(Self::wrap(raw)),
+          Err(err) => Err(err),
+        }
+      }
+
+      /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
+      /// digits, panicking on invalid input.
+      ///
+      /// # Panics
+      ///
+      /// Panics if the digit count does not equal `2 * BYTES`, any character is not an ASCII
+      /// hexadecimal digit, or any bit at or above `Bits` is non-zero.
+      #[must_use]
+      #[inline]
+      #[track_caller]
+      pub const fn from_hex_str(s: &str) -> Self {
+        match Self::try_from_hex_str(s) {
+          Ok(value) => value,
+          Err(err) => hex_str_panic(err),
+        }
       }
 
       /// Fills every active byte with `byte` at whole-byte widths.
@@ -922,6 +1030,30 @@ pub trait FixedByteSeq:
   #[must_use]
   fn is_zero(&self) -> bool;
 
+  /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
+  #[must_use]
+  fn into_option(self) -> Option<Self>;
+
+  /// Returns `true` if `self` and `other` have identical bits, comparing every word in constant
+  /// time without short-circuiting.
+  #[must_use]
+  fn ct_eq(&self, other: &Self) -> bool;
+
+  /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
+  /// digits.
+  fn try_from_hex_str(s: &str) -> Result<Self, ParseBytesError>;
+
+  /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
+  /// digits, panicking on invalid input.
+  ///
+  /// # Panics
+  ///
+  /// Panics if the digit count does not equal `2 * BYTES`, any character is not an ASCII
+  /// hexadecimal digit, or any bit at or above `Bits` is non-zero.
+  #[must_use]
+  #[track_caller]
+  fn from_hex_str(s: &str) -> Self;
+
   /// Fills every active byte with `byte` at whole-byte widths.
   #[must_use]
   fn repeat_byte(byte: u8) -> Self
@@ -1029,6 +1161,34 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedByteSeq for FixedBytes<B, R> {
   #[inline]
   fn is_zero(&self) -> bool {
     self.repr.is_zero(Token::new())
+  }
+
+  #[inline]
+  fn into_option(self) -> Option<Self> {
+    if self.repr.is_zero(Token::new()) {
+      None
+    } else {
+      Some(self)
+    }
+  }
+
+  #[inline]
+  fn ct_eq(&self, other: &Self) -> bool {
+    self.repr.ct_eq(&other.repr, Token::new())
+  }
+
+  #[inline]
+  fn try_from_hex_str(s: &str) -> Result<Self, ParseBytesError> {
+    R::try_from_hex_str(s, Self::BITS, Token::new()).map(Self::wrap)
+  }
+
+  #[inline]
+  #[track_caller]
+  fn from_hex_str(s: &str) -> Self {
+    match <Self as FixedByteSeq>::try_from_hex_str(s) {
+      Ok(value) => value,
+      Err(err) => hex_str_panic(err),
+    }
   }
 
   #[inline]
