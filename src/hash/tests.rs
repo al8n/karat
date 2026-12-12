@@ -11,7 +11,6 @@ use std::{
   format,
   string::{String, ToString},
   vec,
-  vec::Vec,
 };
 
 use typenum::{U0, U7, U8, U12, U16, U20, U32, U64, U128, U130, U256};
@@ -256,8 +255,8 @@ fn constructors_padding_concat_split_and_slices() {
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
     assert_eq!(from_imm.to_vec(), vec![1, 2, 3, 4]);
-    assert_eq!(Vec::<u8>::from(from_imm), vec![1, 2, 3, 4]);
-    assert_eq!(FixedHash::<U0>::ZERO.to_vec(), Vec::<u8>::new());
+    assert_eq!(std::vec::Vec::<u8>::from(from_imm), vec![1, 2, 3, 4]);
+    assert_eq!(FixedHash::<U0>::ZERO.to_vec(), std::vec::Vec::<u8>::new());
   }
 }
 
