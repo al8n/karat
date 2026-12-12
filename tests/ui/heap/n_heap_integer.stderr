@@ -1,0 +1,39 @@
+error[E0277]: `n!` writes an integer in an inline storage
+ --> tests/ui/heap/n_heap_integer.rs:9:23
+  |
+9 |   let _value: Boxed = n!(5);
+  |                       ^^^^^ unsatisfied trait bound
+  |
+  = help: the trait `numo::__private::IntegerLiteral<main::__Literal>` is not implemented for `Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, Box<[u64; 4]>>`
+  = note: a heap integer is converted from an inline one, as in `n!(5 as u256).widen()`
+  = help: the following other types implement trait `numo::__private::IntegerLiteral<T>`:
+            Uint<B, [u128; N]>
+            Uint<B, [u16; N]>
+            Uint<B, [u32; N]>
+            Uint<B, [u64; N]>
+            Uint<B, [u8; N]>
+            Uint<B, u128>
+            Uint<B, u16>
+            Uint<B, u32>
+          and $N others
+  = note: this error originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `n!` writes an integer in an inline storage
+  --> tests/ui/heap/n_heap_integer.rs:10:32
+   |
+10 |   let _nonzero: BoxedNonZero = n!(5);
+   |                                ^^^^^ unsatisfied trait bound
+   |
+   = help: the trait `numo::__private::IntegerLiteral<main::__Literal>` is not implemented for `NonZeroUint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, Box<[u64; 4]>>`
+   = note: a heap integer is converted from an inline one, as in `n!(5 as u256).widen()`
+   = help: the following other types implement trait `numo::__private::IntegerLiteral<T>`:
+             NonZeroUint<B, [u128; N]>
+             NonZeroUint<B, [u16; N]>
+             NonZeroUint<B, [u32; N]>
+             NonZeroUint<B, [u64; N]>
+             NonZeroUint<B, [u8; N]>
+             NonZeroUint<B, std::num::NonZero<u128>>
+             NonZeroUint<B, std::num::NonZero<u16>>
+             NonZeroUint<B, std::num::NonZero<u32>>
+           and $N others
+   = note: this error originates in the macro `$crate::n` which comes from the expansion of the macro `n` (in Nightly builds, run with -Z macro-backtrace for more info)
