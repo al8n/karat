@@ -27,7 +27,7 @@ use crate::{
 
 /// An inline array storage `[L; N]` (`L` in `u8`, `u16`, `u32`, `u64`, `u128`) backing a heap
 /// pointer storage of [`FixedBytes`].
-pub(super) trait ArrayBytesRepr: InlineBytesRepr + BytesCore<Inline = Self> {}
+pub trait ArrayBytesRepr: InlineBytesRepr + BytesCore<Inline = Self> {}
 
 macro_rules! impl_array_bytes_repr {
   ($($limb:ident),+ $(,)?) => {$(

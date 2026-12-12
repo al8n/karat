@@ -137,7 +137,7 @@ where
   assert_eq!(FixedBytes::<B, R>::ZERO, FixedBytes::<B, R>::default());
   assert!(FixedByteSeq::is_zero(&FixedBytes::<B, R>::ZERO));
   assert_eq!(
-    FixedByteSeq::zero(),
+    <FixedBytes<B, R> as FixedByteSeq>::zero(),
     FixedBytes::<B, R>::ZERO,
     "FixedByteSeq::zero matches ZERO"
   );
@@ -785,7 +785,7 @@ fn u0_u1_and_partial_width_edge_cases() {
   assert_eq!(Z0, Z::ZERO);
   assert_eq!(Z0_FROM, Z::ZERO);
   assert_eq!(Z0_REP, Z::ZERO);
-  assert_eq!(Z0_BYTES, []);
+  assert_eq!(Z0_BYTES, [0u8; 0]);
   assert_eq!(Z0_CHECKED, Some(Z::ZERO));
   assert!(Z0.is_zero());
   assert_eq!(!Z0, Z::ZERO);
@@ -810,7 +810,7 @@ fn u0_u1_and_partial_width_edge_cases() {
   assert_eq!(Z0.to_uint_be(), u0::ZERO);
   assert_eq!(Z::from_uint_be(u0::ZERO), Z::ZERO);
   assert_eq!(Z0.swap_bytes(), Z::ZERO);
-  assert_eq!(&*Z0, &[]);
+  assert_eq!(&*Z0, &[0u8; 0]);
   assert!(!Z0.bit(0));
   assert_eq!(Z0.highest_one(), None);
   assert_eq!(Z0.lowest_one(), None);

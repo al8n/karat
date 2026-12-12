@@ -29,7 +29,7 @@ pub use width::{
   ByteCount, ByteWidth, ByteWidthOf, FillsBytes, FitsBytes, FixedBytesArray, FixedBytesN,
 };
 
-use repr::{BytesCore, BytesCoreMut, byte_index_panic, copy_len_panic};
+use repr::{BytesCore, byte_index_panic, copy_len_panic};
 use sealed::SealedByteSeq;
 
 use crate::{

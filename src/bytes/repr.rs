@@ -580,6 +580,8 @@ macro_rules! array_bytes_repr {
       const WORD_BITS: u32 = <$limb>::BITS;
       const WORD_BYTES: usize = size_of::<$limb>();
 
+      array_bytes_repr!(@byte_pos $hash_kind);
+
       #[inline]
       pub(in crate::bytes) const fn is_zero<const N: usize>(words: &[$limb; N]) -> bool {
         let mut i = 0;
@@ -625,8 +627,7 @@ macro_rules! array_bytes_repr {
           return out;
         }
         let skip = N * WORD_BYTES - bytes;
-        let first_w = skip / WORD_BYTES;
-        let first_b = skip % WORD_BYTES;
+        let (first_w, first_b) = word_and_byte(skip);
         let mut first_buf = [0u8; WORD_BYTES];
         let mut b = first_b;
         while b < WORD_BYTES {
@@ -652,8 +653,7 @@ macro_rules! array_bytes_repr {
           return out;
         }
         let skip = N * WORD_BYTES - M;
-        let first_w = skip / WORD_BYTES;
-        let first_b = skip % WORD_BYTES;
+        let (first_w, first_b) = word_and_byte(skip);
         let first_bytes = words[first_w].to_be_bytes();
         let mut pos = 0;
         let mut b = first_b;
@@ -700,8 +700,7 @@ macro_rules! array_bytes_repr {
           return out;
         }
         let skip = N * WORD_BYTES - M;
-        let first_w = skip / WORD_BYTES;
-        let first_b = skip % WORD_BYTES;
+        let (first_w, first_b) = word_and_byte(skip);
         let mut first_buf = [0u8; WORD_BYTES];
         let mut pos = 0;
         let mut b = first_b;
@@ -733,8 +732,7 @@ macro_rules! array_bytes_repr {
           return;
         }
         let skip = N * WORD_BYTES - bytes;
-        let first_w = skip / WORD_BYTES;
-        let first_b = skip % WORD_BYTES;
+        let (first_w, first_b) = word_and_byte(skip);
         let first_bytes = words[first_w].to_be_bytes();
         let first_len = WORD_BYTES - first_b;
         out[..first_len].copy_from_slice(&first_bytes[first_b..]);
@@ -762,8 +760,7 @@ macro_rules! array_bytes_repr {
           return Err(TryFromSliceError::Overflow);
         }
         let skip = N * WORD_BYTES - bytes;
-        let first_w = skip / WORD_BYTES;
-        let first_b = skip % WORD_BYTES;
+        let (first_w, first_b) = word_and_byte(skip);
         let mut out = [0; N];
         let first_len = WORD_BYTES - first_b;
         let mut first_buf = [0u8; WORD_BYTES];
@@ -783,8 +780,7 @@ macro_rules! array_bytes_repr {
       fn be_byte_at_impl<const N: usize>(words: &[$limb; N], index: usize, bits: u32) -> u8 {
         let bytes = byte_count(bits);
         let pos = N * WORD_BYTES - bytes + index;
-        let w = pos / WORD_BYTES;
-        let b = pos % WORD_BYTES;
+        let (w, b) = word_and_byte(pos);
         words[w].to_be_bytes()[b]
       }
 
@@ -877,8 +873,7 @@ macro_rules! array_bytes_repr {
             return [0; N];
           }
           let skip = N * WORD_BYTES - bytes;
-          let first_w = skip / WORD_BYTES;
-          let first_b = skip % WORD_BYTES;
+          let (first_w, first_b) = word_and_byte(skip);
           let mut out = [0; N];
           let mut src_idx = 0usize;
           let mut first_buf = [0u8; WORD_BYTES];
@@ -1142,6 +1137,18 @@ macro_rules! array_bytes_repr {
       }
     }
   )+};
+  (@byte_pos direct_u8) => {
+    #[inline(always)]
+    const fn word_and_byte(byte_pos: usize) -> (usize, usize) {
+      (byte_pos, 0)
+    }
+  };
+  (@byte_pos word_be) => {
+    #[inline(always)]
+    const fn word_and_byte(byte_pos: usize) -> (usize, usize) {
+      (byte_pos / WORD_BYTES, byte_pos % WORD_BYTES)
+    }
+  };
   (@hash direct_u8) => {
     #[inline]
     fn hash_bytes<H: Hasher>(&self, bits: u32, state: &mut H, _: Token) {
