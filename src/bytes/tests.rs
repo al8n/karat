@@ -32,6 +32,43 @@ fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
   hasher.finish()
 }
 
+/// Slice-boundary-sensitive hasher that mixes each `write` call's slice length and contents
+/// distinctly, detecting any deviation from a single contiguous `<[u8] as Hash>::hash` call.
+struct BoundaryHasher(u64);
+
+impl BoundaryHasher {
+  fn new() -> Self {
+    Self(0xcbf2_9ce4_8422_2325)
+  }
+
+  fn mix_byte(&mut self, b: u8) {
+    self.0 ^= u64::from(b);
+    self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+  }
+}
+
+impl Hasher for BoundaryHasher {
+  fn finish(&self) -> u64 {
+    self.0
+  }
+
+  fn write(&mut self, bytes: &[u8]) {
+    self.mix_byte(0xff);
+    for b in (bytes.len() as u64).to_le_bytes() {
+      self.mix_byte(b);
+    }
+    for &b in bytes {
+      self.mix_byte(b);
+    }
+  }
+}
+
+fn boundary_hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
+  let mut hasher = BoundaryHasher::new();
+  value.hash(&mut hasher);
+  hasher.finish()
+}
+
 /// Independent bit-vector reference model (index 0 = LSB, index `bits - 1` = MSB).
 fn model_from_be_bytes(bytes: &[u8], bits: u32) -> Vec<bool> {
   let mut out = Vec::with_capacity(bits as usize);
@@ -978,13 +1015,22 @@ fn deref_borrow_maps_and_cross_storage_hashing() {
   assert_eq!(bmap.get(&extracted[..]), Some(&"hit"));
   assert_eq!(bmap.get(&extracted), Some(&"hit"));
 
-  // `FixedBytesArray<32>` (`[u8; 32]`) hashes identically to `B256` (`[u64; 4]`) and `[u8; 32]`.
+  // `FixedBytesArray<32>` (`[u8; 32]`) hashes identically to `B256` (`[u64; 4]`) and `[u8; 32]`
+  // under both `DefaultHasher` and slice-boundary-sensitive `BoundaryHasher`.
   let raw32: [u8; 32] = core::array::from_fn(|i| (i * 7 + 3) as u8);
   let arr32 = FixedBytesArray::<32>::from(raw32);
   let words32 = B256::from_be_bytes(raw32);
   assert_eq!(hash_of(&arr32), hash_of(&raw32));
   assert_eq!(hash_of(&arr32), hash_of(&raw32[..]));
   assert_eq!(hash_of(&words32), hash_of(&raw32));
+  assert_eq!(boundary_hash_of(&arr32), boundary_hash_of(&raw32));
+  assert_eq!(boundary_hash_of(&arr32), boundary_hash_of(&raw32[..]));
+  assert_eq!(boundary_hash_of(&words32), boundary_hash_of(&raw32[..]));
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    let box32 = FixedBytes::<U256, std::boxed::Box<[u64; 4]>>::from_be_bytes(raw32);
+    assert_eq!(boundary_hash_of(&box32), boundary_hash_of(&raw32[..]));
+  }
   assert_eq!(
     words32.as_words()[0],
     u64::from_be_bytes(raw32[0..8].try_into().unwrap())
@@ -994,13 +1040,165 @@ fn deref_borrow_maps_and_cross_storage_hashing() {
     u64::from_be_bytes(raw32[24..32].try_into().unwrap())
   );
 
-  // Large width (`> 256` bytes) chunked hash path matches `[u8; 512]` and `[u8]` identically.
+  // `257..=1024`-byte tier (`U4096`) matches `[u8; 512]` and `[u8]` identically even on
+  // slice-boundary-sensitive hashers.
   let raw512: [u8; 512] = core::array::from_fn(|i| (i.wrapping_mul(29).wrapping_add(11)) as u8);
+  let mut chunked_hasher = BoundaryHasher::new();
+  chunked_hasher.write_usize(raw512.len());
+  for chunk in raw512.chunks(64) {
+    chunked_hasher.write(chunk);
+  }
+  assert_ne!(
+    chunked_hasher.finish(),
+    boundary_hash_of(&raw512[..]),
+    "BoundaryHasher must distinguish chunked writes from contiguous <[u8] as Hash>"
+  );
+
   let bytes512 = FixedBytes::<U4096, [u8; 512]>::from_be_bytes(raw512);
   let words512 = FixedBytes::<U4096, [u64; 64]>::from_be_bytes(raw512);
   assert_eq!(hash_of(&bytes512), hash_of(&raw512[..]));
   assert_eq!(hash_of(&words512), hash_of(&raw512[..]));
+  assert_eq!(boundary_hash_of(&bytes512), boundary_hash_of(&raw512[..]));
+  assert_eq!(boundary_hash_of(&words512), boundary_hash_of(&raw512[..]));
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    let box512 = FixedBytes::<U4096, std::boxed::Box<[u64; 64]>>::from_be_bytes(raw512);
+    assert_eq!(boundary_hash_of(&box512), boundary_hash_of(&raw512[..]));
+  }
   assert_eq!(bytes512.to_string(), words512.to_string());
+}
+
+/// Operational coverage for non-64-bit-multiple widths above 8192 bits (`Add1<U8192>` -> `[u64;
+/// 129]`, `BYTES = 1025`) and slice-boundary-sensitive `Hash` equivalence across the `1025..=8192`
+/// and `> 8192` byte tiers.
+#[test]
+fn wide_non_mult64_and_large_boundary_hashing() {
+  #[inline(never)]
+  fn check_8193_bits() {
+    type W = Add1<U8192>;
+    type Fb = FixedBytes<W>;
+    assert_eq!(
+      TypeId::of::<Fb>(),
+      TypeId::of::<FixedBytes<W, [u64; 129]>>()
+    );
+    assert_eq!(Fb::BITS, 8193);
+    assert_eq!(Fb::BYTES, 1025);
+
+    let mut raw_a: Vec<u8> = (0..1025)
+      .map(|i| (i.wrapping_mul(31).wrapping_add(7)) as u8)
+      .collect();
+    raw_a[0] = 0x01;
+    let mut raw_b = raw_a.clone();
+    raw_b[0] = 0x00;
+
+    // Length and partial-width overflow rejection on `try_from_slice` and `FromStr`.
+    assert_eq!(
+      Fb::try_from_slice(&raw_a[..1024]),
+      Err(TryFromSliceError::Length)
+    );
+    let mut too_long = raw_a.clone();
+    too_long.push(0);
+    assert_eq!(
+      Fb::try_from_slice(&too_long),
+      Err(TryFromSliceError::Length)
+    );
+
+    let mut bad = raw_a.clone();
+    bad[0] = 0x02;
+    assert_eq!(Fb::try_from_slice(&bad), Err(TryFromSliceError::Overflow));
+    assert_eq!(
+      format!("0x{}", model_hex(&bad, false)).parse::<Fb>(),
+      Err(ParseBytesError::Overflow)
+    );
+    bad[0] = 0xff;
+    assert_eq!(Fb::try_from_slice(&bad), Err(TryFromSliceError::Overflow));
+
+    let a = Fb::try_from_slice(&raw_a).expect("canonical 8193-bit input");
+    let b = Fb::try_from_slice(&raw_b).expect("canonical 8193-bit input");
+    assert_eq!(a.byte(0), 0x01);
+    assert_eq!(a.byte(1024), raw_a[1024]);
+    assert!(a.bit(8192));
+    assert!(!a.bit(8193));
+    assert_eq!(b.cmp(&a), raw_b.cmp(&raw_a));
+
+    let mut copied = vec![0u8; 1025];
+    a.copy_be_bytes_to(&mut copied);
+    assert_eq!(copied, raw_a);
+    assert_eq!(a.to_string().parse::<Fb>(), Ok(a));
+
+    // Bitwise `!`, shifts, and `reverse_bits` preserve zero top padding bits.
+    let not_a = !a;
+    assert_eq!(not_a.byte(0), 0x00);
+    assert_eq!(!not_a, a);
+    assert_eq!(not_a.count_ones(), 8193 - a.count_ones());
+
+    let shl1 = a << 1u32;
+    assert_eq!(shl1.byte(0) >> 1, 0);
+    assert_eq!(shl1.byte(0), (raw_a[1] >> 7) & 1);
+    assert_eq!(a << 8193u32, Fb::ZERO);
+    assert_eq!(a >> 8193u32, Fb::ZERO);
+    let shr_top = a >> 8192u32;
+    assert_eq!(shr_top.byte(1024), 1);
+    assert_eq!(shr_top.count_ones(), 1);
+
+    let rev = a.reverse_bits();
+    assert_eq!(rev.byte(0) >> 1, 0);
+    assert_eq!(rev.bit(0), a.bit(8192));
+    assert_eq!(rev.bit(8192), a.bit(0));
+    assert_eq!(rev.reverse_bits(), a);
+
+    // Big-endian `Uint` conversion round-trip.
+    let u = a.to_uint_be();
+    assert_eq!(Fb::from_uint_be(u), a);
+
+    // Cross-storage and `&[u8]` hash equality on the `1025..=8192` byte tier.
+    let a_bytes = FixedBytes::<W, [u8; 2048]>::try_from_slice(&raw_a).unwrap();
+    assert_eq!(hash_of(&a), hash_of(raw_a.as_slice()));
+    assert_eq!(boundary_hash_of(&a), boundary_hash_of(raw_a.as_slice()));
+    assert_eq!(
+      boundary_hash_of(&a_bytes),
+      boundary_hash_of(raw_a.as_slice())
+    );
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    {
+      let a_box_words =
+        FixedBytes::<W, std::boxed::Box<[u64; 129]>>::try_from_slice(&raw_a).unwrap();
+      let a_box_bytes =
+        FixedBytes::<W, std::boxed::Box<[u8; 2048]>>::try_from_slice(&raw_a).unwrap();
+      assert_eq!(
+        boundary_hash_of(&a_box_words),
+        boundary_hash_of(raw_a.as_slice())
+      );
+      assert_eq!(
+        boundary_hash_of(&a_box_bytes),
+        boundary_hash_of(raw_a.as_slice())
+      );
+    }
+  }
+
+  #[inline(never)]
+  fn check_65537_bits_wide_hash() {
+    type W = Add1<U65536>;
+    type Wide = FixedBytes<W, [u64; 2048]>;
+    assert_eq!(Wide::BITS, 65537);
+    assert_eq!(Wide::BYTES, 8193);
+
+    let mut raw: Vec<u8> = (0..8193)
+      .map(|i| (i.wrapping_mul(17).wrapping_add(5)) as u8)
+      .collect();
+    raw[0] = 0x01;
+    let wide = Wide::try_from_slice(&raw).expect("canonical 65537-bit input");
+    assert_eq!(hash_of(&wide), hash_of(raw.as_slice()));
+    assert_eq!(boundary_hash_of(&wide), boundary_hash_of(raw.as_slice()));
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    {
+      let boxed = FixedBytes::<W, std::boxed::Box<[u64; 2048]>>::try_from_slice(&raw).unwrap();
+      assert_eq!(boundary_hash_of(&boxed), boundary_hash_of(raw.as_slice()));
+    }
+  }
+
+  check_8193_bits();
+  check_65537_bits_wide_hash();
 }
 
 /// Formatting padding/alignment, `ParseBytesError` precedence and redaction, `TryFromSliceError`,

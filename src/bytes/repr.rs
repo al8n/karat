@@ -581,6 +581,7 @@ macro_rules! array_bytes_repr {
       const WORD_BYTES: usize = size_of::<$limb>();
 
       array_bytes_repr!(@byte_pos $hash_kind);
+      array_bytes_repr!(@hash_helpers $limb, $hash_kind);
 
       #[inline]
       pub(in crate::bytes) const fn is_zero<const N: usize>(words: &[$limb; N]) -> bool {
@@ -1149,6 +1150,70 @@ macro_rules! array_bytes_repr {
       (byte_pos / WORD_BYTES, byte_pos % WORD_BYTES)
     }
   };
+  (@hash_helpers $limb:ident, direct_u8) => {};
+  (@hash_helpers $limb:ident, word_be) => {
+    #[inline(never)]
+    fn hash_be_1024<const N: usize, H: Hasher>(
+      words: &[$limb; N],
+      bytes: usize,
+      state: &mut H,
+    ) {
+      let mut buf = [0u8; 1024];
+      write_be_bytes_slice(words, &mut buf[..bytes]);
+      Hash::hash(&buf[..bytes], state);
+    }
+
+    #[inline(never)]
+    fn hash_be_8192<const N: usize, H: Hasher>(
+      words: &[$limb; N],
+      bytes: usize,
+      state: &mut H,
+    ) {
+      let mut buf = [0u8; 8192];
+      write_be_bytes_slice(words, &mut buf[..bytes]);
+      Hash::hash(&buf[..bytes], state);
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    fn hash_be_wide<const N: usize, H: Hasher>(
+      words: &[$limb; N],
+      bytes: usize,
+      _bits: u32,
+      state: &mut H,
+    ) {
+      let mut buf = std::vec![0u8; bytes];
+      write_be_bytes_slice(words, &mut buf);
+      Hash::hash(buf.as_slice(), state);
+    }
+
+    #[cfg(not(any(feature = "std", feature = "alloc")))]
+    #[inline(never)]
+    fn hash_be_wide<const N: usize, H: Hasher>(
+      words: &[$limb; N],
+      bytes: usize,
+      bits: u32,
+      state: &mut H,
+    ) {
+      if bytes <= 16_384 {
+        let mut buf = [0u8; 16_384];
+        write_be_bytes_slice(words, &mut buf[..bytes]);
+        Hash::hash(&buf[..bytes], state);
+      } else {
+        state.write_usize(bytes);
+        let mut buf = [0u8; 64];
+        let mut offset = 0usize;
+        while offset < bytes {
+          let chunk = (bytes - offset).min(buf.len());
+          for (i, slot) in buf[..chunk].iter_mut().enumerate() {
+            *slot = be_byte_at_impl(words, offset + i, bits);
+          }
+          state.write(&buf[..chunk]);
+          offset += chunk;
+        }
+      }
+    }
+  };
   (@hash direct_u8) => {
     #[inline]
     fn hash_bytes<H: Hasher>(&self, bits: u32, state: &mut H, _: Token) {
@@ -1164,18 +1229,12 @@ macro_rules! array_bytes_repr {
         let mut buf = [0u8; 256];
         write_be_bytes_slice(self, &mut buf[..bytes]);
         Hash::hash(&buf[..bytes], state);
+      } else if bytes <= 1024 {
+        hash_be_1024(self, bytes, state);
+      } else if bytes <= 8192 {
+        hash_be_8192(self, bytes, state);
       } else {
-        state.write_usize(bytes);
-        let mut buf = [0u8; 64];
-        let mut offset = 0usize;
-        while offset < bytes {
-          let chunk = (bytes - offset).min(buf.len());
-          for (i, slot) in buf[..chunk].iter_mut().enumerate() {
-            *slot = be_byte_at_impl(self, offset + i, bits);
-          }
-          state.write(&buf[..chunk]);
-          offset += chunk;
-        }
+        hash_be_wide(self, bytes, bits, state);
       }
     }
   };
