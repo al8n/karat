@@ -677,10 +677,10 @@ fn lossless_formatting_and_abbr_formatting() {
 
 #[test]
 fn try_from_hex_str_and_from_hex_str_exhaustive() {
-  const Z0_EMPTY: FixedHash<U0> = FixedHash::from_hex_str("");
-  const Z0_LOWER: FixedHash<U0> = FixedHash::from_hex_str("0x");
-  const Z0_UPPER: FixedHash<U0> = FixedHash::from_hex_str("0X");
-  const B0_EMPTY: FixedBytes<U0> = FixedBytes::from_hex_str("");
+  const Z0_EMPTY: FixedHash<U0> = FixedHash::<U0>::from_hex_str("");
+  const Z0_LOWER: FixedHash<U0> = FixedHash::<U0>::from_hex_str("0x");
+  const Z0_UPPER: FixedHash<U0> = FixedHash::<U0>::from_hex_str("0X");
+  const B0_EMPTY: FixedBytes<U0> = FixedBytes::<U0>::from_hex_str("");
   assert_eq!(Z0_EMPTY, FixedHash::<U0>::ZERO);
   assert_eq!(Z0_LOWER, FixedHash::<U0>::ZERO);
   assert_eq!(Z0_UPPER, FixedHash::<U0>::ZERO);
@@ -752,14 +752,17 @@ fn try_from_hex_str_and_from_hex_str_exhaustive() {
   );
 
   // Word array and non-default array storages in const.
-  const H256_U16: FixedHash<U256, [u16; 16]> =
-    FixedHash::from_hex_str("0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
-  const H256_U32: FixedHash<U256, [u32; 8]> =
-    FixedHash::from_hex_str("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+  const H256_U16: FixedHash<U256, [u16; 16]> = FixedHash::<U256, [u16; 16]>::from_hex_str(
+    "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  );
+  const H256_U32: FixedHash<U256, [u32; 8]> = FixedHash::<U256, [u32; 8]>::from_hex_str(
+    "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  );
   const H256_U64: H256 =
-    FixedHash::from_hex_str("0X000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
-  const H256_U128: FixedHash<U256, [u128; 2]> =
-    FixedHash::from_hex_str("0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    H256::from_hex_str("0X000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+  const H256_U128: FixedHash<U256, [u128; 2]> = FixedHash::<U256, [u128; 2]>::from_hex_str(
+    "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  );
   let expected: [u8; 32] = core::array::from_fn(|i| i as u8);
   assert_eq!(H256_U16.to_be_bytes(), expected);
   assert_eq!(H256_U32.to_be_bytes(), expected);

@@ -30,7 +30,7 @@ macro_rules! heap_hash_storage {
       #[must_use]
       #[inline]
       pub fn zero() -> Self {
-        Self::from_fixed_bytes(FixedBytes::zero())
+        Self::from_fixed_bytes(FixedBytes::<B, $pointer<[L; N]>>::zero())
       }
 
       /// Returns `true` if every bit is zero.
@@ -69,7 +69,7 @@ macro_rules! heap_hash_storage {
       where
         B: WholeBytes,
       {
-        Self::from_fixed_bytes(FixedBytes::repeat_byte(byte))
+        Self::from_fixed_bytes(FixedBytes::<B, $pointer<[L; N]>>::repeat_byte(byte))
       }
 
       /// Returns the [`BYTES`](Self::BYTES) canonical big-endian wire bytes as a fixed-size array
@@ -91,7 +91,8 @@ macro_rules! heap_hash_storage {
       where
         u8: LimbArray<B, Array = [u8; M]>,
       {
-        FixedBytes::checked_from_be_bytes(bytes).map(Self::from_fixed_bytes)
+        FixedBytes::<B, $pointer<[L; N]>>::checked_from_be_bytes(bytes)
+          .map(Self::from_fixed_bytes)
       }
 
       /// Constructs a hash from its [`BYTES`](Self::BYTES) big-endian wire bytes at whole-byte
@@ -103,14 +104,14 @@ macro_rules! heap_hash_storage {
         B: WholeBytes,
         u8: LimbArray<B, Array = [u8; M]>,
       {
-        Self::from_fixed_bytes(FixedBytes::from_be_bytes(bytes))
+        Self::from_fixed_bytes(FixedBytes::<B, $pointer<[L; N]>>::from_be_bytes(bytes))
       }
 
       /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
       /// digits, returning an error without allocating on invalid input.
       #[inline]
       pub fn try_from_hex_str(s: &str) -> Result<Self, ParseBytesError> {
-        FixedBytes::try_from_hex_str(s).map(Self::from_fixed_bytes)
+        FixedBytes::<B, $pointer<[L; N]>>::try_from_hex_str(s).map(Self::from_fixed_bytes)
       }
 
       /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
@@ -124,7 +125,7 @@ macro_rules! heap_hash_storage {
       #[inline]
       #[track_caller]
       pub fn from_hex_str(s: &str) -> Self {
-        Self::from_fixed_bytes(FixedBytes::from_hex_str(s))
+        Self::from_fixed_bytes(FixedBytes::<B, $pointer<[L; N]>>::from_hex_str(s))
       }
 
       /// Borrows the underlying MSB-first word array on the heap.

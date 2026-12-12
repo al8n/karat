@@ -495,7 +495,7 @@ macro_rules! native_fixed_hash_const_methods {
       where
         B: WholeBytes,
       {
-        Self::from_fixed_bytes(FixedBytes::repeat_byte(byte))
+        Self::from_fixed_bytes(FixedBytes::<B, $native>::repeat_byte(byte))
       }
 
       /// Returns the [`BYTES`](Self::BYTES) canonical big-endian wire bytes as a fixed-size array.
@@ -516,7 +516,7 @@ macro_rules! native_fixed_hash_const_methods {
       where
         u8: LimbArray<B, Array = [u8; M]>,
       {
-        match FixedBytes::checked_from_be_bytes(bytes) {
+        match FixedBytes::<B, $native>::checked_from_be_bytes(bytes) {
           Some(raw) => Some(Self::from_fixed_bytes(raw)),
           None => None,
         }
@@ -531,14 +531,14 @@ macro_rules! native_fixed_hash_const_methods {
         B: WholeBytes,
         u8: LimbArray<B, Array = [u8; M]>,
       {
-        Self::from_fixed_bytes(FixedBytes::from_be_bytes(bytes))
+        Self::from_fixed_bytes(FixedBytes::<B, $native>::from_be_bytes(bytes))
       }
 
       /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
       /// digits.
       #[inline]
       pub const fn try_from_hex_str(s: &str) -> Result<Self, ParseBytesError> {
-        match FixedBytes::try_from_hex_str(s) {
+        match FixedBytes::<B, $native>::try_from_hex_str(s) {
           Ok(raw) => Ok(Self::from_fixed_bytes(raw)),
           Err(err) => Err(err),
         }
@@ -555,7 +555,7 @@ macro_rules! native_fixed_hash_const_methods {
       #[inline]
       #[track_caller]
       pub const fn from_hex_str(s: &str) -> Self {
-        Self::from_fixed_bytes(FixedBytes::from_hex_str(s))
+        Self::from_fixed_bytes(FixedBytes::<B, $native>::from_hex_str(s))
       }
     }
   )+};
@@ -611,7 +611,7 @@ macro_rules! array_fixed_hash_const_methods {
       where
         B: WholeBytes,
       {
-        Self::from_fixed_bytes(FixedBytes::repeat_byte(byte))
+        Self::from_fixed_bytes(FixedBytes::<B, [$limb; N]>::repeat_byte(byte))
       }
 
       /// Returns the [`BYTES`](Self::BYTES) canonical big-endian wire bytes as a fixed-size array
@@ -633,7 +633,7 @@ macro_rules! array_fixed_hash_const_methods {
       where
         u8: LimbArray<B, Array = [u8; M]>,
       {
-        match FixedBytes::checked_from_be_bytes(bytes) {
+        match FixedBytes::<B, [$limb; N]>::checked_from_be_bytes(bytes) {
           Some(raw) => Some(Self::from_fixed_bytes(raw)),
           None => None,
         }
@@ -648,14 +648,14 @@ macro_rules! array_fixed_hash_const_methods {
         B: WholeBytes,
         u8: LimbArray<B, Array = [u8; M]>,
       {
-        Self::from_fixed_bytes(FixedBytes::from_be_bytes(bytes))
+        Self::from_fixed_bytes(FixedBytes::<B, [$limb; N]>::from_be_bytes(bytes))
       }
 
       /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
       /// digits.
       #[inline]
       pub const fn try_from_hex_str(s: &str) -> Result<Self, ParseBytesError> {
-        match FixedBytes::try_from_hex_str(s) {
+        match FixedBytes::<B, [$limb; N]>::try_from_hex_str(s) {
           Ok(raw) => Ok(Self::from_fixed_bytes(raw)),
           Err(err) => Err(err),
         }
@@ -672,7 +672,7 @@ macro_rules! array_fixed_hash_const_methods {
       #[inline]
       #[track_caller]
       pub const fn from_hex_str(s: &str) -> Self {
-        Self::from_fixed_bytes(FixedBytes::from_hex_str(s))
+        Self::from_fixed_bytes(FixedBytes::<B, [$limb; N]>::from_hex_str(s))
       }
 
       /// Borrows the underlying MSB-first word array.
